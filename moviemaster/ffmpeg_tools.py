@@ -1,0 +1,267 @@
+"""Thin wrappers around ffmpeg / ffprobe."""
+
+from __future__ import annotations
+
+import collections
+import json
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Callable, Optional
+
+# Hide the console window that would otherwise flash up for every ffmpeg call on Windows.
+_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+TEXT_SUB_CODECS = {
+    "subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text", "microdvd",
+    "subviewer", "subviewer1", "sami", "realtext", "jacosub", "mpl2", "pjs",
+    "vplayer", "stl", "ttml",
+}
+BITMAP_SUB_CODECS = {
+    "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub", "dvb_teletext",
+}
+SIDECAR_SUB_EXTS = {".srt", ".ass", ".ssa", ".vtt", ".sub", ".smi"}
+
+LANG_NAMES = {
+    "eng": "English", "en": "English", "spa": "Spanish", "es": "Spanish",
+    "fre": "French", "fra": "French", "fr": "French", "ger": "German", "deu": "German",
+    "de": "German", "ita": "Italian", "it": "Italian", "por": "Portuguese", "pt": "Portuguese",
+    "dut": "Dutch", "nld": "Dutch", "nl": "Dutch", "rus": "Russian", "ru": "Russian",
+    "jpn": "Japanese", "ja": "Japanese", "kor": "Korean", "ko": "Korean",
+    "chi": "Chinese", "zho": "Chinese", "zh": "Chinese", "ara": "Arabic", "ar": "Arabic",
+    "hin": "Hindi", "hi": "Hindi", "swe": "Swedish", "sv": "Swedish", "nor": "Norwegian",
+    "no": "Norwegian", "dan": "Danish", "da": "Danish", "fin": "Finnish", "fi": "Finnish",
+    "pol": "Polish", "pl": "Polish", "tur": "Turkish", "tr": "Turkish", "gre": "Greek",
+    "ell": "Greek", "el": "Greek", "heb": "Hebrew", "he": "Hebrew", "cze": "Czech",
+    "ces": "Czech", "cs": "Czech", "hun": "Hungarian", "hu": "Hungarian", "rum": "Romanian",
+    "ron": "Romanian", "ro": "Romanian", "tha": "Thai", "th": "Thai", "vie": "Vietnamese",
+    "vi": "Vietnamese", "ind": "Indonesian", "id": "Indonesian", "ukr": "Ukrainian", "uk": "Ukrainian",
+}
+
+
+class FFmpegError(RuntimeError):
+    pass
+
+
+class Cancelled(Exception):
+    pass
+
+
+def _app_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).parent
+    return Path(__file__).resolve().parent.parent
+
+
+def find_tool(name: str, configured: str = "") -> Optional[str]:
+    """Locate ffmpeg/ffprobe: configured path, next to the app, ./bin, then PATH."""
+    if configured and Path(configured).is_file():
+        return configured
+    exe = name + (".exe" if sys.platform == "win32" else "")
+    for candidate in (_app_dir() / exe, _app_dir() / "bin" / exe, _app_dir() / "ffmpeg" / "bin" / exe):
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which(name)
+
+
+def _run(cmd: list[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        creationflags=_NO_WINDOW,
+    )
+
+
+def probe(ffprobe: str, path: str) -> dict:
+    res = _run([ffprobe, "-v", "error", "-print_format", "json",
+                "-show_format", "-show_streams", "-show_chapters", path])
+    if res.returncode != 0:
+        raise FFmpegError(f"ffprobe failed: {res.stderr.strip()}")
+    return json.loads(res.stdout or "{}")
+
+
+def runtime_seconds(info: dict) -> float:
+    """Exact runtime: container duration, falling back to the longest stream."""
+    dur = info.get("format", {}).get("duration")
+    try:
+        if dur is not None and float(dur) > 0:
+            return float(dur)
+    except ValueError:
+        pass
+    best = 0.0
+    for s in info.get("streams", []):
+        try:
+            best = max(best, float(s.get("duration", 0)))
+        except ValueError:
+            pass
+        tags = s.get("tags", {})
+        for k in ("DURATION", "DURATION-eng"):
+            if k in tags:  # matroska: "01:52:33.123000000"
+                try:
+                    h, m, sec = tags[k].split(":")
+                    best = max(best, int(h) * 3600 + int(m) * 60 + float(sec))
+                except ValueError:
+                    pass
+    return best
+
+
+def format_hms(seconds: float) -> str:
+    s = int(round(seconds))
+    return f"{s // 3600:02d}:{(s % 3600) // 60:02d}:{s % 60:02d}"
+
+
+def embedded_title(info: dict) -> str:
+    tags = {k.lower(): v for k, v in info.get("format", {}).get("tags", {}).items()}
+    return (tags.get("title") or "").strip()
+
+
+def video_dimensions(ffprobe: str, path: str) -> tuple[Optional[int], Optional[int]]:
+    try:
+        info = probe(ffprobe, path)
+    except Exception:
+        return None, None
+    for s in info.get("streams", []):
+        if s.get("codec_type") == "video":
+            return s.get("width"), s.get("height")
+    return None, None
+
+
+def split_args(args: str) -> list[str]:
+    # POSIX rules even on Windows: lets users quote filters like "scale=-2:'min(720,ih)'".
+    return shlex.split(args, posix=True)
+
+
+def run_ffmpeg(
+    cmd: list[str],
+    duration: float,
+    on_progress: Callable[[float], None] | None = None,
+    cancel: threading.Event | None = None,
+) -> None:
+    """Run ffmpeg, reporting progress 0..1 from ``-progress pipe:1`` output."""
+    full = [cmd[0], "-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats"] + cmd[1:]
+    proc = subprocess.Popen(
+        full, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="replace", creationflags=_NO_WINDOW,
+    )
+    tail: collections.deque[str] = collections.deque(maxlen=25)
+
+    def drain_stderr():
+        for line in proc.stderr:  # type: ignore[union-attr]
+            tail.append(line.rstrip())
+
+    t = threading.Thread(target=drain_stderr, daemon=True)
+    t.start()
+
+    try:
+        for line in proc.stdout:  # type: ignore[union-attr]
+            if cancel is not None and cancel.is_set():
+                proc.kill()
+                proc.wait()
+                raise Cancelled()
+            key, _, val = line.strip().partition("=")
+            if key in ("out_time_us", "out_time_ms") and duration > 0 and on_progress:
+                try:
+                    on_progress(min(1.0, max(0.0, int(val) / 1_000_000 / duration)))
+                except ValueError:
+                    pass
+            elif key == "progress" and val == "end" and on_progress:
+                on_progress(1.0)
+        proc.wait()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    t.join(timeout=2)
+    if cancel is not None and cancel.is_set():
+        raise Cancelled()
+    if proc.returncode != 0:
+        raise FFmpegError("ffmpeg failed:\n" + "\n".join(tail))
+
+
+def encode(ffmpeg: str, src: str, dst: str, args: str, duration: float,
+           on_progress=None, cancel=None) -> None:
+    run_ffmpeg([ffmpeg, "-i", src, *split_args(args), dst], duration, on_progress, cancel)
+
+
+def subtitle_streams(info: dict) -> list[dict]:
+    """Return subtitle streams with a normalised description."""
+    out = []
+    sub_pos = 0
+    for s in info.get("streams", []):
+        if s.get("codec_type") != "subtitle":
+            continue
+        tags = {k.lower(): v for k, v in s.get("tags", {}).items()}
+        disp = s.get("disposition", {})
+        lang = (tags.get("language") or "und").lower()
+        title = tags.get("title") or ""
+        codec = s.get("codec_name") or "unknown"
+        out.append({
+            "index": s.get("index"),
+            "sub_index": sub_pos,
+            "codec": codec,
+            "language": lang,
+            "title": title,
+            "label": title or LANG_NAMES.get(lang, lang.upper() if lang != "und" else "Unknown"),
+            "default": bool(disp.get("default")),
+            "forced": bool(disp.get("forced")) or "forced" in title.lower(),
+            "sdh": bool(disp.get("hearing_impaired")) or "sdh" in title.lower(),
+            "text_based": codec in TEXT_SUB_CODECS or codec not in BITMAP_SUB_CODECS and codec != "unknown",
+        })
+        sub_pos += 1
+    return out
+
+
+def video_start_time(info: dict) -> float:
+    for s in info.get("streams", []):
+        if s.get("codec_type") == "video":
+            try:
+                return float(s.get("start_time", 0) or 0)
+            except ValueError:
+                return 0.0
+    return 0.0
+
+
+def extract_subtitle_vtt(ffmpeg: str, src: str, stream_index: int, dst: str,
+                         duration: float, video_start: float = 0.0, cancel=None) -> None:
+    # Cue times must be relative to the first *video* frame, which is t=0 in the
+    # encoded outputs. ffmpeg's default shifts by the container start instead
+    # (often off by the audio priming delay), so keep source timestamps and
+    # subtract the video start explicitly.
+    cmd = [ffmpeg, "-copyts", "-i", src, "-map", f"0:{stream_index}"]
+    if video_start:
+        cmd += ["-output_ts_offset", f"{-video_start:.6f}"]
+    run_ffmpeg(cmd + ["-c:s", "webvtt", dst], duration, None, cancel)
+
+
+def convert_subtitle_file_vtt(ffmpeg: str, src: str, dst: str, cancel=None) -> None:
+    run_ffmpeg([ffmpeg, "-i", src, "-c:s", "webvtt", dst], 0, None, cancel)
+
+
+def find_sidecar_subtitles(movie: Path) -> list[dict]:
+    """Find e.g. ``Movie.srt``, ``Movie.en.srt``, ``Movie.eng.forced.srt`` next to the movie."""
+    results = []
+    stem = movie.stem.lower()
+    for f in sorted(movie.parent.iterdir()):
+        if not f.is_file() or f.suffix.lower() not in SIDECAR_SUB_EXTS:
+            continue
+        name = f.stem
+        if not name.lower().startswith(stem):
+            continue
+        extra = [p for p in name[len(stem):].split(".") if p]
+        lang = "und"
+        forced = sdh = False
+        for p in extra:
+            pl = p.lower()
+            if pl in LANG_NAMES:
+                lang = pl
+            elif pl == "forced":
+                forced = True
+            elif pl in ("sdh", "cc", "hi"):
+                sdh = True
+        results.append({
+            "path": str(f), "language": lang, "forced": forced, "sdh": sdh, "default": False,
+            "label": LANG_NAMES.get(lang, "Unknown" if lang == "und" else lang.upper()),
+        })
+    return results
