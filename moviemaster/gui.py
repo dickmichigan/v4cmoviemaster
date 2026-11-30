@@ -1,80 +1,88 @@
-"""Main window: drop zone, job queue, progress and log."""
+"""Main window: batch queue (left) and conversion preview + per-job adjustments (right)."""
 
 from __future__ import annotations
 
 import os
 import sys
 import threading
+import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
-    QLabel, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
+    QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
+    QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from . import APP_NAME, __version__
+from . import analysis as an
+from . import bitmap_subs as bs
+from . import encoding as enc
 from . import ffmpeg_tools as ff
-from .config import load_settings, save_settings
+from . import theme
+from .config import get_preset, load_settings, save_settings
 from .pipeline import Job, Reporter, process
 from .settings_dialog import SettingsDialog
+from .theme import Pill, PillRow, pill_row
 
-VIDEO_EXTS = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".ts", ".m2ts", ".webm", ".mpg", ".mpeg", ".flv"}
-COL_FILE, COL_TITLE, COL_YEAR, COL_STATUS, COL_PROGRESS, COL_RESULT = range(6)
+VIDEO_EXTS = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".ts", ".m2ts", ".mts", ".webm",
+              ".mpg", ".mpeg", ".vob", ".flv"}
+
+# job.state values
+ANALYZING, READY, BAD, RUNNING, DONE, FAILED, CANCELLED = (
+    "analyzing", "ready", "bad", "running", "done", "failed", "cancelled")
+EDITABLE = {READY, FAILED, CANCELLED}
+STATE_PILL = {ANALYZING: ("info", "Analyzing"), READY: ("neutral", "Ready"), BAD: ("error", "Can't read"),
+              RUNNING: ("accent", "Working"), DONE: ("copy", "Done"), FAILED: ("error", "Failed"),
+              CANCELLED: ("warn", "Cancelled")}
 
 
-class DropZone(QFrame):
-    files_dropped = Signal(list)
-    clicked = Signal()
+def video_paths(urls) -> list[str]:
+    out = []
+    for url in urls:
+        p = Path(url.toLocalFile())
+        if p.is_dir():
+            out += [str(f) for f in sorted(p.rglob("*")) if f.suffix.lower() in VIDEO_EXTS]
+        elif p.suffix.lower() in VIDEO_EXTS:
+            out.append(str(p))
+    return out
 
-    def __init__(self):
-        super().__init__()
-        self.setAcceptDrops(True)
-        self.setMinimumHeight(130)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        lay = QVBoxLayout(self)
-        self.label = QLabel("<div style='font-size:18px'><b>Drop movie files here</b></div>"
-                            "<div>or click to browse · mkv, mp4, mov, avi, m2ts…</div>")
-        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self.label)
-        self._set_style(False)
 
-    def _set_style(self, hover: bool):
-        self.setStyleSheet(
-            "DropZone { border: 2px dashed %s; border-radius: 10px; background: %s; }"
-            % (("#2d8cf0", "rgba(45,140,240,0.12)") if hover else ("#888", "transparent")))
+def _label(text: str = "", name: str = "", wrap: bool = False) -> QLabel:
+    lb = QLabel(text)
+    if name:
+        lb.setObjectName(name)
+    lb.setWordWrap(wrap)
+    return lb
 
-    def mousePressEvent(self, e):
-        self.clicked.emit()
 
-    def dragEnterEvent(self, e):
-        if e.mimeData().hasUrls():
-            e.acceptProposedAction()
-            self._set_style(True)
+def _clear_layout(lay):
+    while lay.count():
+        it = lay.takeAt(0)
+        w = it.widget()
+        if w:
+            # Detach now: deleteLater alone leaves the widget visible until the event loop runs.
+            w.hide()
+            w.setParent(None)
+            w.deleteLater()
+        elif it.layout():
+            _clear_layout(it.layout())
 
-    def dragLeaveEvent(self, e):
-        self._set_style(False)
 
-    def dropEvent(self, e):
-        self._set_style(False)
-        paths = []
-        for url in e.mimeData().urls():
-            p = Path(url.toLocalFile())
-            if p.is_dir():
-                paths += [str(f) for f in sorted(p.rglob("*")) if f.suffix.lower() in VIDEO_EXTS]
-            elif p.suffix.lower() in VIDEO_EXTS:
-                paths.append(str(p))
-        if paths:
-            self.files_dropped.emit(paths)
-        e.acceptProposedAction()
+# ============================================================================ background work
+class Bridge(QObject):
+    analyzed = Signal(object, object, object)      # job, Analysis | None, error | None
+    meta_done = Signal(object)                     # job
 
 
 class Worker(QObject):
-    log = Signal(str)
+    log = Signal(object, str)
     stage = Signal(object, str, float)
     job_done = Signal(object, dict)
     job_failed = Signal(object, str)
@@ -85,9 +93,10 @@ class Worker(QObject):
         self._next_job = next_job
         self._get_settings = get_settings
         self.cancel = threading.Event()
+        self.stop_after_current = False
 
     def run(self):
-        while True:
+        while not self.stop_after_current:
             job = self._next_job()
             if job is None:
                 break
@@ -99,115 +108,640 @@ class Worker(QObject):
                     last["s"], last["p"] = status, p
                     self.stage.emit(job, status, p)
 
-            rep = Reporter(log=lambda m: self.log.emit(m), stage=on_stage)
-            self.log.emit(f"━━ {Path(job.path).name}")
+            rep = Reporter(log=lambda m, job=job: self.log.emit(job, m), stage=on_stage)
             try:
                 result = process(job, self._get_settings(), rep, self.cancel)
                 self.job_done.emit(job, result)
             except ff.Cancelled:
                 self.job_failed.emit(job, "Cancelled")
-            except Exception as e:  # report everything; keep the queue going
-                self.log.emit(traceback.format_exc().rstrip())
+            except Exception as e:
+                self.log.emit(job, traceback.format_exc().rstrip())
                 self.job_failed.emit(job, str(e))
         self.finished.emit()
+
+
+# ============================================================================ queue item
+class JobItem(QWidget):
+    ROW_HEIGHT = 92
+
+    def __init__(self, job: Job):
+        super().__init__()
+        self.job = job
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(4)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.title = _label(name="H2")
+        self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        top.addWidget(self.title, 1)
+        self.state_slot = QHBoxLayout()
+        top.addLayout(self.state_slot)
+        lay.addLayout(top)
+        self.file = _label(name="Faint")
+        self.file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        lay.addWidget(self.file)
+        self.pills_lay = QHBoxLayout()
+        self.pills_lay.setSpacing(4)
+        self.pills_lay.setContentsMargins(0, 2, 0, 0)
+        lay.addLayout(self.pills_lay)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 1000)
+        self.bar.setTextVisible(False)
+        lay.addWidget(self.bar)
+        self._summary_key = None
+        self.setFixedHeight(self.ROW_HEIGHT)
+        self.refresh()
+
+    def refresh(self, summary=None):
+        j = self.job
+        meta = j.analysis.meta if j.analysis and j.analysis.meta else None
+        name = f"{meta['title']} ({meta['year']})" if meta and meta.get("year") else (
+            meta["title"] if meta else j.search_title or Path(j.path).stem)
+        self.title.setText(name)
+        self.file.setText(Path(j.path).name)
+        self.setToolTip(j.path)
+        _clear_layout(self.state_slot)
+        kind, text = STATE_PILL.get(j.state, ("neutral", j.state))
+        if j.state == RUNNING:
+            text = f"{j.status} · {j.progress * 100:.0f}%"
+        self.state_slot.addWidget(Pill(text, kind, small=True, tooltip=j.error or ""))
+        if summary is not None and summary != self._summary_key:
+            self._summary_key = summary
+            _clear_layout(self.pills_lay)
+            for k, t in summary:
+                self.pills_lay.addWidget(Pill(t, k, small=True))
+            self.pills_lay.addStretch(1)
+        # keep the row height constant: the bar's space is reserved even when hidden
+        sp = self.bar.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)
+        self.bar.setSizePolicy(sp)
+        self.bar.setVisible(j.state in (RUNNING, DONE))
+        self.bar.setValue(int(j.progress * 1000))
+
+
+# ============================================================================ preview panel
+class PreviewPanel(QWidget):
+    changed = Signal(object)         # job whose overrides changed
+    apply_all = Signal(object)       # job whose overrides should be copied to all editable jobs
+    lookup = Signal(object, str, object)
+
+    def __init__(self, window: "MainWindow"):
+        super().__init__()
+        self.win = window
+        self.job: Job | None = None
+        self._loading = False
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.stack = QStackedWidget()
+        outer.addWidget(self.stack)
+
+        # empty state
+        empty = QWidget()
+        el = QVBoxLayout(empty)
+        el.addStretch(1)
+        e1 = _label("Nothing selected", "H2")
+        e1.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        e2 = _label("Select a movie in the queue to preview its conversion.", "Muted")
+        e2.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        el.addWidget(e1)
+        el.addWidget(e2)
+        el.addStretch(2)
+        self.stack.addWidget(empty)
+
+        # content
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget()
+        self.body = QVBoxLayout(body)
+        self.body.setContentsMargins(16, 14, 16, 16)
+        self.body.setSpacing(10)
+        scroll.setWidget(body)
+        self.stack.addWidget(scroll)
+
+        # header
+        self.h_title = _label(name="H1", wrap=True)
+        self.h_file = _label(name="Faint", wrap=True)
+        self.h_pills = PillRow()
+        self.h_pills_lay = self.h_pills.flow
+        search = QHBoxLayout()
+        search.setSpacing(6)
+        self.q_title = QLineEdit()
+        self.q_title.setPlaceholderText("Search title")
+        self.q_year = QLineEdit()
+        self.q_year.setPlaceholderText("Year")
+        self.q_year.setFixedWidth(64)
+        self.q_btn = QPushButton("Look up")
+        self.q_btn.clicked.connect(self._lookup)
+        self.q_title.returnPressed.connect(self._lookup)
+        self.q_year.returnPressed.connect(self._lookup)
+        search.addWidget(self.q_title, 1)
+        search.addWidget(self.q_year)
+        search.addWidget(self.q_btn)
+        self.body.addWidget(self.h_title)
+        self.body.addWidget(self.h_file)
+        self.body.addWidget(self.h_pills)
+        self.body.addLayout(search)
+
+        # dynamic sections
+        self.dyn = QVBoxLayout()
+        self.dyn.setSpacing(10)
+        self.body.addLayout(self.dyn)
+
+        # adjustments card
+        self.body.addWidget(_label("ADJUSTMENTS", "Section"))
+        card = QFrame()
+        card.setObjectName("Card")
+        g = QGridLayout(card)
+        g.setContentsMargins(14, 12, 14, 12)
+        g.setHorizontalSpacing(12)
+        g.setVerticalSpacing(8)
+        self.preset = QComboBox()
+        self.preset.currentTextChanged.connect(self._preset_changed)
+        self.vb = [QSpinBox(), QSpinBox()]
+        self.vb_lbl = [_label(name="Muted"), _label(name="Muted")]
+        for sp in self.vb:
+            sp.setRange(300, 60000)
+            sp.setSingleStep(100)
+            sp.setSuffix(" kbps")
+            sp.valueChanged.connect(self._edited)
+        self.channels = QComboBox()
+        for k, t in enc.CHANNEL_CHOICES.items():
+            self.channels.addItem(t, k)
+        self.channels.currentIndexChanged.connect(self._edited)
+        self.volume = QDoubleSpinBox()
+        self.volume.setRange(-20, 20)
+        self.volume.setSingleStep(0.5)
+        self.volume.setDecimals(1)
+        self.volume.setSuffix(" dB")
+        self.volume.valueChanged.connect(self._edited)
+        self.drc = QDoubleSpinBox()
+        self.drc.setRange(0, 20)
+        self.drc.setSingleStep(0.5)
+        self.drc.setDecimals(1)
+        self.drc.setSpecialValueText("Off")
+        self.drc.setToolTip("Dynamic range compression ratio (N:1). Above -24 dBFS, every N dB of input becomes\n"
+                            "1 dB of output, with automatic make-up gain. Quiet dialogue comes up and loud\n"
+                            "effects come down. 0 = off. Default 6.")
+        self.drc.valueChanged.connect(self._edited)
+        r = 0
+        g.addWidget(_label("Preset", "Muted"), r, 0)
+        g.addWidget(self.preset, r, 1, 1, 3)
+        r += 1
+        g.addWidget(self.vb_lbl[0], r, 0)
+        g.addWidget(self.vb[0], r, 1)
+        g.addWidget(self.vb_lbl[1], r, 2)
+        g.addWidget(self.vb[1], r, 3)
+        r += 1
+        g.addWidget(_label("Audio channels", "Muted"), r, 0)
+        g.addWidget(self.channels, r, 1)
+        g.addWidget(_label("Volume boost", "Muted"), r, 2)
+        g.addWidget(self.volume, r, 3)
+        r += 1
+        g.addWidget(_label("DRC ratio", "Muted"), r, 0)
+        g.addWidget(self.drc, r, 1)
+        btns = QHBoxLayout()
+        self.reset_btn = QPushButton("Reset")
+        self.reset_btn.setObjectName("Flat")
+        self.reset_btn.clicked.connect(self._reset)
+        self.all_btn = QPushButton("Apply to all queued")
+        self.all_btn.clicked.connect(lambda: self.job and self.apply_all.emit(self.job))
+        btns.addStretch(1)
+        btns.addWidget(self.reset_btn)
+        btns.addWidget(self.all_btn)
+        g.addLayout(btns, r, 2, 1, 2)
+        g.setColumnStretch(1, 1)
+        g.setColumnStretch(3, 1)
+        self.adjust_card = card
+        self.body.addWidget(card)
+        self.body.addStretch(1)
+
+    # ------------------------------------------------------------ binding
+    def show_job(self, job: Job | None):
+        self.job = job
+        if job is None:
+            self.stack.setCurrentIndex(0)
+            return
+        self.stack.setCurrentIndex(1)
+        self._loading = True
+        s = self.win.settings
+        self.preset.blockSignals(True)
+        self.preset.clear()
+        self.preset.addItems([p["name"] for p in s["presets"]])
+        self.preset.setCurrentText(job.preset_name)
+        self.preset.blockSignals(False)
+        if job.overrides is None:
+            job.overrides = an.default_overrides(s, job.preset_name)
+        self._load_overrides(job.overrides)
+        self.q_title.setText(job.search_title)
+        self.q_year.setText(str(job.search_year or ""))
+        self._loading = False
+        self.refresh()
+
+    def _load_overrides(self, o: dict):
+        was = self._loading
+        self._loading = True
+        versions = get_preset(self.win.settings, self.job.preset_name)["versions"][:2]
+        for i in range(2):
+            label = versions[i].get("label", f"Version {i + 1}") if i < len(versions) else f"Version {i + 1}"
+            self.vb_lbl[i].setText(f"{label} video")
+            self.vb[i].setValue(int(o["video_kbps"][i]) if i < len(o["video_kbps"]) else 0)
+        self.channels.setCurrentIndex(max(0, self.channels.findData(int(o.get("audio_channels", 2)))))
+        self.volume.setValue(float(o.get("volume_db", 0)))
+        self.drc.setValue(float(o.get("drc", 0)))
+        self._loading = was
+
+    def refresh(self):
+        job = self.job
+        if job is None:
+            return
+        s = self.win.settings
+        editable = job.state in EDITABLE
+        for wdg in (self.preset, *self.vb, self.channels, self.volume, self.drc, self.reset_btn,
+                    self.q_title, self.q_year, self.q_btn):
+            wdg.setEnabled(editable or (job.state == ANALYZING and wdg in (self.q_title, self.q_year)))
+        self.all_btn.setEnabled(editable)
+
+        a = job.analysis
+        meta = a.meta if a else None
+        if meta:
+            self.h_title.setText(f"{meta['title']}" + (f"  ({meta['year']})" if meta.get("year") else ""))
+        else:
+            self.h_title.setText(job.search_title or Path(job.path).stem)
+        self.h_file.setText(job.path)
+        self.h_pills_lay.clear()
+        kind, text = STATE_PILL.get(job.state, ("neutral", job.state))
+        self.h_pills_lay.addWidget(Pill(job.status if job.state == RUNNING else text, kind))
+        if meta:
+            if meta.get("imdb_id"):
+                self.h_pills_lay.addWidget(Pill(meta["imdb_id"], "accent", "IMDb ID"))
+            if meta.get("tmdb_id"):
+                self.h_pills_lay.addWidget(Pill(f"TMDb {meta['tmdb_id']}", "accent"))
+            for gname in (meta.get("genres") or [])[:3]:
+                self.h_pills_lay.addWidget(Pill(gname, "neutral"))
+            if meta.get("source") == "filename":
+                self.h_pills_lay.addWidget(Pill("Title from filename", "warn"))
+        if job.result:
+            self.h_pills_lay.addWidget(Pill("Manifest uploaded", "copy", job.result["manifest_url"]))
+        self.h_pills._sync(self.h_pills.width())
+
+        _clear_layout(self.dyn)
+        if job.state == ANALYZING or a is None:
+            if job.state == BAD or job.analysis_error:
+                self._section("PROBLEM", [("error", job.analysis_error or "Analysis failed")])
+            else:
+                self._section("ANALYZING", [("info", "Reading streams, frame timing and subtitles…")])
+            return
+        try:
+            pv = an.build_preview(a, s, job.preset_name, job.overrides)
+        except Exception as e:  # never let a preview bug take the window down
+            self._section("PROBLEM", [("error", f"Preview failed: {e}")])
+            return
+        self._section("SOURCE", pv.source)
+        self.dyn.addWidget(_label("OUTPUT", "Section"))
+        for vp in pv.versions:
+            card = QFrame()
+            card.setObjectName("Card")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 10, 12, 10)
+            cl.setSpacing(6)
+            head = QHBoxLayout()
+            head.addWidget(_label(vp.label, "H2"))
+            head.addStretch(1)
+            if vp.plan:
+                head.addWidget(_label(f"{vp.plan.projected_kbps:.0f} kbps avg", "Faint"))
+            cl.addLayout(head)
+            cl.addWidget(pill_row(vp.pills))
+            for d in vp.detail:
+                cl.addWidget(_label("· " + d, "Faint", wrap=True))
+            self.dyn.addWidget(card)
+        self._section("AUDIO", pv.audio)
+        self._section("SUBTITLES", pv.subtitles)
+        if pv.warnings:
+            self.dyn.addWidget(_label("WARNINGS", "Section"))
+            card = QFrame()
+            card.setObjectName("Card")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 10, 12, 10)
+            cl.setSpacing(7)
+            for kind, text in pv.warnings:
+                row = QHBoxLayout()
+                row.setSpacing(8)
+                tag = Pill({"error": "Error", "warn": "Warning"}.get(kind, "Note"), kind, small=True)
+                row.addWidget(tag, 0, Qt.AlignmentFlag.AlignTop)
+                row.addWidget(_label(text, wrap=True), 1)
+                cl.addLayout(row)
+            self.dyn.addWidget(card)
+        return pv
+
+    def _section(self, title: str, pills):
+        self.dyn.addWidget(_label(title, "Section"))
+        card = QFrame()
+        card.setObjectName("Card")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(12, 10, 12, 10)
+        cl.addWidget(pill_row(pills))
+        self.dyn.addWidget(card)
+
+    # ------------------------------------------------------------ edits
+    def _edited(self, *_):
+        if self._loading or self.job is None:
+            return
+        self.job.overrides = {
+            "video_kbps": [self.vb[0].value(), self.vb[1].value()],
+            "audio_channels": self.channels.currentData(),
+            "volume_db": self.volume.value(),
+            "drc": self.drc.value(),
+        }
+        self.changed.emit(self.job)
+
+    def _preset_changed(self, name: str):
+        if self._loading or self.job is None or not name:
+            return
+        self.job.preset_name = name
+        fresh = an.default_overrides(self.win.settings, name)
+        # keep the audio tweaks, take the new preset's bitrates
+        if self.job.overrides:
+            fresh.update({k: self.job.overrides[k] for k in ("audio_channels", "volume_db", "drc")})
+        self.job.overrides = fresh
+        self._load_overrides(fresh)
+        self.changed.emit(self.job)
+
+    def _reset(self):
+        if self.job is None:
+            return
+        self.job.overrides = an.default_overrides(self.win.settings, self.job.preset_name)
+        self._load_overrides(self.job.overrides)
+        self.changed.emit(self.job)
+
+    def _lookup(self):
+        if self.job is None:
+            return
+        t = self.q_title.text().strip()
+        y = self.q_year.text().strip()
+        self.lookup.emit(self.job, t, int(y) if y.isdigit() else None)
+
+
+# ============================================================================ main window
+class DropOverlay(QWidget):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.setStyleSheet(f"DropOverlay {{ background: rgba(23,17,14,0.82); border: 2px dashed {theme.ACCENT};"
+                           f" border-radius: {theme.RADIUS + 2}px; }}")
+        lay = QVBoxLayout(self)
+        lb = QLabel("Drop to add to the queue")
+        lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lb.setStyleSheet(f"font-size: 16pt; font-weight: 600; color: {theme.ACCENT_HI}; background: transparent;")
+        lay.addWidget(lb)
+        self.hide()
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
-        self.resize(1100, 720)
+        self.resize(1320, 820)
+        self.setMinimumSize(980, 600)
         self.settings = load_settings()
         self.jobs: list[Job] = []
         self._lock = threading.Lock()
         self.thread: QThread | None = None
         self.worker: Worker | None = None
+        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="analyze")
+        self.bridge = Bridge()
+        self.bridge.analyzed.connect(self._on_analyzed)
+        self.bridge.meta_done.connect(self._on_meta)
+        self.app_log: list[str] = []
+        self._items: dict[int, tuple[QListWidgetItem, JobItem]] = {}
+        self._summaries: dict[int, list] = {}
 
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        top = QHBoxLayout()
-        top.addWidget(QLabel("Preset:"))
+        # ---- top bar
+        top = QFrame()
+        top.setObjectName("TopBar")
+        tl = QHBoxLayout(top)
+        tl.setContentsMargins(16, 10, 16, 10)
+        tl.setSpacing(10)
+        brand = _label("V4C Movie Master", "Brand")
+        tl.addWidget(brand)
+        tl.addWidget(_label(f"v{__version__}", "Faint"))
+        tl.addSpacing(16)
+        self.tool_pills = QWidget()
+        self.tool_pills_lay = QHBoxLayout(self.tool_pills)
+        self.tool_pills_lay.setContentsMargins(0, 0, 0, 0)
+        self.tool_pills_lay.setSpacing(6)
+        tl.addWidget(self.tool_pills)
+        tl.addStretch(1)
+        tl.addWidget(_label("New files use", "Muted"))
         self.preset_combo = QComboBox()
-        self.preset_combo.setMinimumWidth(320)
-        self.preset_combo.currentTextChanged.connect(self._preset_changed)
-        top.addWidget(self.preset_combo)
-        top.addStretch(1)
-        self.tools_label = QLabel()
-        top.addWidget(self.tools_label)
-        settings_btn = QPushButton("⚙ Settings")
+        self.preset_combo.setMinimumWidth(300)
+        self.preset_combo.currentTextChanged.connect(self._default_preset_changed)
+        tl.addWidget(self.preset_combo)
+        settings_btn = QPushButton("Settings")
         settings_btn.clicked.connect(self.open_settings)
-        top.addWidget(settings_btn)
-        root.addLayout(top)
+        tl.addWidget(settings_btn)
+        root.addWidget(top)
 
-        self.drop = DropZone()
-        self.drop.files_dropped.connect(self.add_files)
-        self.drop.clicked.connect(self.browse)
-        root.addWidget(self.drop)
+        # ---- body
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setHandleWidth(10)
+        split.setChildrenCollapsible(False)
+        wrap = QWidget()
+        wl = QHBoxLayout(wrap)
+        wl.setContentsMargins(12, 12, 12, 12)
+        wl.addWidget(split)
+        root.addWidget(wrap, 1)
 
-        split = QSplitter(Qt.Orientation.Vertical)
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["File", "Search title", "Year", "Status", "Progress", "Manifest URL"])
-        hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(COL_FILE, QHeaderView.ResizeMode.Interactive)
-        hh.setSectionResizeMode(COL_TITLE, QHeaderView.ResizeMode.Interactive)
-        hh.setSectionResizeMode(COL_RESULT, QHeaderView.ResizeMode.Stretch)
-        self.table.setColumnWidth(COL_FILE, 240)
-        self.table.setColumnWidth(COL_TITLE, 200)
-        self.table.setColumnWidth(COL_YEAR, 60)
-        self.table.setColumnWidth(COL_STATUS, 220)
-        self.table.setColumnWidth(COL_PROGRESS, 140)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.verticalHeader().setVisible(False)
-        self.table.itemChanged.connect(self._item_changed)
-        self.table.cellDoubleClicked.connect(self._open_result)
-        split.addWidget(self.table)
+        # left: queue
+        left = QFrame()
+        left.setObjectName("Panel")
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(12, 12, 12, 12)
+        ll.setSpacing(8)
+        lh = QHBoxLayout()
+        lh.addWidget(_label("Queue", "H2"))
+        self.count_lbl = _label("", "Muted")
+        lh.addWidget(self.count_lbl)
+        lh.addStretch(1)
+        add_btn = QPushButton("Add files…")
+        add_btn.setObjectName("Flat")
+        add_btn.clicked.connect(self.browse)
+        lh.addWidget(add_btn)
+        ll.addLayout(lh)
 
+        self.queue_stack = QStackedWidget()
+        empty = QFrame()
+        empty.setStyleSheet(f"QFrame {{ border: 1px dashed {theme.BORDER_HI}; border-radius: {theme.RADIUS}px;"
+                            f" background: {theme.PANEL}; }} QLabel {{ border: none; }}")
+        el = QVBoxLayout(empty)
+        el.addStretch(1)
+        for text, name in (("Drop movies anywhere", "H2"),
+                           ("mkv · mp4 · m2ts · avi · mov · vob · or whole folders", "Muted")):
+            lb = _label(text, name)
+            lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            el.addWidget(lb)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self.browse)
+        bl = QHBoxLayout()
+        bl.addStretch(1)
+        bl.addWidget(browse)
+        bl.addStretch(1)
+        el.addSpacing(6)
+        el.addLayout(bl)
+        el.addStretch(2)
+        self.queue_stack.addWidget(empty)
+        self.list = QListWidget()
+        self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.currentRowChanged.connect(self._selection_changed)
+        self.list.itemDoubleClicked.connect(self._open_item)
+        self.queue_stack.addWidget(self.list)
+        ll.addWidget(self.queue_stack, 1)
+
+        qb = QHBoxLayout()
+        qb.setSpacing(6)
+        self.remove_btn = QPushButton("Remove")
+        self.remove_btn.clicked.connect(self.remove_selected)
+        self.clear_btn = QPushButton("Clear finished")
+        self.clear_btn.clicked.connect(self.clear_finished)
+        self.retry_btn = QPushButton("Retry failed")
+        self.retry_btn.clicked.connect(self.retry_failed)
+        for b in (self.remove_btn, self.clear_btn, self.retry_btn):
+            qb.addWidget(b)
+        qb.addStretch(1)
+        ll.addLayout(qb)
+        run = QHBoxLayout()
+        self.cancel_btn = QPushButton("Stop")
+        self.cancel_btn.setObjectName("Danger")
+        self.cancel_btn.clicked.connect(self.stop)
+        self.cancel_btn.setEnabled(False)
+        self.start_btn = QPushButton("Start queue")
+        self.start_btn.setObjectName("Primary")
+        self.start_btn.setMinimumHeight(34)
+        self.start_btn.clicked.connect(self.start)
+        run.addWidget(self.cancel_btn)
+        run.addWidget(self.start_btn, 1)
+        ll.addLayout(run)
+        split.addWidget(left)
+
+        # right: preview + log
+        right = QFrame()
+        right.setObjectName("Panel")
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.preview = PreviewPanel(self)
+        self.preview.changed.connect(self._overrides_changed)
+        self.preview.apply_all.connect(self._apply_all)
+        self.preview.lookup.connect(self._lookup)
+        self.tabs.addTab(self.preview, "Preview")
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
-        self.log_view.setMaximumBlockCount(5000)
-        split.addWidget(self.log_view)
-        split.setSizes([320, 260])
-        root.addWidget(split, 1)
+        self.log_view.setMaximumBlockCount(20000)
+        f = self.log_view.font()
+        f.setFamily("Consolas")
+        self.log_view.setFont(f)
+        self.log_view.setStyleSheet("QPlainTextEdit { border: none; }")
+        self.tabs.addTab(self.log_view, "Log")
+        rl.addWidget(self.tabs)
+        split.addWidget(right)
+        split.setSizes([460, 860])
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
 
-        btns = QHBoxLayout()
-        self.start_btn = QPushButton("▶ Start")
-        self.start_btn.clicked.connect(self.start)
-        self.cancel_btn = QPushButton("■ Cancel current")
-        self.cancel_btn.clicked.connect(self.cancel_current)
-        self.cancel_btn.setEnabled(False)
-        remove_btn = QPushButton("Remove selected")
-        remove_btn.clicked.connect(self.remove_selected)
-        clear_btn = QPushButton("Clear finished")
-        clear_btn.clicked.connect(self.clear_finished)
-        retry_btn = QPushButton("Retry failed")
-        retry_btn.clicked.connect(self.retry_failed)
-        copy_btn = QPushButton("Copy manifest URL")
-        copy_btn.clicked.connect(self.copy_url)
-        folder_btn = QPushButton("Open output folder")
-        folder_btn.clicked.connect(self.open_output)
-        for b in (self.start_btn, self.cancel_btn, remove_btn, retry_btn, clear_btn):
-            btns.addWidget(b)
-        btns.addStretch(1)
-        btns.addWidget(copy_btn)
-        btns.addWidget(folder_btn)
-        root.addLayout(btns)
+        # drag & drop anywhere in the window
+        self.overlay = DropOverlay(central)
+        self._overlay_timer = QTimer(self)
+        self._overlay_timer.setSingleShot(True)
+        self._overlay_timer.timeout.connect(self.overlay.hide)
+        self.setAcceptDrops(True)
+        QApplication.instance().installEventFilter(self)
 
+        QShortcut(QKeySequence.StandardKey.Delete, self.list, activated=self.remove_selected)
         self._reload_presets()
-        self._update_tools_label()
-        self.log("Ready. Drop movie files above. Configure Bunny.net and metadata keys in Settings first.")
+        self._update_tool_pills()
+        self._update_counts()
+        self.log_app("Ready. Drop movie files anywhere on the window.")
+
+    # ------------------------------------------------------------------ drag & drop
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop, QEvent.Type.DragLeave):
+            w = obj if isinstance(obj, QWidget) else None
+            if w is None or w.window() is not self:
+                return False
+            if t == QEvent.Type.DragLeave:
+                self._overlay_timer.start(80)
+                return False
+            md = ev.mimeData()
+            if not md.hasUrls() or not any(Path(u.toLocalFile()).suffix.lower() in VIDEO_EXTS
+                                            or Path(u.toLocalFile()).is_dir() for u in md.urls()):
+                return False
+            ev.acceptProposedAction()
+            if t == QEvent.Type.Drop:
+                self._overlay_timer.stop()
+                self.overlay.hide()
+                paths = video_paths(md.urls())
+                if paths:
+                    self.add_files(paths)
+            else:
+                self._overlay_timer.stop()
+                if not self.overlay.isVisible():
+                    self.overlay.setGeometry(self.centralWidget().rect().adjusted(8, 8, -8, -8))
+                    self.overlay.raise_()
+                    self.overlay.show()
+            return True
+        return False
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.overlay.isVisible():
+            self.overlay.setGeometry(self.centralWidget().rect().adjusted(8, 8, -8, -8))
 
     # ------------------------------------------------------------------ helpers
-    def log(self, msg: str):
-        ts = datetime.now().strftime("%H:%M:%S")
-        for line in msg.splitlines() or [""]:
-            self.log_view.appendPlainText(f"[{ts}] {line}")
+    def log_app(self, msg: str):
+        line = f"[{datetime.now():%H:%M:%S}] {msg}"
+        self.app_log.append(line)
+        if self.preview.job is None:
+            self.log_view.appendPlainText(line)
 
-    def _update_tools_label(self):
-        ok = ff.find_tool("ffmpeg", self.settings.get("ffmpeg_path", "")) and \
-            ff.find_tool("ffprobe", self.settings.get("ffprobe_path", ""))
-        self.tools_label.setText("ffmpeg ✔" if ok else "<span style='color:#c00'>ffmpeg not found</span>")
+    def log_job(self, job: Job, msg: str):
+        ts = datetime.now().strftime("%H:%M:%S")
+        lines = [f"[{ts}] {ln}" for ln in (msg.splitlines() or [""])]
+        job.log.extend(lines)
+        if self.preview.job is job:
+            for ln in lines:
+                self.log_view.appendPlainText(ln)
+
+    def _update_tool_pills(self):
+        _clear_layout(self.tool_pills_lay)
+        s = self.settings
+        ok_ff = ff.find_tool("ffmpeg", s.get("ffmpeg_path", "")) and ff.find_tool("ffprobe", s.get("ffprobe_path", ""))
+        self.tool_pills_lay.addWidget(Pill("ffmpeg", "copy" if ok_ff else "error",
+                                           "ffmpeg and ffprobe found" if ok_ff else "ffmpeg not found - see Settings"))
+        ocr = bs.find_tesseract(s.get("tesseract_path", ""))
+        self.tool_pills_lay.addWidget(Pill("OCR", "copy" if ocr else "warn",
+                                           ocr or "Tesseract not found: picture subtitles will be skipped"))
+        bunny = all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname"))
+        self.tool_pills_lay.addWidget(Pill("Bunny.net", "copy" if bunny else "error",
+                                           s.get("bunny_cdn_hostname") or "Not configured - see Settings"))
+        prov = s.get("metadata_provider", "tmdb")
+        key = s.get(f"{prov}_api_key") if prov in ("tmdb", "omdb") else True
+        self.tool_pills_lay.addWidget(Pill(prov.upper() if prov != "none" else "No metadata",
+                                           "copy" if key else "warn",
+                                           "Metadata provider" if key else "No API key - titles come from filenames"))
 
     def _reload_presets(self):
         self.preset_combo.blockSignals(True)
@@ -216,142 +750,194 @@ class MainWindow(QMainWindow):
         self.preset_combo.setCurrentText(self.settings.get("active_preset", ""))
         self.preset_combo.blockSignals(False)
 
-    def _preset_changed(self, name: str):
+    def _default_preset_changed(self, name: str):
         if name:
             self.settings["active_preset"] = name
             save_settings(self.settings)
 
-    def _row_of(self, job: Job) -> int:
+    def _update_counts(self):
+        n = len(self.jobs)
+        done = sum(1 for j in self.jobs if j.state == DONE)
+        ready = sum(1 for j in self.jobs if j.state in (READY, ANALYZING))
+        self.count_lbl.setText(f"{n} file{'s' if n != 1 else ''}" + (f" · {done} done" if done else "")
+                               if n else "")
+        self.queue_stack.setCurrentIndex(1 if n else 0)
+        running = self.thread is not None
+        self.start_btn.setEnabled(not running and ready > 0)
+        self.start_btn.setText("Working…" if running else (f"Start queue ({ready})" if ready else "Start queue"))
+        self.cancel_btn.setEnabled(running)
+
+    def _summary_for(self, job: Job):
+        if job.analysis is None:
+            return []
         try:
-            return self.jobs.index(job)
-        except ValueError:
-            return -1
+            return an.build_preview(job.analysis, self.settings, job.preset_name, job.overrides).summary
+        except Exception:
+            return [("error", "preview error")]
 
-    def _set_cell(self, row: int, col: int, text: str, editable=False):
-        self.table.blockSignals(True)
-        item = self.table.item(row, col)
-        if item is None:
-            item = QTableWidgetItem()
-            self.table.setItem(row, col, item)
-        item.setText(text)
-        flags = Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled
-        if editable:
-            flags |= Qt.ItemFlag.ItemIsEditable
-        item.setFlags(flags)
-        self.table.blockSignals(False)
-
-    def _render_row(self, row: int):
-        job = self.jobs[row]
-        editable = job.status == "Queued"
-        self._set_cell(row, COL_FILE, Path(job.path).name)
-        self.table.item(row, COL_FILE).setToolTip(job.path)
-        self._set_cell(row, COL_TITLE, job.search_title, editable)
-        self._set_cell(row, COL_YEAR, str(job.search_year or ""), editable)
-        self._set_cell(row, COL_STATUS, job.status)
-        bar = self.table.cellWidget(row, COL_PROGRESS)
-        if bar is None:
-            bar = QProgressBar()
-            bar.setRange(0, 1000)
-            bar.setTextVisible(True)
-            self.table.setCellWidget(row, COL_PROGRESS, bar)
-        bar.setValue(int(job.progress * 1000))
-        bar.setFormat(f"{job.progress * 100:.1f}%")
-        url = (job.result or {}).get("manifest_url", "") if job.result else (job.error or "")
-        self._set_cell(row, COL_RESULT, url)
-        self.table.item(row, COL_RESULT).setToolTip(url)
-
-    def _rebuild_table(self):
-        self.table.setRowCount(0)
-        self.table.setRowCount(len(self.jobs))
-        for r in range(len(self.jobs)):
-            self._render_row(r)
-
-    def _item_changed(self, item: QTableWidgetItem):
-        row = item.row()
-        if not (0 <= row < len(self.jobs)):
-            return
-        job = self.jobs[row]
-        if item.column() == COL_TITLE:
-            job.search_title = item.text().strip()
-            job.imdb_hint = None
-        elif item.column() == COL_YEAR:
-            t = item.text().strip()
-            job.search_year = int(t) if t.isdigit() else None
+    def _refresh_job(self, job: Job, summary=True, preview=True):
+        entry = self._items.get(id(job))
+        if entry:
+            item, w = entry
+            w.refresh(self._summary_for(job) if summary else None)
+            item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
+        if preview and self.preview.job is job:
+            self.preview.refresh()
+        self._update_counts()
 
     # ------------------------------------------------------------------ queue
     def browse(self):
         exts = " ".join(f"*{e}" for e in sorted(VIDEO_EXTS))
-        paths, _ = QFileDialog.getOpenFileNames(self, "Select movie files", "", f"Video files ({exts});;All files (*)")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Add movies", "", f"Video files ({exts});;All files (*)")
         if paths:
             self.add_files(paths)
 
     def add_files(self, paths: list[str]):
-        with self._lock:
-            existing = {j.path for j in self.jobs if j.status == "Queued"}
-            for p in paths:
-                if p in existing:
-                    continue
-                job = Job(p, self.preset_combo.currentText())
+        existing = {j.path for j in self.jobs if j.state not in (DONE, FAILED, CANCELLED)}
+        added = []
+        for p in paths:
+            if p in existing:
+                continue
+            job = Job(p, self.preset_combo.currentText())
+            job.state = ANALYZING
+            job.status = "Analyzing"
+            job.overrides = an.default_overrides(self.settings, job.preset_name)
+            with self._lock:
                 self.jobs.append(job)
-                self.log(f"Queued {Path(p).name} → search \"{job.search_title}\" ({job.search_year or 'no year'}) "
-                         f"with preset \"{job.preset_name}\"")
-        self._rebuild_table()
-        if self.settings.get("auto_start", True):
+            w = JobItem(job)
+            item = QListWidgetItem()
+            item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
+            self.list.addItem(item)
+            self.list.setItemWidget(item, w)
+            self._items[id(job)] = (item, w)
+            added.append(job)
+            self._analyze(job)
+        if added:
+            self.log_app(f"Added {len(added)} file(s).")
+            if self.list.currentRow() < 0 or len(added) == len(self.jobs):
+                self.list.setCurrentRow(self.jobs.index(added[0]))
+        self._update_counts()
+
+    def _analyze(self, job: Job):
+        settings = dict(self.settings)
+        title, year, imdb = job.search_title, job.search_year, job.imdb_hint
+
+        def work():
+            try:
+                a = an.analyze_file(job.path, settings, title, year, imdb)
+                self.bridge.analyzed.emit(job, a, None)
+            except Exception as e:
+                self.bridge.analyzed.emit(job, None, f"{e}")
+        self.pool.submit(work)
+
+    def _on_analyzed(self, job: Job, a, err):
+        if job not in self.jobs:
+            return
+        job.analysis, job.analysis_error = a, err
+        if job.state == ANALYZING:
+            job.state = BAD if err else READY
+            job.status = "Can't read" if err else "Ready"
+        if err:
+            self.log_job(job, f"Analysis failed: {err}")
+        else:
+            self.log_job(job, "Source " + enc.describe_source(a.source))
+        self._refresh_job(job)
+        if self.settings.get("auto_start") and job.state == READY:
             self.start()
 
+    def _lookup(self, job: Job, title: str, year):
+        job.search_title, job.search_year, job.imdb_hint = title, year, None
+        settings = dict(self.settings)
+
+        def work():
+            if job.analysis is not None:
+                job.analysis.meta, job.analysis.meta_error = an.lookup_metadata(settings, title, year)
+                job.analysis.meta_query = (title, year)
+            self.bridge.meta_done.emit(job)
+        self.pool.submit(work)
+
+    def _on_meta(self, job: Job):
+        self._refresh_job(job)
+
+    def _overrides_changed(self, job: Job):
+        self._refresh_job(job)
+
+    def _apply_all(self, src_job: Job):
+        n = 0
+        for j in self.jobs:
+            if j is not src_job and j.state in EDITABLE | {ANALYZING}:
+                j.preset_name = src_job.preset_name
+                j.overrides = dict(src_job.overrides or {})
+                self._refresh_job(j, preview=False)
+                n += 1
+        self.log_app(f"Applied adjustments to {n} other job(s).")
+
+    def _selection_changed(self, row: int):
+        job = self.jobs[row] if 0 <= row < len(self.jobs) else None
+        self.preview.show_job(job)
+        self.log_view.clear()
+        self.log_view.setPlainText("\n".join(job.log if job else self.app_log))
+        self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
+
     def _next_job(self) -> Job | None:
-        with self._lock:
-            for j in self.jobs:
-                if j.status == "Queued":
-                    j.status = "Starting"
-                    return j
-        return None
+        while True:
+            with self._lock:
+                for j in self.jobs:
+                    if j.state == READY:
+                        j.state = RUNNING
+                        j.status = "Starting"
+                        j.progress = 0.0
+                        j.error = None
+                        return j
+                waiting = any(j.state == ANALYZING for j in self.jobs)
+            if not waiting or (self.worker and self.worker.stop_after_current):
+                return None
+            time.sleep(0.3)
 
     def start(self):
-        if self.thread is not None:
+        if self.thread is not None or not any(j.state in (READY, ANALYZING) for j in self.jobs):
             return
-        if not any(j.status == "Queued" for j in self.jobs):
-            return
-        # Commit any in-progress cell edit.
-        self.table.setCurrentItem(None)
         self.thread = QThread()
         self.worker = Worker(self._next_job, lambda: dict(self.settings))
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
-        self.worker.log.connect(self.log)
+        self.worker.log.connect(self.log_job)
         self.worker.stage.connect(self._on_stage)
         self.worker.job_done.connect(self._on_done)
         self.worker.job_failed.connect(self._on_failed)
         self.worker.finished.connect(self._on_worker_finished)
         self.thread.start()
-        self.start_btn.setEnabled(False)
-        self.cancel_btn.setEnabled(True)
+        self.log_app("Queue started.")
+        self._update_counts()
 
-    def cancel_current(self):
+    def stop(self):
         if self.worker:
+            self.worker.stop_after_current = True
             self.worker.cancel.set()
-            self.log("Cancelling…")
+            self.log_app("Stopping…")
 
     def _on_stage(self, job: Job, status: str, p: float):
         job.status, job.progress = status, p
-        row = self._row_of(job)
-        if row >= 0:
-            self._render_row(row)
+        if job.state != RUNNING:
+            job.state = RUNNING
+            self._refresh_job(job)
+        else:
+            entry = self._items.get(id(job))
+            if entry:
+                entry[1].refresh()
+            if self.preview.job is job:
+                self.preview.h_pills_lay.itemAt(0).widget().setText(f"{status} · {p * 100:.0f}%")
 
     def _on_done(self, job: Job, result: dict):
-        job.status, job.progress, job.result = "✔ Done", 1.0, result
-        self.log(f"✔ {result['title']} ({result['year']}) → {result['manifest_url']}")
-        row = self._row_of(job)
-        if row >= 0:
-            self._render_row(row)
+        job.state, job.status, job.progress, job.result = DONE, "Done", 1.0, result
+        self.log_job(job, f"✔ {result['title']} ({result['year']}) → {result['manifest_url']}")
+        self._refresh_job(job)
 
     def _on_failed(self, job: Job, err: str):
-        job.status = "Cancelled" if err == "Cancelled" else "✘ Failed"
-        job.error = err
-        self.log(f"✘ {Path(job.path).name}: {err}")
-        row = self._row_of(job)
-        if row >= 0:
-            self._render_row(row)
+        job.state = CANCELLED if err == "Cancelled" else FAILED
+        job.status, job.error = ("Cancelled" if err == "Cancelled" else "Failed"), err
+        self.log_job(job, f"✘ {err}")
+        self._refresh_job(job)
 
     def _on_worker_finished(self):
         if self.thread:
@@ -359,64 +945,51 @@ class MainWindow(QMainWindow):
             self.thread.wait()
         self.thread = None
         self.worker = None
-        self.start_btn.setEnabled(True)
-        self.cancel_btn.setEnabled(False)
-        # Files may have been dropped with auto-start off, or retried meanwhile.
-        if self.settings.get("auto_start", True) and any(j.status == "Queued" for j in self.jobs):
-            self.start()
+        self.log_app("Queue finished.")
+        self._update_counts()
+        for j in self.jobs:
+            if self.preview.job is j:
+                self.preview.refresh()
+
+    def _selected_jobs(self) -> list[Job]:
+        rows = sorted({self.list.row(i) for i in self.list.selectedItems()})
+        return [self.jobs[r] for r in rows if 0 <= r < len(self.jobs)]
+
+    def _remove(self, jobs: list[Job]):
+        for j in jobs:
+            if j.state == RUNNING:
+                continue
+            item, _w = self._items.pop(id(j))
+            self.list.takeItem(self.list.row(item))
+            with self._lock:
+                self.jobs.remove(j)
+        self._selection_changed(self.list.currentRow())
+        self._update_counts()
 
     def remove_selected(self):
-        rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
-        with self._lock:
-            for r in rows:
-                if self.jobs[r].status in ("Queued", "✔ Done", "✘ Failed", "Cancelled"):
-                    del self.jobs[r]
-        self._rebuild_table()
+        self._remove(self._selected_jobs())
 
     def clear_finished(self):
-        with self._lock:
-            self.jobs = [j for j in self.jobs if j.status not in ("✔ Done", "✘ Failed", "Cancelled")]
-        self._rebuild_table()
+        self._remove([j for j in self.jobs if j.state in (DONE, FAILED, CANCELLED, BAD)])
 
     def retry_failed(self):
-        with self._lock:
-            for j in self.jobs:
-                if j.status in ("✘ Failed", "Cancelled"):
-                    j.status, j.progress, j.error = "Queued", 0.0, None
-        self._rebuild_table()
-        self.start()
+        for j in self.jobs:
+            if j.state in (FAILED, CANCELLED):
+                j.state, j.status, j.progress, j.error = READY, "Ready", 0.0, None
+                self._refresh_job(j)
 
-    def _selected_job(self) -> Job | None:
-        rows = {i.row() for i in self.table.selectedIndexes()}
-        return self.jobs[min(rows)] if rows else None
-
-    def copy_url(self):
-        job = self._selected_job()
-        if job and job.result:
-            QGuiApplication.clipboard().setText(job.result["manifest_url"])
-            self.statusBar().showMessage("Manifest URL copied", 3000)
-
-    def _open_result(self, row: int, col: int):
-        job = self.jobs[row]
-        if col == COL_RESULT and job.result:
-            QDesktopServices.openUrl(QUrl(job.result["manifest_url"]))
-        elif job.result:
-            self._open_folder(job.result["folder"])
-
-    def open_output(self):
-        job = self._selected_job()
-        folder = job.result["folder"] if job and job.result else self.settings.get("output_dir", "")
-        self._open_folder(folder)
-
-    @staticmethod
-    def _open_folder(folder: str):
-        if not folder:
-            return
-        Path(folder).mkdir(parents=True, exist_ok=True)
+    def _open_item(self, item: QListWidgetItem):
+        job = self.jobs[self.list.row(item)]
+        folder = job.result["folder"] if job.result else str(Path(job.path).parent)
         if sys.platform == "win32":
             os.startfile(folder)  # type: ignore[attr-defined]
         else:
             QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    def copy_url(self):
+        jobs = [j for j in self._selected_jobs() if j.result]
+        if jobs:
+            QGuiApplication.clipboard().setText("\n".join(j.result["manifest_url"] for j in jobs))
 
     # ------------------------------------------------------------------ settings
     def open_settings(self):
@@ -425,38 +998,54 @@ class MainWindow(QMainWindow):
             self.settings = dlg.result_settings
             save_settings(self.settings)
             self._reload_presets()
-            self._update_tools_label()
-            self.log("Settings saved.")
+            self._update_tool_pills()
+            names = {p["name"] for p in self.settings["presets"]}
+            for j in self.jobs:
+                if j.state in EDITABLE | {ANALYZING, BAD}:
+                    if j.preset_name not in names:
+                        j.preset_name = self.settings["active_preset"]
+                        j.overrides = an.default_overrides(self.settings, j.preset_name)
+                    if j.state != ANALYZING:        # settings can change what analysis finds
+                        j.state, j.status = ANALYZING, "Analyzing"
+                        self._refresh_job(j)
+                        self._analyze(j)
+            if self.preview.job:
+                self.preview.show_job(self.preview.job)
+            self.log_app("Settings saved.")
 
     def closeEvent(self, e):
         if self.thread is not None:
-            if QMessageBox.question(self, APP_NAME, "A job is running. Cancel it and quit?") != \
+            if QMessageBox.question(self, APP_NAME, "A job is running. Stop it and quit?") != \
                     QMessageBox.StandardButton.Yes:
                 e.ignore()
                 return
-            with self._lock:
-                for j in self.jobs:
-                    if j.status == "Queued":
-                        j.status = "Cancelled"
-            self.cancel_current()
+            self.stop()
             self.thread.quit()
             self.thread.wait(5000)
+        self.pool.shutdown(wait=False, cancel_futures=True)
         e.accept()
 
 
 def main():
     if sys.platform == "win32":
-        try:  # own taskbar icon/grouping instead of python.exe's
+        try:
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("V4C.MovieMaster")
         except Exception:
             pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setStyle("Fusion")
+    theme.apply(app)
     w = MainWindow()
     w.show()
-    # Files passed on the command line (e.g. dropped onto the .exe icon).
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            hwnd = int(w.winId())   # dark title bar on Windows 10 20H1+ / 11
+            val = ctypes.c_int(1)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val), ctypes.sizeof(val))
+        except Exception:
+            pass
     args = [a for a in sys.argv[1:] if Path(a).exists()]
     if args:
         w.add_files(args)

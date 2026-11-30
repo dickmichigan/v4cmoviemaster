@@ -83,7 +83,7 @@ DEFAULT_SETTINGS = {
     # output
     "output_dir": str(Path.home() / "Videos" / "V4CMovieMaster"),
     "delete_local_after_upload": False,
-    "auto_start": True,
+    "auto_start": False,         # start as soon as files are dropped (off: review the preview first)
     # presets
     "active_preset": DEFAULT_PRESETS[0]["name"],
     "presets": DEFAULT_PRESETS,
@@ -97,7 +97,10 @@ DEFAULT_SETTINGS = {
     "include_sidecar_subtitles": True,   # .srt/.ass/.vtt/.sup/.idx files next to the movie
     "ocr_picture_subtitles": True,       # PGS / VobSub -> text via Tesseract
     "tesseract_path": "",                # empty = auto-detect
-    "preferred_audio_language": "",      # e.g. "eng"; empty = the file's default track
+    "preferred_audio_language": "",
+    # per-job adjustment defaults (main window, right panel)
+    "default_volume_db": 0.0,
+    "default_drc": 6.0,                  # compressor ratio N:1, 0 = off      # e.g. "eng"; empty = the file's default track
     # bunny.net
     "bunny_storage_zone": "",
     "bunny_storage_password": "",

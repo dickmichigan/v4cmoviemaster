@@ -13,7 +13,8 @@ from . import encoding as enc
 from . import ffmpeg_tools as ff
 from . import metadata as md
 from .bunny import BunnyStorage
-from .config import get_preset, load_template_text
+from .analysis import analyze_file, effective_versions, lookup_metadata
+from .config import load_template_text
 from .manifest import render_manifest
 
 MIME = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mkv": "video/x-matroska",
@@ -31,9 +32,14 @@ class Job:
         self.search_year = guess["year"]
         self.imdb_hint = guess["imdb_id"]
         self.status = "Queued"
+        self.state = "ready"
         self.progress = 0.0
         self.result: dict | None = None
         self.error: str | None = None
+        self.overrides: dict | None = None      # per-job tweaks from the preview panel
+        self.analysis = None                    # analysis.Analysis, filled in the background
+        self.analysis_error: str | None = None
+        self.log: list[str] = []
 
 
 class Reporter:
@@ -56,8 +62,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         raise ff.FFmpegError("ffmpeg/ffprobe not found. Put ffmpeg.exe and ffprobe.exe next to the app, "
                              "add them to PATH, or set their paths in Settings.")
     src = Path(job.path)
-    preset = get_preset(settings, job.preset_name)
-    versions = preset["versions"][:2]
+    versions = effective_versions(settings, job.preset_name, job.overrides)
 
     # Weights of each stage in the overall progress bar.
     W_PROBE, W_ENC, W_SUBS, W_UP = 0.02, 0.68, 0.05, 0.25
@@ -65,24 +70,32 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     def overall(base: float, span: float):
         return lambda p: rep.stage(job.status, base + span * p)
 
-    # 1. Probe ------------------------------------------------------------
-    rep.stage("Probing", 0.0)
-    info = ff.probe(ffprobe, str(src))
-    duration = ff.runtime_seconds(info)
+    # 1. Probe / analysis (reused from the queue preview when available) ----
+    title, year = job.search_title, job.search_year
+    a = job.analysis
+    if a is None:
+        rep.stage("Analyzing", 0.0)
+        a = analyze_file(str(src), settings, title, year, job.imdb_hint)
+        job.analysis = a
+    info, duration, srcinfo, has_zscale = a.info, a.duration, a.source, a.has_zscale
     rep.log(f"Runtime: {ff.format_hms(duration)} ({duration:.3f} s)")
+    rep.log("Source " + enc.describe_source(srcinfo))
+    for note in srcinfo.notes:
+        rep.log("  note: " + note)
 
     # 2. Metadata ---------------------------------------------------------
     rep.stage("Metadata", W_PROBE / 2)
-    title, year = job.search_title, job.search_year
     if not title:
         title = ff.embedded_title(info) or src.stem
-    try:
-        meta = md.lookup(settings, title, year, job.imdb_hint)
+    if a.meta is None or a.meta_query != (title, year):   # search changed after analysis
+        a.meta, a.meta_error = lookup_metadata(settings, title, year, job.imdb_hint)
+        a.meta_query = (title, year)
+    meta = a.meta
+    if a.meta_error:
+        rep.log(f"WARNING: metadata lookup failed, using filename: {a.meta_error}")
+    else:
         rep.log(f"Metadata ({meta['source']}): {meta['title']} ({meta['year']}) "
                 f"imdb={meta['imdb_id']} tmdb={meta['tmdb_id']}")
-    except Exception as e:  # metadata is nice-to-have; never fail the job over it
-        rep.log(f"WARNING: metadata lookup failed, using filename: {e}")
-        meta = md.empty_metadata(title, year)
 
     slug = md.slugify(f"{meta['title']} {meta['year'] or ''}")
     names = {"title": md.safe_name(meta["title"]), "year": meta["year"] or "", "slug": slug,
@@ -92,15 +105,13 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     work = Path(settings.get("output_dir") or src.parent) / folder_name
     work.mkdir(parents=True, exist_ok=True)
     rep.log(f"Working folder: {work}")
+    o = job.overrides or {}
+    rep.log(f"Adjustments: video {', '.join(str(v['video_bitrate_kbps']) + 'k' for v in versions)}, "
+            f"audio {enc.CHANNEL_CHOICES.get(int(versions[0]['audio_channels']), '?')}, "
+            f"volume {float(o.get('volume_db', 0)):+g} dB, DRC "
+            f"{str(versions[0]['drc']) + ':1' if versions[0]['drc'] > 1 else 'off'}")
 
     # 3. Encode the two versions -----------------------------------------
-    rep.stage("Analyzing source", W_PROBE * 0.75)
-    srcinfo = enc.analyze(ffprobe, str(src), info, duration, settings.get("preferred_audio_language", ""))
-    rep.log("Source " + enc.describe_source(srcinfo))
-    for note in srcinfo.notes:
-        rep.log("  note: " + note)
-    has_zscale = enc.ffmpeg_has_filter(ffmpeg, "zscale") if srcinfo.hdr else True
-
     outputs = []
     for i, v in enumerate(versions):
         if cancel.is_set():

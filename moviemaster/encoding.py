@@ -242,6 +242,10 @@ class Plan:
     projected_gib: float
     reasons: list[str]
     filters: list[str]
+    video_kbps: float = 0          # copied stream's bitrate, or the encode target
+    audio_channels_out: int = 0
+    audio_kbps: float = 0
+    audio_filters: list[str] = field(default_factory=list)
 
 
 def _target_size(src: Source, max_w: int, max_h: int) -> tuple[int, int, bool]:
@@ -276,20 +280,58 @@ def video_copy_blockers(src: Source, v: dict) -> list[str]:
     return b
 
 
+CHANNEL_CHOICES = {0: "Source (up to 5.1)", 1: "Mono", 2: "Stereo", 6: "5.1 surround"}
+
+
+def output_channels(src: Source, v: dict) -> int:
+    """Channels of the output audio: never upmixes, 0 = keep the source layout (max 5.1)."""
+    want = int(v.get("audio_channels", 2))
+    src_ch = src.a_channels or 2
+    return min(src_ch, 6) if want == 0 else min(src_ch, want)
+
+
+def output_audio_kbps(v: dict, channels: int) -> float:
+    """The configured AAC bitrate is for stereo/mono. Surround gets twice that."""
+    base = float(v.get("audio_bitrate_kbps", 192))
+    return base * 2 if channels > 2 else base
+
+
+def audio_filters(v: dict) -> list[str]:
+    """DRC (compressor ratio N:1, 0/1 = off) followed by a volume boost and a safety limiter."""
+    out = []
+    drc = float(v.get("drc", 0) or 0)
+    boost = float(v.get("volume_db", 0) or 0)
+    if drc > 1:
+        # Night-mode style: compress everything above -24 dBFS, then win back part of the
+        # reduction as make-up gain so dialogue ends up louder rather than explosions quieter.
+        makeup_db = 0.4 * 24 * (1 - 1 / drc)
+        out.append(f"acompressor=threshold=-24dB:ratio={drc:g}:attack=20:release=250:"
+                   f"makeup={10 ** (makeup_db / 20):.3f}")
+    if boost:
+        out.append(f"volume={boost:+g}dB")
+    if out:
+        out.append("alimiter=limit=0.97:level=disabled")
+    return out
+
+
 def audio_copy_blockers(src: Source, v: dict) -> list[str]:
     b = []
     if src.a_codec != "aac":
         b.append(f"codec is {src.a_codec}, not AAC")
-    if src.a_channels > int(v.get("audio_channels", 2)):
-        b.append(f"{src.a_channels} channels > {v.get('audio_channels', 2)}")
+    want = int(v.get("audio_channels", 2))
+    if src.a_channels > (6 if want == 0 else want):
+        b.append(f"{src.a_channels} channels → {CHANNEL_CHOICES.get(want, want)}")
+    if audio_filters(v):
+        b.append("volume boost / DRC needs re-encoding")
     return b
 
 
 def plan_version(src: Source, v: dict, has_zscale: bool = True) -> Plan:
     if src.v_index is None:
         raise ValueError("The file has no video stream.")
+    out_ch = output_channels(src, v) if src.a_index is not None else 0
     target_v = float(v.get("video_bitrate_kbps", 3200))
-    target_a = float(v.get("audio_bitrate_kbps", 192)) if src.a_index is not None else 0
+    target_a = output_audio_kbps(v, out_ch) if src.a_index is not None else 0
     limit = float(v.get("max_total_kbps", 0)) or float("inf")
     allow = bool(v.get("allow_copy", True))
 
@@ -336,7 +378,11 @@ def plan_version(src: Source, v: dict, has_zscale: bool = True) -> Plan:
         filters.append("format=yuv420p")
     else:
         w, h = src.width, src.height
-    return Plan(cv, ca, w, h, total, kbps_to_gib(total, src.duration), reasons, filters)
+    return Plan(cv, ca, w, h, total, kbps_to_gib(total, src.duration), reasons, filters,
+                video_kbps=src.v_kbps if cv else target_v,
+                audio_channels_out=(src.a_channels if ca else out_ch),
+                audio_kbps=(src.a_kbps if ca else target_a),
+                audio_filters=[] if ca else audio_filters(v))
 
 
 def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, plan: Plan,
@@ -379,8 +425,10 @@ def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, p
     elif plan.copy_audio:
         aargs = ["-c:a", "copy"]
     else:
-        ch = min(src.a_channels or 2, int(v.get("audio_channels", 2)))
-        aargs = ["-c:a", "aac", "-b:a", f"{int(v.get('audio_bitrate_kbps', 192))}k", "-ac", str(ch)]
+        aargs = []
+        if plan.audio_filters:
+            aargs += ["-af", ",".join(plan.audio_filters)]
+        aargs += ["-c:a", "aac", "-b:a", f"{int(plan.audio_kbps)}k", "-ac", str(plan.audio_channels_out)]
 
     tail = ["-movflags", "+faststart", "-f", "mp4", dst]
     two_pass_x264 = (not plan.copy_video and v.get("two_pass", True)

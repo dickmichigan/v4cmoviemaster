@@ -100,14 +100,38 @@ recordings) aren't supported.
 
 ## Using it
 
-* Drop one or more files (or a folder) on the drop zone, or click it to browse.
-* With **auto-start** on, processing begins right away and the queue runs one movie at a time.
-* With auto-start off, you can first edit the **Search title / Year** cells if the filename guess is wrong,
-  then press **Start**.
-* If the metadata lookup fails, the job continues using the title from the filename, and a warning is logged.
-* Double-click a finished row to open its output folder. Double-click the URL cell to open the manifest.
-  **Copy manifest URL** copies the link.
-* **Cancel current** stops ffmpeg or the upload immediately. **Retry failed** re-queues failed or cancelled jobs.
+The window has two halves: the **queue** on the left and the **preview** of the selected movie on
+the right.
+
+* **Add movies** by dropping files or whole folders **anywhere on the window**, or with *Add files…*.
+  Each file is analyzed in the background: streams, real frame timing, audio bitrate, subtitles and
+  the metadata match.
+* **Preview** (right side). Select a queued movie to see, before anything runs:
+  * the source, and for each output version whether video and audio are **copied** or **encoded**
+    (resolution, bitrate, frame rate, deinterlace, HDR→SDR, projected size), as colour-coded tags
+  * the audio track picked, downmix, DRC and volume
+  * every subtitle track and how it becomes VTT (direct or OCR)
+  * **warnings**, e.g. variable frame rate, the source being smaller than the target, both versions
+    coming out the same size, an OCR language not installed, missing Bunny.net settings, or a metadata
+    match failing
+* **Adjustments** (per movie). Change the preset, each version's video bitrate, the audio channel
+  layout (*Stereo*, *Mono*, *5.1*, or *Source up to 5.1*; it never upmixes), **volume boost** (dB) and
+  **DRC** (on by default, ratio **6:1**). The preview updates instantly. *Apply to all queued* copies
+  the adjustments to every other waiting movie. If the title match is wrong, fix *Search title / Year*
+  and press *Look up*.
+* **Start queue** encodes every *Ready* movie one after another. Files dropped while it runs are picked
+  up too. **Stop** cancels the current job and halts the queue. **Retry failed** puts failed or
+  cancelled jobs back to *Ready*.
+* The **Log** tab shows the full log for the selected movie. Double-click a finished movie to open its
+  output folder.
+
+### DRC and volume
+
+DRC is a compressor: above −24 dBFS, every *N* dB of input becomes 1 dB of output, and part of the
+reduction is won back as make-up gain. Quiet dialogue comes up and loud effects come down, which suits
+TV speakers and late-night viewing. A volume boost is applied after DRC, and a limiter at −0.3 dBFS
+prevents clipping. Either setting forces the audio to be re-encoded, even when the source is already
+AAC. Set DRC to *Off* and the boost to 0 dB to allow copying AAC audio untouched.
 
 ## The JSON manifest
 

@@ -90,7 +90,7 @@ class SettingsDialog(QDialog):
 
         self.output_dir = QLineEdit(self.s.get("output_dir", ""))
         f.addRow("Local output folder:", _browse_row(self.output_dir, self._pick_dir))
-        self.auto_start = QCheckBox("Start processing as soon as files are dropped")
+        self.auto_start = QCheckBox("Start the queue as soon as dropped files are analyzed (skip reviewing the preview)")
         self.auto_start.setChecked(self.s.get("auto_start", True))
         f.addRow("", self.auto_start)
         self.delete_local = QCheckBox("Delete local encoded video/subtitle files after a successful upload")
@@ -137,8 +137,8 @@ class SettingsDialog(QDialog):
     def _check_tools(self):
         a = ff.find_tool("ffmpeg", self.ffmpeg.text().strip())
         b = ff.find_tool("ffprobe", self.ffprobe.text().strip())
-        ok = "<span style='color:green'>✔ {}</span>"
-        bad = "<span style='color:#c00'>✘ {} not found</span>"
+        ok = "<span style='color:#a9d89c'>✔ {}</span>"
+        bad = "<span style='color:#f2908a'>✘ {} not found</span>"
         self.tool_status.setText("<br>".join([
             ok.format(a) if a else bad.format("ffmpeg"),
             ok.format(b) if b else bad.format("ffprobe"),
@@ -147,7 +147,7 @@ class SettingsDialog(QDialog):
             t = bs.find_tesseract(self.tesseract.text().strip())
             if t:
                 langs = sorted(bs.tesseract_languages(t) - {"osd"})
-                self.tess_status.setText(ok.format(t) + f"<br><span style='color:gray'>OCR languages: "
+                self.tess_status.setText(ok.format(t) + f"<br><span style='color:#a08c7d'>OCR languages: "
                                          f"{', '.join(langs) or 'none'}</span>")
             else:
                 self.tess_status.setText(
@@ -203,7 +203,7 @@ class SettingsDialog(QDialog):
                                        "medium", "slow", "slower", "veryslow"])
             e["extra_video_args"].setPlaceholderText("optional, e.g. -tune film")
             for lbl in ("_target", "_limit"):
-                e[lbl].setStyleSheet("color: gray")
+                e[lbl].setStyleSheet("color: #a08c7d")
             res = QHBoxLayout()
             res.addWidget(e["max_width"])
             res.addWidget(QLabel("×"))
@@ -446,7 +446,7 @@ class SettingsDialog(QDialog):
         f.addRow("JSON file name:", self.manifest_name)
         hint = QLabel("Name placeholders: {title} {year} {slug} {imdb_id} {tmdb_id}; video names also {suffix} {label}.\n"
                       "Result: https://<CDN hostname>/<base folder>/<movie folder>/<file>")
-        hint.setStyleSheet("color: gray")
+        hint.setStyleSheet("color: #a08c7d")
         hint.setWordWrap(True)
         f.addRow("", hint)
         test = QPushButton("Test connection")
