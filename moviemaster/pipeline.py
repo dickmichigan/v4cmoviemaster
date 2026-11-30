@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from . import bitmap_subs as bs
+from . import encoding as enc
 from . import ffmpeg_tools as ff
 from . import metadata as md
 from .bunny import BunnyStorage
@@ -58,7 +60,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     versions = preset["versions"][:2]
 
     # Weights of each stage in the overall progress bar.
-    W_PROBE, W_ENC, W_SUBS, W_UP = 0.02, 0.70, 0.03, 0.25
+    W_PROBE, W_ENC, W_SUBS, W_UP = 0.02, 0.68, 0.05, 0.25
 
     def overall(base: float, span: float):
         return lambda p: rep.stage(job.status, base + span * p)
@@ -92,25 +94,56 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     rep.log(f"Working folder: {work}")
 
     # 3. Encode the two versions -----------------------------------------
+    rep.stage("Analyzing source", W_PROBE * 0.75)
+    srcinfo = enc.analyze(ffprobe, str(src), info, duration, settings.get("preferred_audio_language", ""))
+    rep.log("Source " + enc.describe_source(srcinfo))
+    for note in srcinfo.notes:
+        rep.log("  note: " + note)
+    has_zscale = enc.ffmpeg_has_filter(ffmpeg, "zscale") if srcinfo.hdr else True
+
     outputs = []
     for i, v in enumerate(versions):
         if cancel.is_set():
             raise ff.Cancelled()
         fname = md.safe_name(_fmt(settings.get("file_template", "{slug}-{suffix}"),
-                                  {**names, "suffix": v.get("suffix", f"v{i + 1}"),
+                                  {**names, "suffix": v.get("suffix") or v.get("label") or f"v{i + 1}",
                                    "label": v.get("label", "")}))
-        dst = work / f"{fname}.{v.get('extension', 'mp4').lstrip('.')}"
-        label = f"Encoding {v.get('label', i + 1)} ({i + 1}/{len(versions)})"
-        rep.stage(label, W_PROBE + W_ENC * i / len(versions))
-        rep.log(f"{label} -> {dst.name}")
-        rep.log(f"  ffmpeg -i <src> {v['args']} <dst>")
-        job.status = label
-        ff.encode(ffmpeg, str(src), str(dst), v["args"], duration,
-                  overall(W_PROBE + W_ENC * i / len(versions), W_ENC / len(versions)), cancel)
-        w, h = ff.video_dimensions(ffprobe, str(dst))
-        outputs.append({"label": v.get("label", ""), "path": dst, "width": w, "height": h,
-                        "size_bytes": dst.stat().st_size})
-        rep.log(f"  done: {dst.stat().st_size / 1_048_576:.1f} MiB, {w}x{h}")
+        dst = work / f"{fname}.mp4"
+        plan = enc.plan_version(srcinfo, v, has_zscale)
+        mode = (f"video {'COPY' if plan.copy_video else 'ENCODE'} + "
+                f"audio {'none' if srcinfo.a_index is None else 'COPY' if plan.copy_audio else 'ENCODE'}")
+        rep.log(f"{v.get('label')}: {mode} -> {dst.name} {plan.width}x{plan.height} "
+                f"{float(srcinfo.fps):.3f} fps CFR, projected {plan.projected_kbps:.0f} kbps "
+                f"= {plan.projected_gib:.2f} GiB (threshold {v.get('max_total_kbps')} kbps)")
+        for r in plan.reasons:
+            rep.log("  " + r)
+        passlog = work / f".{fname}-2pass"
+        cmds = enc.build_commands(ffmpeg, str(src), str(dst), srcinfo, v, plan, str(passlog))
+        base, span, acc = W_PROBE + W_ENC * i / len(versions), W_ENC / len(versions), 0.0
+        try:
+            for argv, weight, step in cmds:
+                job.status = f"{v.get('label')} {step} ({i + 1}/{len(versions)})"
+                rep.stage(job.status, base + span * acc)
+                rep.log("  ffmpeg " + " ".join(argv[1:]))
+                ff.run_ffmpeg(argv, duration, overall(base + span * acc, span * weight), cancel)
+                acc += weight
+        finally:
+            for f in work.glob(passlog.name + "*"):
+                f.unlink(missing_ok=True)
+
+        out_info = ff.probe(ffprobe, str(dst))
+        ov = next((st for st in out_info.get("streams", []) if st.get("codec_type") == "video"), {})
+        oa = next((st for st in out_info.get("streams", []) if st.get("codec_type") == "audio"), {})
+        if ov.get("codec_name") != "h264" or (srcinfo.a_index is not None and oa.get("codec_name") != "aac"):
+            raise ff.FFmpegError(f"Output check failed: video={ov.get('codec_name')} audio={oa.get('codec_name')}")
+        size = dst.stat().st_size
+        kbps = size * 8 / duration / 1000 if duration else 0
+        outputs.append({"label": v.get("label", ""), "path": dst, "width": ov.get("width"),
+                        "height": ov.get("height"), "size_bytes": size, "bitrate_kbps": round(kbps),
+                        "video_mode": "copy" if plan.copy_video else "encode",
+                        "audio_mode": "copy" if plan.copy_audio else "encode"})
+        rep.log(f"  done: {size / 2**30:.2f} GiB, {kbps:.0f} kbps average, "
+                f"{ov.get('width')}x{ov.get('height')} {ov.get('profile', '')} {ov.get('r_frame_rate')} fps")
 
     # 4. Subtitles --------------------------------------------------------
     subs = []
@@ -118,6 +151,10 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     job.status = "Subtitles"
     rep.stage("Subtitles", base_sub)
     used_names: set[str] = set()
+    video_start = ff.video_start_time(info)
+    tesseract = None
+    if settings.get("ocr_picture_subtitles", True):
+        tesseract = bs.find_tesseract(settings.get("tesseract_path", ""))
 
     def sub_name(lang: str, forced: bool, sdh: bool) -> Path:
         base = f"{slug}.{lang}" + (".forced" if forced else "") + (".sdh" if sdh else "")
@@ -127,6 +164,29 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         used_names.add(n)
         return work / f"{n}.vtt"
 
+    def ocr(path: str, stream_index, s: dict, offset: float, what: str) -> bool:
+        if not settings.get("ocr_picture_subtitles", True):
+            rep.log(f"Skipping {what} ({s['label']}): picture subtitles and OCR is turned off in Settings.")
+            return False
+        if not tesseract:
+            rep.log(f"Skipping {what} ({s['label']}): picture subtitles need Tesseract OCR, which wasn't "
+                    f"found. Install it or set its path in Settings -> General.")
+            return False
+        dst = sub_name(s["language"], s["forced"], s["sdh"])
+        job.status = f"OCR {what}"
+        rep.log(f"{what} ({s['label']}): OCR -> {dst.name}")
+        try:
+            n = bs.ocr_to_vtt(path, stream_index, str(dst), s["language"], tesseract, offset, cancel,
+                              rep.log, lambda p: rep.stage(job.status, base_sub + W_SUBS * 0.9 * p))
+        except ff.Cancelled:
+            raise
+        except Exception as e:
+            rep.log(f"WARNING: OCR of {what} failed: {e}")
+            return False
+        subs.append({**s, "path": dst})
+        rep.log(f"  {n} cues written. OCR text can contain errors, so spot-check {dst.name}.")
+        return True
+
     if settings.get("extract_subtitles", True):
         streams = ff.subtitle_streams(info)
         if not streams:
@@ -134,25 +194,33 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         for s in streams:
             if cancel.is_set():
                 raise ff.Cancelled()
+            what = f"Subtitle #{s['index']} ({s['codec']})"
             if not s["text_based"]:
-                rep.log(f"Skipping subtitle #{s['index']} ({s['label']}, {s['codec']}): image-based "
-                        f"subtitles can't be converted to VTT without OCR.")
+                if s["codec"] in bs.SUPPORTED_CODECS:
+                    ocr(str(src), s["index"], s, video_start, what)
+                else:
+                    rep.log(f"Skipping {what} ({s['label']}): this picture format isn't supported for OCR.")
                 continue
             dst = sub_name(s["language"], s["forced"], s["sdh"])
             try:
-                ff.extract_subtitle_vtt(ffmpeg, str(src), s["index"], str(dst), duration,
-                                        ff.video_start_time(info), cancel)
+                ff.extract_subtitle_vtt(ffmpeg, str(src), s["index"], str(dst), duration, video_start, cancel)
                 subs.append({**s, "path": dst})
-                rep.log(f"Subtitle #{s['index']} ({s['label']}, {s['codec']}) -> {dst.name}")
+                rep.log(f"{what} ({s['label']}) -> {dst.name}")
             except ff.FFmpegError as e:
                 rep.log(f"WARNING: subtitle #{s['index']} failed: {e}")
     if settings.get("include_sidecar_subtitles", True):
         for s in ff.find_sidecar_subtitles(src):
+            if cancel.is_set():
+                raise ff.Cancelled()
+            what = f"Sidecar {Path(s['path']).name}"
+            if s.get("bitmap"):
+                ocr(s["path"], None, s, 0.0, what)
+                continue
             dst = sub_name(s["language"], s["forced"], s["sdh"])
             try:
                 ff.convert_subtitle_file_vtt(ffmpeg, s["path"], str(dst), cancel)
                 subs.append({**s, "path": dst})
-                rep.log(f"Sidecar subtitle {Path(s['path']).name} -> {dst.name}")
+                rep.log(f"{what} -> {dst.name}")
             except ff.FFmpegError as e:
                 rep.log(f"WARNING: sidecar subtitle {s['path']} failed: {e}")
 
@@ -188,7 +256,8 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     manifest_name = _fmt(manifest_name, names)
     manifest_remote = f"{remote_folder}/{manifest_name}"
     videos = [{"label": o["label"], "url": o["url"], "filename": o["path"].name,
-               "size_bytes": o["size_bytes"], "width": o["width"], "height": o["height"]} for o in outputs]
+               "size_bytes": o["size_bytes"], "width": o["width"], "height": o["height"],
+               "bitrate_kbps": o["bitrate_kbps"]} for o in outputs]
     subtitles = [{"language": s["language"], "label": s["label"], "url": s["url"],
                   "filename": s["path"].name, "default": s.get("default", False),
                   "forced": s.get("forced", False)} for s in subs]

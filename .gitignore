@@ -8,3 +8,4 @@ venv/
 output/
 ffmpeg.exe
 ffprobe.exe
+tesseract/

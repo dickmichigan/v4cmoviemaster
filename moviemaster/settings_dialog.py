@@ -8,13 +8,15 @@ import json
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit,
-    QPushButton, QTabWidget, QVBoxLayout, QWidget,
+    QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from . import bitmap_subs as bs
 from . import ffmpeg_tools as ff
 from .config import BUNNY_REGIONS, DEFAULT_PRESETS, load_template_text, save_template_text
+from .encoding import kbps_to_gib
 from .manifest import DEFAULT_TEMPLATE, describe_tokens, render_manifest
 
 
@@ -22,6 +24,15 @@ def _mono() -> QFont:
     f = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
     f.setPointSize(max(f.pointSize(), 9))
     return f
+
+
+def _spin(lo: int, hi: int, step: int, suffix: str = "") -> QSpinBox:
+    sp = QSpinBox()
+    sp.setRange(lo, hi)
+    sp.setSingleStep(step)
+    sp.setSuffix(suffix)
+    sp.setMinimumWidth(110)
+    return sp
 
 
 def _browse_row(edit: QLineEdit, pick) -> QWidget:
@@ -47,6 +58,7 @@ class SettingsDialog(QDialog):
         tabs = QTabWidget()
         tabs.addTab(self._general_tab(), "General")
         tabs.addTab(self._presets_tab(), "Encoding presets")
+        self.resize(1000, 760)
         tabs.addTab(self._metadata_tab(), "Metadata")
         tabs.addTab(self._bunny_tab(), "Bunny.net")
         tabs.addTab(self._manifest_tab(), "JSON manifest")
@@ -75,7 +87,6 @@ class SettingsDialog(QDialog):
         detect = QPushButton("Check tools")
         detect.clicked.connect(self._check_tools)
         f.addRow(detect, self.tool_status)
-        self._check_tools()
 
         self.output_dir = QLineEdit(self.s.get("output_dir", ""))
         f.addRow("Local output folder:", _browse_row(self.output_dir, self._pick_dir))
@@ -87,16 +98,29 @@ class SettingsDialog(QDialog):
         f.addRow("", self.delete_local)
 
         f.addRow(QLabel("<b>Subtitles</b>"))
-        self.extract_subs = QCheckBox("Extract embedded text subtitles (SRT/ASS/mov_text…) and convert to .vtt")
+        self.extract_subs = QCheckBox("Extract embedded subtitles and convert them to .vtt")
         self.extract_subs.setChecked(self.s.get("extract_subtitles", True))
         f.addRow("", self.extract_subs)
-        self.sidecar_subs = QCheckBox("Also convert subtitle files next to the movie (Movie.en.srt, …)")
+        self.sidecar_subs = QCheckBox("Also convert subtitle files next to the movie (Movie.en.srt, Movie.sup, …)")
         self.sidecar_subs.setChecked(self.s.get("include_sidecar_subtitles", True))
         f.addRow("", self.sidecar_subs)
-        note = QLabel("Image-based subtitles (Blu-ray PGS, DVD VobSub) can't become VTT without OCR and are skipped.")
-        note.setWordWrap(True)
-        note.setStyleSheet("color: gray")
-        f.addRow("", note)
+        self.ocr_subs = QCheckBox("OCR picture subtitles (Blu-ray PGS / .sup, DVD VobSub / .idx+.sub) into .vtt")
+        self.ocr_subs.setChecked(self.s.get("ocr_picture_subtitles", True))
+        f.addRow("", self.ocr_subs)
+        self.tesseract = QLineEdit(self.s.get("tesseract_path", ""))
+        self.tesseract.setPlaceholderText("auto-detect (C:\\Program Files\\Tesseract-OCR, next to the app, PATH)")
+        f.addRow("Tesseract OCR:", _browse_row(self.tesseract,
+                                               lambda: self._pick_file(self.tesseract, "Executables (*.exe);;All files (*)")))
+        self.tess_status = QLabel()
+        self.tess_status.setWordWrap(True)
+        self.tess_status.setOpenExternalLinks(True)
+        f.addRow("", self.tess_status)
+
+        f.addRow(QLabel("<b>Audio</b>"))
+        self.audio_lang = QLineEdit(self.s.get("preferred_audio_language", ""))
+        self.audio_lang.setPlaceholderText("e.g. eng. Empty = the file's default audio track")
+        f.addRow("Preferred audio language:", self.audio_lang)
+        self._check_tools()
         return w
 
     def _pick_file(self, edit: QLineEdit, flt: str):
@@ -119,6 +143,17 @@ class SettingsDialog(QDialog):
             ok.format(a) if a else bad.format("ffmpeg"),
             ok.format(b) if b else bad.format("ffprobe"),
         ]))
+        if hasattr(self, "tess_status"):
+            t = bs.find_tesseract(self.tesseract.text().strip())
+            if t:
+                langs = sorted(bs.tesseract_languages(t) - {"osd"})
+                self.tess_status.setText(ok.format(t) + f"<br><span style='color:gray'>OCR languages: "
+                                         f"{', '.join(langs) or 'none'}</span>")
+            else:
+                self.tess_status.setText(
+                    bad.format("Tesseract") + " - needed only for picture subtitles. Install it from "
+                    "<a href='https://github.com/UB-Mannheim/tesseract/wiki'>UB-Mannheim/tesseract</a> "
+                    "(tick extra languages during setup).")
 
     # ------------------------------------------------------------------ Presets
     def _presets_tab(self) -> QWidget:
@@ -127,6 +162,8 @@ class SettingsDialog(QDialog):
 
         left = QVBoxLayout()
         self.preset_list = QListWidget()
+        self.preset_list.setMinimumWidth(270)
+        self.preset_list.setWordWrap(True)
         self.preset_list.currentRowChanged.connect(self._preset_selected)
         left.addWidget(self.preset_list, 1)
         for text, fn in (("Add", self._preset_add), ("Duplicate", self._preset_dup),
@@ -139,29 +176,94 @@ class SettingsDialog(QDialog):
 
         right = QVBoxLayout()
         help_ = QLabel(
-            "Each preset makes <b>two</b> versions of the movie. <i>ffmpeg arguments</i> go between "
-            "<code>-i input</code> and the output file. Quote filter expressions that contain commas, "
-            "e.g. <code>-vf \"scale=-2:'min(720,ih)'\"</code>.")
+            "Every output is <b>.mp4 · H.264 · constant frame rate · AAC</b>. A source stream that already "
+            "follows those rules is <b>copied</b> instead of re-encoded, if the projected size stays under "
+            "the copy threshold. Otherwise it is encoded at the target bitrate.")
         help_.setWordWrap(True)
         right.addWidget(help_)
         self.v_edits = []
         for i in range(2):
             box = QGroupBox(f"Version {i + 1}")
-            f = QFormLayout(box)
-            label, suffix, ext = QLineEdit(), QLineEdit(), QLineEdit()
-            args = QPlainTextEdit()
-            args.setFont(_mono())
-            args.setMinimumHeight(90)
-            f.addRow("Label (shown in JSON):", label)
-            f.addRow("File suffix:", suffix)
-            f.addRow("Container extension:", ext)
-            f.addRow("ffmpeg arguments:", args)
+            g = QGridLayout(box)
+            e = {
+                "label": QLineEdit(), "suffix": QLineEdit(),
+                "max_width": _spin(320, 7680, 2), "max_height": _spin(240, 4320, 2),
+                "encoder": QComboBox(), "x264_preset": QComboBox(), "two_pass": QCheckBox("Two-pass"),
+                "video_bitrate_kbps": _spin(100, 100000, 100, " kbps"),
+                "audio_bitrate_kbps": _spin(32, 640, 16, " kbps"),
+                "audio_channels": _spin(1, 8, 1, " ch"),
+                "allow_copy": QCheckBox("Copy streams that already follow the rules"),
+                "max_total_kbps": _spin(100, 100000, 50, " kbps"),
+                "extra_video_args": QLineEdit(),
+                "_target": QLabel(), "_limit": QLabel(),
+            }
+            e["encoder"].addItem("x264 (CPU, best quality)", "libx264")
+            e["encoder"].addItem("NVENC (NVIDIA GPU, fast)", "h264_nvenc")
+            e["x264_preset"].addItems(["ultrafast", "superfast", "veryfast", "faster", "fast",
+                                       "medium", "slow", "slower", "veryslow"])
+            e["extra_video_args"].setPlaceholderText("optional, e.g. -tune film")
+            for lbl in ("_target", "_limit"):
+                e[lbl].setStyleSheet("color: gray")
+            res = QHBoxLayout()
+            res.addWidget(e["max_width"])
+            res.addWidget(QLabel("×"))
+            res.addWidget(e["max_height"])
+            res.addStretch(1)
+            enc_row = QHBoxLayout()
+            enc_row.addWidget(e["encoder"])
+            enc_row.addWidget(QLabel("x264 preset:"))
+            enc_row.addWidget(e["x264_preset"])
+            enc_row.addWidget(e["two_pass"])
+            enc_row.addStretch(1)
+            r = 0
+            for text, field in (("Label (shown in JSON):", e["label"]), ("File suffix:", e["suffix"])):
+                g.addWidget(QLabel(text), r, 0)
+                g.addWidget(field, r, 1, 1, 3)
+                r += 1
+            g.addWidget(QLabel("Max resolution:"), r, 0)
+            g.addLayout(res, r, 1, 1, 3)
+            r += 1
+            g.addWidget(QLabel("Video encoder:"), r, 0)
+            g.addLayout(enc_row, r, 1, 1, 3)
+            r += 1
+            g.addWidget(QLabel("Video bitrate:"), r, 0)
+            g.addWidget(e["video_bitrate_kbps"], r, 1)
+            g.addWidget(QLabel("AAC audio:"), r, 2)
+            ab = QHBoxLayout()
+            ab.addWidget(e["audio_bitrate_kbps"])
+            ab.addWidget(e["audio_channels"])
+            g.addLayout(ab, r, 3)
+            r += 1
+            g.addWidget(e["_target"], r, 1, 1, 3)
+            r += 1
+            g.addWidget(QLabel("Copy threshold:"), r, 0)
+            g.addWidget(e["max_total_kbps"], r, 1)
+            g.addWidget(e["allow_copy"], r, 2, 1, 2)
+            r += 1
+            g.addWidget(e["_limit"], r, 1, 1, 3)
+            r += 1
+            g.addWidget(QLabel("Extra x264/NVENC args:"), r, 0)
+            g.addWidget(e["extra_video_args"], r, 1, 1, 3)
+            for k in ("video_bitrate_kbps", "audio_bitrate_kbps", "max_total_kbps"):
+                e[k].valueChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
+            e["encoder"].currentIndexChanged.connect(
+                lambda _=0, e=e: e["x264_preset"].setEnabled(e["encoder"].currentData() == "libx264"))
             right.addWidget(box)
-            self.v_edits.append((label, suffix, ext, args))
+            self.v_edits.append(e)
         outer.addLayout(right, 3)
 
         self._refresh_preset_list(self.s.get("active_preset"))
         return w
+
+    @staticmethod
+    def _update_size_labels(e: dict):
+        def size(kbps):
+            return f"{kbps_to_gib(kbps, 3600):.2f} GiB/hour · {kbps_to_gib(kbps, 7200):.2f} GiB per 2 h movie"
+        target = e["video_bitrate_kbps"].value() + e["audio_bitrate_kbps"].value()
+        limit = e["max_total_kbps"].value()
+        e["_target"].setText(f"Encoded size: {target} kbps total = {size(target)}")
+        headroom = (limit / target - 1) * 100 if target else 0
+        e["_limit"].setText(f"Copy if projected ≤ {limit} kbps = {size(limit)}  ({headroom:+.0f}% vs. encode target)")
 
     def _refresh_preset_list(self, select_name=None):
         self._current_preset = -1
@@ -178,12 +280,21 @@ class SettingsDialog(QDialog):
         i = self._current_preset
         if 0 <= i < len(self.presets):
             versions = []
-            for label, suffix, ext, args in self.v_edits:
+            for e in self.v_edits:
+                label = e["label"].text().strip() or "version"
                 versions.append({
-                    "label": label.text().strip(),
-                    "suffix": suffix.text().strip() or label.text().strip() or "v",
-                    "extension": ext.text().strip().lstrip(".") or "mp4",
-                    "args": " ".join(args.toPlainText().split()),
+                    "label": label,
+                    "suffix": e["suffix"].text().strip() or label,
+                    "max_width": e["max_width"].value(), "max_height": e["max_height"].value(),
+                    "encoder": e["encoder"].currentData(),
+                    "x264_preset": e["x264_preset"].currentText(),
+                    "two_pass": e["two_pass"].isChecked(),
+                    "video_bitrate_kbps": e["video_bitrate_kbps"].value(),
+                    "audio_bitrate_kbps": e["audio_bitrate_kbps"].value(),
+                    "audio_channels": e["audio_channels"].value(),
+                    "allow_copy": e["allow_copy"].isChecked(),
+                    "max_total_kbps": e["max_total_kbps"].value(),
+                    "extra_video_args": e["extra_video_args"].text().strip(),
                 })
             self.presets[i]["versions"] = versions
 
@@ -193,12 +304,23 @@ class SettingsDialog(QDialog):
         if not (0 <= row < len(self.presets)):
             return
         versions = self.presets[row]["versions"]
-        for i, (label, suffix, ext, args) in enumerate(self.v_edits):
-            v = versions[i] if i < len(versions) else {"label": "", "suffix": "", "extension": "mp4", "args": ""}
-            label.setText(v.get("label", ""))
-            suffix.setText(v.get("suffix", ""))
-            ext.setText(v.get("extension", "mp4"))
-            args.setPlainText(v.get("args", ""))
+        for i, e in enumerate(self.v_edits):
+            v = {**DEFAULT_PRESETS[0]["versions"][i], **(versions[i] if i < len(versions) else {})}
+            e["label"].setText(v["label"])
+            e["suffix"].setText(v["suffix"])
+            e["max_width"].setValue(int(v["max_width"]))
+            e["max_height"].setValue(int(v["max_height"]))
+            e["encoder"].setCurrentIndex(max(0, e["encoder"].findData(v["encoder"])))
+            e["x264_preset"].setCurrentText(v["x264_preset"])
+            e["x264_preset"].setEnabled(v["encoder"] == "libx264")
+            e["two_pass"].setChecked(bool(v["two_pass"]))
+            e["video_bitrate_kbps"].setValue(int(v["video_bitrate_kbps"]))
+            e["audio_bitrate_kbps"].setValue(int(v["audio_bitrate_kbps"]))
+            e["audio_channels"].setValue(int(v["audio_channels"]))
+            e["allow_copy"].setChecked(bool(v["allow_copy"]))
+            e["max_total_kbps"].setValue(int(v["max_total_kbps"]))
+            e["extra_video_args"].setText(v.get("extra_video_args", ""))
+            self._update_size_labels(e)
 
     def _unique_name(self, base: str) -> str:
         names = {p["name"] for p in self.presets}
@@ -373,6 +495,7 @@ class SettingsDialog(QDialog):
             "runtime_seconds": 6753.12, "runtime_minutes": 113, "runtime_hms": "01:52:33",
             "video_1_url": "https://cdn/…/sample-1080p.mp4", "video_1_label": "1080p", "video_1_size": 1,
             "video_1_width": 1920, "video_1_height": 1080, "video_1_filename": "sample-1080p.mp4",
+            "video_1_bitrate_kbps": 3390, "video_2_bitrate_kbps": 1725,
             "video_2_url": "https://cdn/…/sample-720p.mp4", "video_2_label": "720p", "video_2_size": 1,
             "video_2_width": 1280, "video_2_height": 720, "video_2_filename": "sample-720p.mp4",
             "videos": [], "subtitles": [{"language": "eng", "label": "English", "url": "https://cdn/…/x.eng.vtt",
@@ -413,6 +536,9 @@ class SettingsDialog(QDialog):
             "delete_local_after_upload": self.delete_local.isChecked(),
             "extract_subtitles": self.extract_subs.isChecked(),
             "include_sidecar_subtitles": self.sidecar_subs.isChecked(),
+            "ocr_picture_subtitles": self.ocr_subs.isChecked(),
+            "tesseract_path": self.tesseract.text().strip(),
+            "preferred_audio_language": self.audio_lang.text().strip(),
             "presets": copy.deepcopy(self.presets),
             "metadata_provider": self.provider.currentData(),
             "tmdb_api_key": self.tmdb_key.text().strip(),

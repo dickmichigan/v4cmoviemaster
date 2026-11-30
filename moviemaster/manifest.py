@@ -52,6 +52,7 @@ DEFAULT_TEMPLATE = """{
       "width": "{{video_1_width}}",
       "height": "{{video_1_height}}",
       "size_bytes": "{{video_1_size}}",
+      "bitrate_kbps": "{{video_1_bitrate_kbps}}",
       "type": "video/mp4"
     },
     {
@@ -60,6 +61,7 @@ DEFAULT_TEMPLATE = """{
       "width": "{{video_2_width}}",
       "height": "{{video_2_height}}",
       "size_bytes": "{{video_2_size}}",
+      "bitrate_kbps": "{{video_2_bitrate_kbps}}",
       "type": "video/mp4"
     }
   ],
@@ -135,8 +137,8 @@ Movie:      title, original_title, year, slug, imdb_id, tmdb_id, overview,
             director, cast (list), poster_url, backdrop_url, source_filename
 Runtime:    runtime_seconds (float), runtime_minutes (int), runtime_hms ("01:52:33")
 Videos:     video_1_url, video_1_label, video_1_filename, video_1_size,
-            video_1_width, video_1_height  (same for video_2_*)
-            videos (list of {label, url, filename, size_bytes, width, height})
+            video_1_width, video_1_height, video_1_bitrate_kbps  (same for video_2_*)
+            videos (list of {label, url, filename, size_bytes, width, height, bitrate_kbps})
 Subtitles:  subtitles (list of {language, label, url, filename, default, forced})
             subtitle_urls (list of strings)
 Locations:  folder_url, manifest_url, remote_folder

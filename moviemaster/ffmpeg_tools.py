@@ -23,7 +23,7 @@ TEXT_SUB_CODECS = {
 BITMAP_SUB_CODECS = {
     "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub", "dvb_teletext",
 }
-SIDECAR_SUB_EXTS = {".srt", ".ass", ".ssa", ".vtt", ".sub", ".smi"}
+SIDECAR_SUB_EXTS = {".srt", ".ass", ".ssa", ".vtt", ".sub", ".smi", ".sup", ".idx"}
 
 LANG_NAMES = {
     "eng": "English", "en": "English", "spa": "Spanish", "es": "Spanish",
@@ -82,29 +82,40 @@ def probe(ffprobe: str, path: str) -> dict:
     return json.loads(res.stdout or "{}")
 
 
+def _tag_duration(tags: dict) -> float:
+    for k, v in tags.items():
+        if k.upper() in ("DURATION", "DURATION-ENG"):   # matroska: "01:52:33.123000000"
+            try:
+                h, m, sec = v.split(":")
+                return int(h) * 3600 + int(m) * 60 + float(sec)
+            except ValueError:
+                pass
+    return 0.0
+
+
 def runtime_seconds(info: dict) -> float:
-    """Exact runtime: container duration, falling back to the longest stream."""
-    dur = info.get("format", {}).get("duration")
+    """Exact runtime of the main video stream (falls back to the container duration).
+
+    The container duration is the longest of *all* streams, so a stray subtitle or
+    audio track can inflate it; the video stream is what the viewer actually sees.
+    """
+    for s in info.get("streams", []):
+        if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic"):
+            try:
+                d = float(s.get("duration", 0) or 0)
+            except ValueError:
+                d = 0.0
+            d = d or _tag_duration(s.get("tags", {}))
+            if d > 0:
+                return d
+            break
     try:
-        if dur is not None and float(dur) > 0:
-            return float(dur)
+        d = float(info.get("format", {}).get("duration", 0) or 0)
+        if d > 0:
+            return d
     except ValueError:
         pass
-    best = 0.0
-    for s in info.get("streams", []):
-        try:
-            best = max(best, float(s.get("duration", 0)))
-        except ValueError:
-            pass
-        tags = s.get("tags", {})
-        for k in ("DURATION", "DURATION-eng"):
-            if k in tags:  # matroska: "01:52:33.123000000"
-                try:
-                    h, m, sec = tags[k].split(":")
-                    best = max(best, int(h) * 3600 + int(m) * 60 + float(sec))
-                except ValueError:
-                    pass
-    return best
+    return max((_tag_duration(s.get("tags", {})) for s in info.get("streams", [])), default=0.0)
 
 
 def format_hms(seconds: float) -> str:
@@ -115,17 +126,6 @@ def format_hms(seconds: float) -> str:
 def embedded_title(info: dict) -> str:
     tags = {k.lower(): v for k, v in info.get("format", {}).get("tags", {}).items()}
     return (tags.get("title") or "").strip()
-
-
-def video_dimensions(ffprobe: str, path: str) -> tuple[Optional[int], Optional[int]]:
-    try:
-        info = probe(ffprobe, path)
-    except Exception:
-        return None, None
-    for s in info.get("streams", []):
-        if s.get("codec_type") == "video":
-            return s.get("width"), s.get("height")
-    return None, None
 
 
 def split_args(args: str) -> list[str]:
@@ -178,11 +178,6 @@ def run_ffmpeg(
         raise Cancelled()
     if proc.returncode != 0:
         raise FFmpegError("ffmpeg failed:\n" + "\n".join(tail))
-
-
-def encode(ffmpeg: str, src: str, dst: str, args: str, duration: float,
-           on_progress=None, cancel=None) -> None:
-    run_ffmpeg([ffmpeg, "-i", src, *split_args(args), dst], duration, on_progress, cancel)
 
 
 def subtitle_streams(info: dict) -> list[dict]:
@@ -244,8 +239,11 @@ def find_sidecar_subtitles(movie: Path) -> list[dict]:
     results = []
     stem = movie.stem.lower()
     for f in sorted(movie.parent.iterdir()):
-        if not f.is_file() or f.suffix.lower() not in SIDECAR_SUB_EXTS:
+        ext = f.suffix.lower()
+        if not f.is_file() or ext not in SIDECAR_SUB_EXTS:
             continue
+        if ext == ".sub" and (f.with_suffix(".idx").exists() or f.with_suffix(".IDX").exists()):
+            continue   # VobSub picture data; handled through its .idx file
         name = f.stem
         if not name.lower().startswith(stem):
             continue
@@ -262,6 +260,7 @@ def find_sidecar_subtitles(movie: Path) -> list[dict]:
                 sdh = True
         results.append({
             "path": str(f), "language": lang, "forced": forced, "sdh": sdh, "default": False,
+            "bitmap": ext in (".sup", ".idx"),
             "label": LANG_NAMES.get(lang, "Unknown" if lang == "und" else lang.upper()),
         })
     return results
