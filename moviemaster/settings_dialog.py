@@ -141,6 +141,7 @@ class SettingsDialog(QDialog):
         self._current_preset = -1
 
         tabs = QTabWidget()
+        tabs.setObjectName("Cards")
         tabs.addTab(self._general_tab(), "General")
         tabs.addTab(self._presets_tab(), "Encoding presets")
         self.resize(1000, 760)

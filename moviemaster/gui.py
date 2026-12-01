@@ -16,7 +16,7 @@ from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-    QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
+    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
     QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -27,10 +27,10 @@ from . import encoding as enc
 from . import ffmpeg_tools as ff
 from . import theme
 from .config import get_preset, load_settings, save_settings
-from .pipeline import Job, Reporter, process
+from .pipeline import Job, Reporter, encode_segments, process
 from .library_view import LibraryPage
 from .settings_dialog import SettingsDialog
-from .theme import Pill, PillRow, pill_row
+from .theme import Pill, PillRow, SegmentedProgress, Spinner, pill_row
 
 VIDEO_EXTS = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".ts", ".m2ts", ".mts", ".webm",
               ".mpg", ".mpeg", ".vob", ".flv"}
@@ -123,7 +123,7 @@ class Worker(QObject):
 
 # ============================================================================ queue item
 class JobItem(QWidget):
-    ROW_HEIGHT = 92
+    ROW_HEIGHT = 104
 
     def __init__(self, job: Job):
         super().__init__()
@@ -131,13 +131,15 @@ class JobItem(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(4)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(5)
         top = QHBoxLayout()
         top.setSpacing(8)
         self.title = _label(name="H2")
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.title, 1)
+        self.spinner = Spinner(14)
+        top.addWidget(self.spinner)
         self.state_slot = QHBoxLayout()
         top.addLayout(self.state_slot)
         lay.addLayout(top)
@@ -148,16 +150,20 @@ class JobItem(QWidget):
         self.pills_lay.setSpacing(4)
         self.pills_lay.setContentsMargins(0, 2, 0, 0)
         lay.addLayout(self.pills_lay)
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 1000)
-        self.bar.setTextVisible(False)
+        lay.addStretch(1)
+        self.bar = SegmentedProgress(10)
+        sp = self.bar.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)        # constant row height whether or not the bar shows
+        self.bar.setSizePolicy(sp)
         lay.addWidget(self.bar)
         self._summary_key = None
         self.setFixedHeight(self.ROW_HEIGHT)
         self.refresh()
 
-    def refresh(self, summary=None):
+    def refresh(self, summary=None, segments=None):
         j = self.job
+        if segments is not None:
+            self.bar.set_segments(segments)
         meta = j.analysis.meta if j.analysis and j.analysis.meta else None
         name = f"{meta['title']} ({meta['year']})" if meta and meta.get("year") else (
             meta["title"] if meta else j.search_title or Path(j.path).stem)
@@ -175,12 +181,9 @@ class JobItem(QWidget):
             for k, t in summary:
                 self.pills_lay.addWidget(Pill(t, k, small=True))
             self.pills_lay.addStretch(1)
-        # keep the row height constant: the bar's space is reserved even when hidden
-        sp = self.bar.sizePolicy()
-        sp.setRetainSizeWhenHidden(True)
-        self.bar.setSizePolicy(sp)
-        self.bar.setVisible(j.state in (RUNNING, DONE))
-        self.bar.setValue(int(j.progress * 1000))
+        self.spinner.set_running(j.state in (ANALYZING, RUNNING))
+        self.bar.setVisible(j.state in (RUNNING, DONE, FAILED, CANCELLED) and j.progress > 0)
+        self.bar.set_progress(j.progress, failed=j.state in (FAILED, CANCELLED))
 
 
 # ============================================================================ preview panel
@@ -218,7 +221,7 @@ class PreviewPanel(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
         self.body = QVBoxLayout(body)
-        self.body.setContentsMargins(16, 14, 16, 16)
+        self.body.setContentsMargins(12, 4, 12, 14)
         self.body.setSpacing(10)
         scroll.setWidget(body)
         self.stack.addWidget(scroll)
@@ -241,11 +244,20 @@ class PreviewPanel(QWidget):
         self.q_year.returnPressed.connect(self._lookup)
         search.addWidget(self.q_title, 1)
         search.addWidget(self.q_year)
+        self.lookup_spin = Spinner(16)
+        search.addWidget(self.lookup_spin)
         search.addWidget(self.q_btn)
-        self.body.addWidget(self.h_title)
-        self.body.addWidget(self.h_file)
-        self.body.addWidget(self.h_pills)
-        self.body.addLayout(search)
+        header = QFrame()
+        header.setObjectName("Card")
+        hl = QVBoxLayout(header)
+        hl.setContentsMargins(16, 14, 16, 14)
+        hl.setSpacing(6)
+        hl.addWidget(self.h_title)
+        hl.addWidget(self.h_file)
+        hl.addWidget(self.h_pills)
+        hl.addSpacing(4)
+        hl.addLayout(search)
+        self.body.addWidget(header)
 
         # dynamic sections
         self.dyn = QVBoxLayout()
@@ -253,11 +265,15 @@ class PreviewPanel(QWidget):
         self.body.addLayout(self.dyn)
 
         # adjustments card
-        self.body.addWidget(_label("ADJUSTMENTS", "Section"))
         card = QFrame()
         card.setObjectName("Card")
-        g = QGridLayout(card)
-        g.setContentsMargins(14, 12, 14, 12)
+        outer_adj = QVBoxLayout(card)
+        outer_adj.setContentsMargins(14, 11, 14, 14)
+        outer_adj.setSpacing(10)
+        outer_adj.addWidget(_label("ADJUSTMENTS", "Section"))
+        g = QGridLayout()
+        outer_adj.addLayout(g)
+        g.setContentsMargins(0, 0, 0, 0)
         g.setHorizontalSpacing(12)
         g.setVerticalSpacing(8)
         self.preset = QComboBox()
@@ -394,39 +410,43 @@ class PreviewPanel(QWidget):
             if job.state == BAD or job.analysis_error:
                 self._section("PROBLEM", [("error", job.analysis_error or "Analysis failed")])
             else:
-                self._section("ANALYZING", [("info", "Reading streams, frame timing and subtitles…")])
+                card, cl = self._card("ANALYZING", grey=True)
+                row = QHBoxLayout()
+                row.setSpacing(10)
+                sp = Spinner(18)
+                sp.start()
+                row.addWidget(sp)
+                row.addWidget(_label("Reading streams, frame timing, audio bitrate and subtitles…", "Muted"), 1)
+                cl.addLayout(row)
             return
         try:
             pv = an.build_preview(a, s, job.preset_name, job.overrides)
         except Exception as e:  # never let a preview bug take the window down
             self._section("PROBLEM", [("error", f"Preview failed: {e}")])
             return
-        self._section("SOURCE", pv.source)
-        self.dyn.addWidget(_label("OUTPUT", "Section"))
+        self._section("SOURCE", pv.source, grey=True)
+        outs = QHBoxLayout()
+        outs.setSpacing(10)
         for vp in pv.versions:
-            card = QFrame()
-            card.setObjectName("Card")
-            cl = QVBoxLayout(card)
-            cl.setContentsMargins(12, 10, 12, 10)
-            cl.setSpacing(6)
-            head = QHBoxLayout()
-            head.addWidget(_label(vp.label, "H2"))
-            head.addStretch(1)
-            if vp.plan:
-                head.addWidget(_label(f"{vp.plan.projected_kbps:.0f} kbps avg", "Faint"))
-            cl.addLayout(head)
+            right = f"{vp.plan.projected_kbps:.0f} kbps avg" if vp.plan else ""
+            card, cl = self._card(f"OUTPUT · {vp.label}", right=right, add=False)
             cl.addWidget(pill_row(vp.pills))
             for d in vp.detail:
                 cl.addWidget(_label("· " + d, "Faint", wrap=True))
-            self.dyn.addWidget(card)
-        self._section("AUDIO", pv.audio)
-        self._section("SUBTITLES", pv.subtitles)
+            cl.addStretch(1)
+            outs.addWidget(card, 1)
+        self.dyn.addLayout(outs)
+        mid = QHBoxLayout()
+        mid.setSpacing(10)
+        for title, pills in (("AUDIO", pv.audio), ("SUBTITLES", pv.subtitles)):
+            card, cl = self._card(title, grey=True, add=False)
+            cl.addWidget(pill_row(pills))
+            cl.addStretch(1)
+            mid.addWidget(card, 1)
+        self.dyn.addLayout(mid)
         if pv.warnings:
-            self.dyn.addWidget(_label("WARNINGS", "Section"))
-            card = QFrame()
-            card.setObjectName("Card")
-            cl = QVBoxLayout(card)
-            cl.setContentsMargins(12, 10, 12, 10)
+            n = sum(1 for k, _ in pv.warnings if k in ("warn", "error"))
+            card, cl = self._card("WARNINGS", right=f"{n} to check" if n else "notes only")
             cl.setSpacing(7)
             for kind, text in pv.warnings:
                 row = QHBoxLayout()
@@ -435,17 +455,29 @@ class PreviewPanel(QWidget):
                 row.addWidget(tag, 0, Qt.AlignmentFlag.AlignTop)
                 row.addWidget(_label(text, wrap=True), 1)
                 cl.addLayout(row)
-            self.dyn.addWidget(card)
         return pv
 
-    def _section(self, title: str, pills):
-        self.dyn.addWidget(_label(title, "Section"))
+    def _card(self, title: str, right: str = "", grey: bool = False, add: bool = True):
+        """A self-contained card with its title inside. Grey (neutral) and brown cards alternate
+        so neighbouring sections read as separate blocks."""
         card = QFrame()
-        card.setObjectName("Card")
+        card.setObjectName("SubCard" if grey else "Card")
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(12, 10, 12, 10)
+        cl.setContentsMargins(14, 11, 14, 13)
+        cl.setSpacing(8)
+        head = QHBoxLayout()
+        head.addWidget(_label(title, "Section"))
+        head.addStretch(1)
+        if right:
+            head.addWidget(_label(right, "Faint"))
+        cl.addLayout(head)
+        if add:
+            self.dyn.addWidget(card)
+        return card, cl
+
+    def _section(self, title: str, pills, grey: bool = False):
+        _card, cl = self._card(title, grey=grey)
         cl.addWidget(pill_row(pills))
-        self.dyn.addWidget(card)
 
     # ------------------------------------------------------------ edits
     def _edited(self, *_):
@@ -483,6 +515,8 @@ class PreviewPanel(QWidget):
             return
         t = self.q_title.text().strip()
         y = self.q_year.text().strip()
+        self.lookup_spin.start()
+        self.q_btn.setEnabled(False)
         self.lookup.emit(self.job, t, int(y) if y.isdigit() else None)
 
 
@@ -493,7 +527,7 @@ class DropOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setStyleSheet(f"DropOverlay {{ background: rgba(23,17,14,0.82); border: 2px dashed {theme.ACCENT};"
-                           f" border-radius: {theme.RADIUS + 2}px; }}")
+                           f" border-radius: {theme.RADIUS_PANEL}px; }}")
         lay = QVBoxLayout(self)
         lb = QLabel("Drop to add to the queue")
         lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -524,14 +558,14 @@ class MainWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
+        root.setContentsMargins(12, 12, 12, 0)      # the top bar floats as its own card
         root.setSpacing(0)
 
         # ---- top bar
         top = QFrame()
         top.setObjectName("TopBar")
         tl = QHBoxLayout(top)
-        tl.setContentsMargins(16, 10, 16, 10)
+        tl.setContentsMargins(16, 8, 10, 8)
         tl.setSpacing(10)
         brand = _label("V4C Movie Master", "Brand")
         tl.addWidget(brand)
@@ -570,7 +604,7 @@ class MainWindow(QMainWindow):
         split.setChildrenCollapsible(False)
         wrap = QWidget()
         wl = QHBoxLayout(wrap)
-        wl.setContentsMargins(12, 12, 12, 12)
+        wl.setContentsMargins(0, 12, 0, 12)
         wl.addWidget(split)
         self.pages = QStackedWidget()
         self.pages.addWidget(wrap)
@@ -587,7 +621,7 @@ class MainWindow(QMainWindow):
         ll.setSpacing(8)
         lh = QHBoxLayout()
         lh.addWidget(_label("Queue", "H2"))
-        self.count_lbl = _label("", "Muted")
+        self.count_lbl = _label("", "Badge")
         lh.addWidget(self.count_lbl)
         lh.addStretch(1)
         add_btn = QPushButton("Add files…")
@@ -598,8 +632,8 @@ class MainWindow(QMainWindow):
 
         self.queue_stack = QStackedWidget()
         empty = QFrame()
-        empty.setStyleSheet(f"QFrame {{ border: 1px dashed {theme.BORDER_HI}; border-radius: {theme.RADIUS}px;"
-                            f" background: {theme.PANEL}; }} QLabel {{ border: none; }}")
+        empty.setStyleSheet(f"QFrame {{ border: 1px dashed {theme.BORDER_HI}; border-radius: {theme.RADIUS_CARD}px;"
+                            f" background: {theme.PANEL_HI}; }} QLabel {{ border: none; }}")
         el = QVBoxLayout(empty)
         el.addStretch(1)
         for text, name in (("Drop movies anywhere", "H2"),
@@ -657,7 +691,7 @@ class MainWindow(QMainWindow):
         right = QFrame()
         right.setObjectName("Panel")
         rl = QVBoxLayout(right)
-        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setContentsMargins(10, 4, 4, 0)
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.preview = PreviewPanel(self)
@@ -671,7 +705,7 @@ class MainWindow(QMainWindow):
         f = self.log_view.font()
         f.setFamily("Consolas")
         self.log_view.setFont(f)
-        self.log_view.setStyleSheet("QPlainTextEdit { border: none; }")
+        self.log_view.setObjectName("Log")
         self.tabs.addTab(self.log_view, "Log")
         rl.addWidget(self.tabs)
         split.addWidget(right)
@@ -831,6 +865,7 @@ class MainWindow(QMainWindow):
         ready = sum(1 for j in self.jobs if j.state in (READY, ANALYZING))
         self.count_lbl.setText(f"{n} file{'s' if n != 1 else ''}" + (f" · {done} done" if done else "")
                                if n else "")
+        self.count_lbl.setVisible(bool(n))
         self.queue_stack.setCurrentIndex(1 if n else 0)
         running = self.thread is not None
         self.start_btn.setEnabled(not running and ready > 0)
@@ -845,11 +880,17 @@ class MainWindow(QMainWindow):
         except Exception:
             return [("error", "preview error")]
 
+    def _segments_for(self, job: Job):
+        try:
+            return encode_segments(an.effective_versions(self.settings, job.preset_name, job.overrides))
+        except Exception:
+            return None
+
     def _refresh_job(self, job: Job, summary=True, preview=True):
         entry = self._items.get(id(job))
         if entry:
             item, w = entry
-            w.refresh(self._summary_for(job) if summary else None)
+            w.refresh(self._summary_for(job) if summary else None, self._segments_for(job))
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
         if preview and self.preview.job is job:
             self.preview.refresh()
@@ -928,6 +969,7 @@ class MainWindow(QMainWindow):
         self.pool.submit(work)
 
     def _on_meta(self, job: Job):
+        self.preview.lookup_spin.stop()
         self._refresh_job(job)
 
     def _overrides_changed(self, job: Job):

@@ -44,6 +44,23 @@ class Reporter:
         self.stage = stage
 
 
+# Share of the job's progress bar for each stage (encoding is split evenly between versions).
+W_PROBE, W_ENC, W_SUBS, W_PACK = 0.02, 0.90, 0.07, 0.01
+
+
+def encode_segments(versions: list[dict]) -> list[tuple[str, float]]:
+    """Progress-bar segments for one job, matching exactly how process() reports progress."""
+    segs = [("Analyze", W_PROBE)]
+    span = W_ENC / max(1, len(versions))
+    for v in versions:
+        label = v.get("label", "video")
+        if v.get("two_pass", True) and v.get("encoder", "libx264") == "libx264":
+            segs += [(f"{label} pass 1", span * 0.45), (f"{label} pass 2", span * 0.55)]
+        else:
+            segs.append((f"{label} encode", span))
+    return segs + [("Subtitles", W_SUBS), ("Package", W_PACK)]
+
+
 def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) -> dict:
     ffmpeg = ff.find_tool("ffmpeg", settings.get("ffmpeg_path", ""))
     ffprobe = ff.find_tool("ffprobe", settings.get("ffprobe_path", ""))
@@ -53,8 +70,6 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     src = Path(job.path)
     versions = effective_versions(settings, job.preset_name, job.overrides)
 
-    # Weights of each stage in the overall progress bar.
-    W_PROBE, W_ENC, W_SUBS = 0.02, 0.90, 0.07
 
     def overall(base: float, span: float):
         return lambda p: rep.stage(job.status, base + span * p)
@@ -228,7 +243,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
 
     # 5. Package --------------------------------------------------------
     job.status = "Packaging"
-    rep.stage("Packaging", 0.99)
+    rep.stage("Packaging", 1.0 - W_PACK)
     data = lib.new_package_data(
         folder=folder_name,
         slug=slug,

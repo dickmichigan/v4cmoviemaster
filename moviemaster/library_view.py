@@ -13,7 +13,7 @@ from PySide6.QtCore import QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-    QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout,
+    QPlainTextEdit, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout,
     QWidget,
 )
 
@@ -23,7 +23,7 @@ from . import profiles
 from .bunny import BunnyStorage
 from .config import save_settings
 from . import theme
-from .theme import Pill
+from .theme import Pill, SegmentedProgress, Spinner
 
 
 def _label(text: str = "", name: str = "", wrap: bool = False) -> QLabel:
@@ -66,8 +66,8 @@ def _open_folder(path: str | Path):
 
 def _empty_state(title: str, text: str) -> QFrame:
     f = QFrame()
-    f.setStyleSheet(f"QFrame {{ border: 1px dashed {theme.BORDER_HI}; border-radius: {theme.RADIUS}px;"
-                    f" background: {theme.PANEL}; }} QLabel {{ border: none; }}")
+    f.setStyleSheet(f"QFrame {{ border: 1px dashed {theme.BORDER_HI}; border-radius: {theme.RADIUS_CARD}px;"
+                    f" background: {theme.PANEL_HI}; }} QLabel {{ border: none; }}")
     lay = QVBoxLayout(f)
     lay.addStretch(1)
     t = _label(title, "H2")
@@ -81,9 +81,17 @@ def _empty_state(title: str, text: str) -> QFrame:
     return f
 
 
+def upload_segments(pkg: lib.Package) -> list[tuple[str, float]]:
+    """One segment per uploaded file (sized by bytes) plus the manifest, matching upload_package()."""
+    files = [(f.name, f.stat().st_size) for f in pkg.files() if f.is_file()]
+    total = sum(sz for _, sz in files) or 1
+    segs = [(name, 0.98 * sz / total) for name, sz in files]
+    return segs + [("manifest", 0.02)]
+
+
 # ============================================================================ list rows
 class _Row(QWidget):
-    HEIGHT = 92
+    HEIGHT = 104
 
     def __init__(self):
         super().__init__()
@@ -91,12 +99,15 @@ class _Row(QWidget):
         self.setStyleSheet("background: transparent;")
         self.setFixedHeight(self.HEIGHT)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(4)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(5)
         top = QHBoxLayout()
+        top.setSpacing(8)
         self.title = _label(name="H2")
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.title, 1)
+        self.spinner = Spinner(14)
+        top.addWidget(self.spinner)
         self.state = QHBoxLayout()
         top.addLayout(self.state)
         lay.addLayout(top)
@@ -107,9 +118,8 @@ class _Row(QWidget):
         self.pills.setSpacing(4)
         self.pills.setContentsMargins(0, 2, 0, 0)
         lay.addLayout(self.pills)
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 1000)
-        self.bar.setTextVisible(False)
+        lay.addStretch(1)
+        self.bar = SegmentedProgress(10)
         sp = self.bar.sizePolicy()
         sp.setRetainSizeWhenHidden(True)
         self.bar.setSizePolicy(sp)
@@ -149,11 +159,19 @@ class PackageRow(_Row):
 
         up = p.upload
         missing = p.missing_files() if not p.data.get("local_files_removed") else []
+        if self.upload_progress == 0.0:          # waiting for its turn in the upload queue
+            self.set_state("Queued for upload", "neutral")
+            self.spinner.stop()
+            self.bar.show()
+            self.bar.set_progress(0.0)
+            return
         if self.upload_progress is not None:
             self.set_state(f"Uploading {self.upload_progress * 100:.0f}%", "accent")
+            self.spinner.start()
             self.bar.show()
-            self.bar.setValue(int(self.upload_progress * 1000))
+            self.bar.set_progress(self.upload_progress)
             return
+        self.spinner.stop()
         self.bar.hide()
         listed = server is not None
         up_remote = (up or {}).get("remote_folder", "")
@@ -253,8 +271,12 @@ class ServerBrowser(QDialog):
         rescan.clicked.connect(lambda: self.open_path(self.path))
         top.addWidget(rescan)
         lay.addLayout(top)
+        srow = QHBoxLayout()
+        self.spin = Spinner(16)
+        srow.addWidget(self.spin)
         self.summary = _label("", "Muted", wrap=True)
-        lay.addWidget(self.summary)
+        srow.addWidget(self.summary, 1)
+        lay.addLayout(srow)
         self.list = QListWidget()
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -285,6 +307,7 @@ class ServerBrowser(QDialog):
         self.list.clear()
         self._rows.clear()
         self.summary.setText("Listing…")
+        self.spin.start()
         self._req += 1
         req, path, settings = self._req, self.path, self.settings
 
@@ -300,6 +323,7 @@ class ServerBrowser(QDialog):
         if req != self._req:
             return
         if err:
+            self.spin.stop()
             self.summary.setText(f"Couldn't list /{path}: {err}")
             return
         dirs = sorted((e["ObjectName"] for e in entries if e.get("IsDirectory")), key=str.lower)
@@ -312,6 +336,7 @@ class ServerBrowser(QDialog):
                               "probably the library folder)" if here_movie else "") +
                              ("  ·  scanning for movies…" if dirs else ""))
         if not dirs:
+            self.spin.stop()
             empty = QListWidgetItem("No subfolders here.")
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             self.list.addItem(empty)
@@ -319,7 +344,7 @@ class ServerBrowser(QDialog):
             row = _Row()
             row.title.setText(d)
             row.sub.setText("/" + "/".join(p for p in (path, d) if p))
-            row.set_state("Scanning…", "neutral")
+            row.spinner.start()
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, d)
             item.setSizeHint(QSize(100, _Row.HEIGHT))
@@ -354,6 +379,7 @@ class ServerBrowser(QDialog):
         if req != self._req or d not in self._rows:
             return
         row = self._rows[d]
+        row.spinner.stop()
         self._counts["scanned"] += 1
         if "error" in info:
             row.set_state("Error", "error", info["error"])
@@ -373,6 +399,7 @@ class ServerBrowser(QDialog):
             row.set_state("Empty" if not info["size"] else "Other files", "neutral")
         c = self._counts
         if c["scanned"] >= min(c["folders"], 300):
+            self.spin.stop()
             txt = self.summary.text().replace("  ·  scanning for movies…", "")
             self.summary.setText(txt + f"  ·  {c['movies']} movie folder{'s' if c['movies'] != 1 else ''} found")
 
@@ -426,8 +453,8 @@ class LibraryPage(QWidget):
         self.server_base = ""                 # base path of the last listing
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 12, 12, 12)
-        outer.setSpacing(10)
+        outer.setContentsMargins(0, 12, 0, 12)
+        outer.setSpacing(12)
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setHandleWidth(10)
         split.setChildrenCollapsible(False)
@@ -441,7 +468,8 @@ class LibraryPage(QWidget):
         ll.setSpacing(8)
         lh = QHBoxLayout()
         lh.addWidget(_label("Encoded on this PC", "H2"))
-        self.local_count = _label("", "Muted")
+        self.local_count = _label("", "Badge")
+        self.local_count.hide()
         lh.addWidget(self.local_count)
         lh.addStretch(1)
         rescan = QPushButton("Rescan")
@@ -504,9 +532,12 @@ class LibraryPage(QWidget):
         rl.setSpacing(8)
         rh = QHBoxLayout()
         rh.addWidget(_label("On the server", "H2"))
-        self.server_count = _label("", "Muted")
+        self.server_count = _label("", "Badge")
+        self.server_count.hide()
         rh.addWidget(self.server_count)
         rh.addStretch(1)
+        self.check_spin = Spinner(14)
+        rh.addWidget(self.check_spin)
         self.checked_lbl = _label("Not checked yet", "Faint")
         rh.addWidget(self.checked_lbl)
         self.refresh_btn = QPushButton("Refresh")
@@ -514,7 +545,7 @@ class LibraryPage(QWidget):
         rh.addWidget(self.refresh_btn)
         rl.addLayout(rh)
         fb = QFrame()
-        fb.setObjectName("Card")
+        fb.setObjectName("SubCard")
         fv = QVBoxLayout(fb)
         fv.setContentsMargins(10, 8, 8, 8)
         fv.setSpacing(4)
@@ -573,6 +604,7 @@ class LibraryPage(QWidget):
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(5000)
         self.log_view.setFixedHeight(110)
+        self.log_view.setObjectName("Log")
         self.log_view.setPlaceholderText("Upload activity appears here")
         f = self.log_view.font()
         f.setFamily("Consolas")
@@ -660,6 +692,7 @@ class LibraryPage(QWidget):
         n = len(self.packages)
         total = sum(p.size_bytes() for p in self.packages)
         self.local_count.setText(f"{n} movie{'s' if n != 1 else ''} · {_size(total)}" if n else "")
+        self.local_count.setVisible(bool(n))
         self.local_stack.setCurrentIndex(1 if n else 0)
         self.count_changed.emit(sum(1 for p in self.packages if not p.upload))
         self._update_buttons()
@@ -751,16 +784,21 @@ class LibraryPage(QWidget):
     def _set_progress(self, name: str, p: float | None):
         entry = self._rows.get(name)
         if entry:
+            if p is not None:
+                entry[1].bar.set_segments(upload_segments(entry[1].pkg))
             entry[1].upload_progress = p
             entry[1].refresh(self._server_state())
 
     def _on_progress(self, name: str, p: float):
         entry = self._rows.get(name)
         if entry:
-            entry[1].upload_progress = p
-            entry[1].bar.setValue(int(p * 1000))
-            entry[1].bar.show()
-            entry[1].set_state(f"Uploading {p * 100:.0f}%", "accent")
+            row = entry[1]
+            row.upload_progress = p
+            row.bar.set_progress(p)
+            row.bar.show()
+            row.spinner.start()
+            step = row.bar.current_label()
+            row.set_state(f"{step} · {p * 100:.0f}%" if step else f"Uploading {p * 100:.0f}%", "accent")
 
     def _on_uploaded(self, name: str, rec: dict):
         self.log(f"✔ {name} is live: {rec.get('manifest_url')}")
@@ -798,6 +836,7 @@ class LibraryPage(QWidget):
             return
         self._listing = True
         self._listing_base = s.get("bunny_base_path", "").strip("/")
+        self.check_spin.start()
         self.checked_lbl.setText("Checking…")
         self._update_buttons()
         settings = dict(s)
@@ -812,6 +851,7 @@ class LibraryPage(QWidget):
 
     def _on_server_listed(self, entries, err):
         self._listing = False
+        self.check_spin.stop()
         if err:
             self.checked_lbl.setText("Check failed")
             self.log(f"Server check failed: {err}")
@@ -845,6 +885,7 @@ class LibraryPage(QWidget):
         n = len(self.server)
         total = sum(e.size_bytes for e in self.server)
         self.server_count.setText(f"{n} movie{'s' if n != 1 else ''} · {_size(total)}" if n else "")
+        self.server_count.setVisible(bool(n))
         if not n:
             self.server_empty.desc.setText("The storage zone has no movie folders under the base path yet.")
         self.server_stack.setCurrentIndex(1 if n else 0)
@@ -899,6 +940,7 @@ class LibraryPage(QWidget):
         self.server = None
         self.server_list.clear()
         self.server_count.setText("")
+        self.server_count.hide()
         self.server_stack.setCurrentIndex(0)
         self._refresh_rows()
         if self._listing:

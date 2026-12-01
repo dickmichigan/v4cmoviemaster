@@ -5,24 +5,32 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QLabel, QLayout, QSizePolicy, QWidget
 
 # ---------------------------------------------------------------- palette
-BG = "#17110e"          # espresso
-PANEL = "#1e1713"
-CARD = "#261d18"
-CARD_HI = "#2e231d"
-BORDER = "#3a2d25"
-BORDER_HI = "#55423a"
-TEXT = "#eee3d8"
-MUTED = "#a08c7d"
-FAINT = "#6f5e52"
+# Duotone: neutral charcoal greys for the page and panels, warm coffee-brown greys for the
+# cards that sit on them, a cooler grey for inputs, and caramel as the single accent.
+BG = "#121110"          # page: near-black charcoal
+PANEL = "#1b1918"       # panels: neutral grey
+PANEL_HI = "#211f1d"
+CARD = "#2a2420"        # cards: brown-grey
+CARD_HI = "#342c27"
+INPUT = "#252423"       # inputs: cool grey
+INPUT_HI = "#2e2c2b"
+BORDER = "#2e2a27"
+BORDER_HI = "#4a413b"
+TEXT = "#efe6dd"
+MUTED = "#a3958a"
+FAINT = "#6f655d"
 ACCENT = "#c8925f"      # caramel
-ACCENT_HI = "#dba674"
+ACCENT_HI = "#dcaa7a"
+ACCENT_DIM = "#5c4532"
 ACCENT_TEXT = "#1a120d"
-SELECT = "#3b2b21"
+SELECT = "#3b2d23"
+SELECT_BORDER = "#7d5c43"
+TRACK = "#2f2b28"       # empty progress segments
 
 # pill kind -> (text colour, rgb for tinted background/border)
 PILLS = {
@@ -33,21 +41,25 @@ PILLS = {
     "error":   ("#f2908a", (230, 96, 90)),
     "sub":     ("#c9b1e6", (170, 130, 220)),
     "audio":   ("#93d4c8", (100, 190, 175)),
-    "neutral": ("#d9c8b9", (230, 205, 180)),
+    "neutral": ("#d6cbc1", (200, 190, 180)),
     "accent":  ("#e7b88a", (200, 146, 95)),
 }
 
-RADIUS = 2  # px, for cards/buttons/inputs
+RADIUS = 6       # buttons, inputs, small surfaces
+RADIUS_CARD = 8  # cards and list rows
+RADIUS_PANEL = 11  # the big panels
 
 QSS = f"""
 * {{ outline: 0; }}
 QWidget {{ background: {BG}; color: {TEXT}; font-size: 10pt; }}
 QMainWindow, QDialog {{ background: {BG}; }}
-QToolTip {{ background: {CARD_HI}; color: {TEXT}; border: 1px solid {BORDER_HI}; padding: 4px 6px; border-radius: {RADIUS}px; }}
+QToolTip {{ background: {CARD_HI}; color: {TEXT}; border: 1px solid {BORDER_HI}; padding: 5px 8px; border-radius: {RADIUS}px; }}
 
-QFrame#Card, QWidget#Card {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: {RADIUS}px; }}
-QFrame#Panel {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS}px; }}
-QFrame#TopBar {{ background: {PANEL}; border: none; border-bottom: 1px solid {BORDER}; }}
+QFrame#Panel {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS_PANEL}px; }}
+QFrame#Card, QWidget#Card {{ background: {CARD}; border: 1px solid #3a322c; border-radius: {RADIUS_CARD}px; }}
+QFrame#SubCard {{ background: {PANEL_HI}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; }}
+QFrame#TopBar {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS_PANEL}px; }}
+QFrame#PanelHeader {{ background: transparent; border: none; border-bottom: 1px solid {BORDER}; border-radius: 0; }}
 QLabel {{ background: transparent; }}
 QLabel#H1 {{ font-size: 15pt; font-weight: 600; }}
 QLabel#H2 {{ font-size: 11pt; font-weight: 600; color: {TEXT}; }}
@@ -55,80 +67,86 @@ QLabel#Section {{ font-size: 8pt; font-weight: 700; color: {MUTED}; letter-spaci
 QLabel#Muted {{ color: {MUTED}; }}
 QLabel#Faint {{ color: {FAINT}; }}
 QLabel#Brand {{ font-size: 12pt; font-weight: 700; color: {ACCENT_HI}; letter-spacing: 0.5px; }}
+QLabel#Badge {{ background: {INPUT_HI}; color: {MUTED}; border-radius: 9px; padding: 1px 8px; font-size: 8.5pt; font-weight: 600; }}
 
-QPushButton {{ background: {CARD_HI}; border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px;
+QPushButton {{ background: {INPUT_HI}; border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px;
               padding: 6px 14px; color: {TEXT}; }}
-QPushButton:hover {{ background: #3a2c24; border-color: #6a5246; }}
-QPushButton:pressed {{ background: #30241e; }}
-QPushButton:disabled {{ color: {FAINT}; border-color: {BORDER}; background: {CARD}; }}
+QPushButton:hover {{ background: #3a3633; border-color: #5e544d; }}
+QPushButton:pressed {{ background: #2a2725; }}
+QPushButton:disabled {{ color: {FAINT}; border-color: {BORDER}; background: {PANEL_HI}; }}
 QPushButton#Primary {{ background: {ACCENT}; color: {ACCENT_TEXT}; border: 1px solid {ACCENT}; font-weight: 600; }}
 QPushButton#Primary:hover {{ background: {ACCENT_HI}; border-color: {ACCENT_HI}; }}
-QPushButton#Primary:disabled {{ background: #5a4433; color: #2a1f18; border-color: #5a4433; }}
+QPushButton#Primary:disabled {{ background: {ACCENT_DIM}; color: #2a1f18; border-color: {ACCENT_DIM}; }}
 QPushButton#Danger {{ color: #f2908a; }}
 QPushButton#Danger:disabled {{ color: {FAINT}; }}
 QPushButton#Nav {{ background: transparent; border: 1px solid transparent; color: {MUTED};
-                   padding: 5px 14px; font-weight: 600; border-radius: {RADIUS}px; }}
-QPushButton#Nav:hover {{ color: {TEXT}; background: {CARD}; }}
-QPushButton#Nav:checked {{ color: {ACCENT_HI}; background: {SELECT}; border-color: #5a4232; }}
-QPushButton#Flat {{ background: transparent; border: 1px solid transparent; color: {MUTED}; padding: 4px 8px; }}
-QPushButton#Flat:hover {{ color: {TEXT}; border-color: {BORDER_HI}; }}
+                   padding: 6px 16px; font-weight: 600; border-radius: {RADIUS}px; }}
+QPushButton#Nav:hover {{ color: {TEXT}; background: {INPUT}; }}
+QPushButton#Nav:checked {{ color: {ACCENT_HI}; background: {CARD}; border-color: #4d3d31; }}
+QPushButton#Flat {{ background: transparent; border: 1px solid transparent; color: {MUTED}; padding: 4px 10px; }}
+QPushButton#Flat:hover {{ color: {TEXT}; background: {INPUT}; border-color: {BORDER_HI}; }}
 
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{
-    background: {PANEL}; border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px;
-    padding: 4px 6px; selection-background-color: {ACCENT}; selection-color: {ACCENT_TEXT}; }}
+    background: {INPUT}; border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px;
+    padding: 5px 8px; selection-background-color: {ACCENT}; selection-color: {ACCENT_TEXT}; }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {ACCENT}; }}
-QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {{ color: {FAINT}; border-color: {BORDER}; }}
+QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {{ color: {FAINT}; border-color: {BORDER}; background: {PANEL_HI}; }}
+QPlainTextEdit#Log {{ background: {PANEL_HI}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; padding: 6px; }}
 QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
-    background: {CARD_HI}; border: none; width: 16px; }}
+    background: {INPUT_HI}; border: none; width: 18px; }}
 QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-position: top right; border-top-right-radius: {RADIUS}px; }}
 QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-position: bottom right; border-bottom-right-radius: {RADIUS}px; }}
 QSpinBox::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::up-button:hover,
-QDoubleSpinBox::down-button:hover {{ background: #45352b; }}
+QDoubleSpinBox::down-button:hover {{ background: #403b37; }}
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url(@ARROW_UP@); width: 8px; height: 5px; }}
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QComboBox::down-arrow {{ image: url(@ARROW_DOWN@); width: 8px; height: 5px; }}
 QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled {{ image: none; }}
 QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled, QComboBox::down-arrow:disabled {{ image: none; }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
-QComboBox QAbstractItemView {{ background: {CARD}; border: 1px solid {BORDER_HI}; selection-background-color: {SELECT};
-    selection-color: {TEXT}; padding: 2px; }}
+QComboBox::drop-down {{ border: none; width: 24px; }}
+QComboBox QAbstractItemView {{ background: {CARD}; border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px;
+    selection-background-color: {SELECT}; selection-color: {TEXT}; padding: 4px; }}
 
 QCheckBox {{ spacing: 8px; background: transparent; }}
-QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px; background: {PANEL}; }}
+QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid {BORDER_HI}; border-radius: 4px; background: {INPUT}; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url(@CHECK@); }}
 
-QListWidget {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS}px; padding: 4px; }}
-QListWidget::item {{ border: 1px solid transparent; border-radius: {RADIUS}px; margin: 2px 0; }}
-QListWidget::item:hover {{ background: {CARD}; }}
-QListWidget::item:selected {{ background: {SELECT}; border: 1px solid #6a4f3d; color: {TEXT}; }}
+/* Lists hold cards: every row is its own rounded brown-grey card on the grey panel. */
+QListWidget {{ background: transparent; border: none; padding: 0; }}
+QListWidget::item {{ background: {CARD}; border: 1px solid #3a322c; border-radius: {RADIUS_CARD}px; margin: 3px 2px; }}
+QListWidget::item:hover {{ background: {CARD_HI}; border-color: #4a3f37; }}
+QListWidget::item:selected {{ background: {SELECT}; border: 1px solid {SELECT_BORDER}; color: {TEXT}; }}
+QListWidget#Plain::item {{ background: transparent; border: none; margin: 0; }}
 
-QProgressBar {{ background: {BORDER}; border: none; border-radius: {RADIUS}px; max-height: 4px; min-height: 4px; text-align: center; }}
-QProgressBar::chunk {{ background: {ACCENT}; border-radius: {RADIUS}px; }}
+QProgressBar {{ background: {TRACK}; border: none; border-radius: 4px; max-height: 8px; min-height: 8px; text-align: center; }}
+QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
 
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: {BORDER_HI}; border-radius: {RADIUS}px; min-height: 30px; }}
-QScrollBar::handle:vertical:hover {{ background: #6a5246; }}
+QScrollBar::handle:vertical {{ background: {BORDER_HI}; border-radius: 4px; min-height: 30px; }}
+QScrollBar::handle:vertical:hover {{ background: #6a5d54; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-QScrollBar::handle:horizontal {{ background: {BORDER_HI}; border-radius: {RADIUS}px; min-width: 30px; }}
+QScrollBar::handle:horizontal {{ background: {BORDER_HI}; border-radius: 4px; min-width: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
-QTabWidget::pane {{ border: none; border-top: 1px solid {BORDER}; background: {PANEL}; }}
+QTabWidget::pane {{ border: none; background: transparent; }}
+QTabWidget#Cards::pane {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS_PANEL}px; padding: 12px; }}
+QTabWidget#Cards > QStackedWidget, QTabWidget#Cards > QStackedWidget > QWidget {{ background: {PANEL}; }}
 QTabBar {{ qproperty-drawBase: 0; background: transparent; }}
-QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 7px 14px; border: none;
-               border-bottom: 2px solid transparent; }}
-QTabBar::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
-QTabBar::tab:hover {{ color: {TEXT}; }}
-QGroupBox {{ border: 1px solid {BORDER}; border-radius: {RADIUS}px; margin-top: 14px; padding-top: 6px; background: {CARD}; }}
-QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {MUTED}; }}
-QSplitter::handle {{ background: {BG}; }}
-QMessageBox, QInputDialog {{ background: {BG}; }}
+QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 6px 16px; margin: 6px 2px 6px 0;
+               border: 1px solid transparent; border-radius: {RADIUS}px; }}
+QTabBar::tab:selected {{ color: {ACCENT_HI}; background: {CARD}; border-color: #4d3d31; }}
+QTabBar::tab:hover:!selected {{ color: {TEXT}; background: {INPUT}; }}
+QGroupBox {{ border: 1px solid #3a322c; border-radius: {RADIUS_CARD}px; margin-top: 16px; padding-top: 8px; background: {CARD}; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {MUTED}; }}
+QSplitter::handle {{ background: transparent; }}
+QMessageBox, QInputDialog, QProgressDialog {{ background: {PANEL}; }}
 QMenu {{ background: {CARD}; border: 1px solid {BORDER_HI}; padding: 4px; border-radius: {RADIUS}px; }}
-QMenu::item {{ padding: 5px 18px; border-radius: {RADIUS}px; }}
+QMenu::item {{ padding: 5px 18px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {SELECT}; }}
-QSlider::groove:horizontal {{ height: 4px; background: {BORDER_HI}; border-radius: {RADIUS}px; }}
-QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: {RADIUS}px; }}
+QSlider::groove:horizontal {{ height: 4px; background: {BORDER_HI}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: {ACCENT_HI}; width: 14px; margin: -6px 0; border-radius: 7px; }}
 """
 
@@ -296,3 +314,129 @@ class PillRow(QWidget):
 
 def pill_row(pills: list[tuple[str, str]], small: bool = False) -> QWidget:
     return PillRow(pills, small)
+
+
+# ============================================================================ progress widgets
+class SegmentedProgress(QWidget):
+    """A thick progress bar split into task segments (e.g. 1080p pass 1 | pass 2 | 720p … | subs).
+
+    ``set_segments([(label, weight), …])`` defines the tasks. ``set_progress(p)`` takes the
+    overall 0..1 progress; each segment fills in turn, the active one gets a brighter edge,
+    and hovering shows which task is which.
+    """
+
+    def __init__(self, height: int = 10, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedHeight(height)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self._segs: list[tuple[str, float, float]] = [("", 0.0, 1.0)]
+        self._p = 0.0
+        self._failed = False
+        self.setMouseTracking(True)
+
+    def set_segments(self, segments: list[tuple[str, float]]):
+        total = sum(max(w, 0.0) for _, w in segments) or 1.0
+        out, acc = [], 0.0
+        for label, w in segments:
+            start = acc / total
+            acc += max(w, 0.0)
+            out.append((label, start, acc / total))
+        self._segs = out or [("", 0.0, 1.0)]
+        self.update()
+
+    def set_progress(self, p: float, failed: bool = False):
+        p = max(0.0, min(1.0, p))
+        if p != self._p or failed != self._failed:
+            self._p, self._failed = p, failed
+            self.update()
+            label = self.current_label()
+            if label:
+                self.setToolTip(f"{label} · {p * 100:.0f}% overall")
+
+    def current_label(self) -> str:
+        for label, a, b in self._segs:
+            if self._p < b or b >= 1.0:
+                return label
+        return ""
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        gap = 3 if len(self._segs) > 1 else 0
+        r = h / 2
+        usable = w - gap * (len(self._segs) - 1)
+        x = 0.0
+        fill = QColor(PILLS["error"][0] if self._failed else ACCENT)
+        done_col = QColor(fill)
+        done_col.setAlpha(235)
+        for i, (_label, a, b) in enumerate(self._segs):
+            sw = max(2.0, usable * (b - a))
+            rect = QRectF(x, 0, sw, h)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(TRACK))
+            p.drawRoundedRect(rect, r, r)
+            if self._p > a:
+                frac = 1.0 if self._p >= b else (self._p - a) / max(b - a, 1e-9)
+                fw = max(h if frac > 0 else 0, sw * frac)      # keep the rounded cap visible
+                p.setBrush(done_col if frac >= 1.0 else fill)
+                p.drawRoundedRect(QRectF(x, 0, min(fw, sw), h), r, r)
+                if 0 < frac < 1.0:                              # active segment: bright leading edge
+                    p.setBrush(QColor(ACCENT_HI))
+                    p.drawRoundedRect(QRectF(x + min(fw, sw) - min(h, fw), 0, min(h, fw), h), r, r)
+            x += sw + gap
+        p.end()
+
+
+class Spinner(QWidget):
+    """Small rotating arc ("throbber") for work without a measurable progress."""
+
+    def __init__(self, size: int = 16, parent: QWidget | None = None, color: str = ACCENT):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self._angle = 0
+        self._color = QColor(color)
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._tick)
+        self.hide()
+
+    def start(self):
+        self.show()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def stop(self):
+        self._timer.stop()
+        self.hide()
+
+    def set_running(self, on: bool):
+        self.start() if on else self.stop()
+
+    def hideEvent(self, e):
+        self._timer.stop()
+        super().hideEvent(e)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._timer.start()
+
+    def _tick(self):
+        self._angle = (self._angle + 8) % 360
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        s = self.width()
+        pw = max(2.0, s / 7)
+        rect = QRectF(pw / 2 + 0.5, pw / 2 + 0.5, s - pw - 1, s - pw - 1)
+        track = QColor(self._color)
+        track.setAlpha(55)
+        p.setPen(QPen(track, pw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawEllipse(rect)
+        p.setPen(QPen(self._color, pw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(rect, -self._angle * 16, 100 * 16)
+        p.end()
