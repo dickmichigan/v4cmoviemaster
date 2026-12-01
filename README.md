@@ -97,7 +97,8 @@ steps (one segment per video, one for subtitles). Finished movies turn green.
 </p>
 
 You don't have to watch it: a badge on the **Encode** tab counts down the files left and fills up
-with the overall progress, then turns into a green ✔ (or a red ! if something failed).
+with the overall progress, then turns into a green ✔ (or a red ! if something failed). The app's button on the Windows taskbar
+fills up too, so you can keep an eye on it from anywhere.
 
 <p align="center">
   <img src="docs/screenshots/topbar.png" width="760" alt="The top bar, with a progress badge on the Encode tab">
@@ -275,6 +276,9 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   shows how many files are left and fills up with the overall progress, with a throbber around it. When
   the queue finishes it turns into a green ✔ (plus a red ! to its left if anything failed). They clear
   when you open that tab, or after a few seconds if you're already on it.
+* **Taskbar progress.** The app's button on the Windows taskbar fills with the combined progress of
+  everything running (encodes and uploads, weighted by number of files). It turns red if something
+  failed, until you switch back to the app, and disappears when all is done.
 * **Video and subtitle streams** (per movie). The preview lists every output stream as its own card,
   one under another:
   * **Video streams** start as the preset's versions (e.g. 1080p and 720p). Remove one with **×**, or
@@ -444,6 +448,7 @@ moviemaster/subs_dialog.py  OpenSubtitles picker
 moviemaster/bunny.py        bunny.net storage uploads + public URLs
 moviemaster/manifest.py     JSON template rendering
 moviemaster/config.py       defaults, presets, settings persistence
+moviemaster/taskbar.py      progress bar on the Windows taskbar button
 moviemaster/icon.py         app icon (moviemaster/assets/icon.png) for the window and the .exe
 docs/screenshots/           the pictures in this README
 ```

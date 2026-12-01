@@ -630,6 +630,9 @@ class MainWindow(QMainWindow):
         self._items: dict[int, tuple[QListWidgetItem, JobItem]] = {}
         self._summaries: dict[int, list] = {}
         self._run_jobs: list[Job] = []
+        self._activity: list[tuple[int, float] | None] = [None, None]   # (files, progress) per tab
+        self._taskbar = None
+        self._taskbar_errors = False
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -829,14 +832,46 @@ class MainWindow(QMainWindow):
             err.clear()
             self._badge_timers[i].stop()
         st.set_busy(remaining, progress)
+        total = len(self._encode_run()) if i == 0 else self.library._run.get("total", 0)
+        self._activity[i] = (max(1, total), progress)
+        self._update_taskbar()
 
     def _badge_finished(self, i: int, errors: int, tip: str):
         err, st = self.badges[i]
         st.set_done(tip)
+        self._activity[i] = None
+        self._taskbar_errors = self._taskbar_errors or bool(errors)
+        self._update_taskbar()
         if errors:
             err.set_done(f"{errors} failed. See the log.")
         if self.pages.currentIndex() == i:          # already looking at it: clear after a moment
             self._badge_timers[i].start(4000)
+
+    # ------------------------------------------------------------------ taskbar progress
+    def _update_taskbar(self):
+        """The bar behind the app's taskbar button: overall progress of every encode and upload
+        still running, weighted by number of files. Red if something failed (until the window is
+        next activated), gone when all is done."""
+        if self._taskbar is None:
+            from .taskbar import TaskbarProgress
+            self._taskbar = TaskbarProgress(int(self.winId()))
+        runs = [a for a in self._activity if a]
+        if runs:
+            files = sum(n for n, _ in runs)
+            frac = sum(n * p for n, p in runs) / files
+            (self._taskbar.error if self._taskbar_errors else self._taskbar.set)(frac)
+        elif self._taskbar_errors and not self.isActiveWindow():
+            self._taskbar.error(1.0)
+        else:
+            self._taskbar_errors = False
+            self._taskbar.clear()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and self._taskbar_errors \
+                and not any(self._activity):
+            self._taskbar_errors = False      # seen it: the red bar goes
+            self._update_taskbar()
 
     def _clear_badges(self, i: int, only_finished: bool = False):
         for b in self.badges[i]:
