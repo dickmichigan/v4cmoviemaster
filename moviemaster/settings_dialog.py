@@ -689,6 +689,9 @@ class SettingsDialog(QDialog):
         f.addRow("Storage password:", _hinted(self.zone_pw, "Storage zone → FTP & API Access → Password, e.g. 5a3f0c2e-91d4-…-b7e1. Not your account API key. The read-only password can't upload."))
         self.base_path = QLineEdit(self.s.get("bunny_base_path", "movies"))
         f.addRow("Base folder in zone:", _hinted(self.base_path, 'Folder inside the zone that holds the movie folders, no leading slash, e.g. store/movies/_m4c. Leave empty for the zone root. Library → Browse… can pick it. Each movie gets its own folder named like uncle-buck-1989, holding Uncle Buck 1989_1080p.mp4, Uncle Buck 1989_eng.vtt and Uncle Buck 1989.json.'))
+        self.auto_refresh = QCheckBox("Refresh the server list whenever the Library tab is opened")
+        self.auto_refresh.setChecked(self.s.get("library_auto_refresh", True))
+        f.addRow("", self.auto_refresh)
         test = QPushButton("Test connection")
         test.clicked.connect(self._test_bunny)
         f.addRow("", test)
@@ -744,6 +747,7 @@ class SettingsDialog(QDialog):
             "bunny_region": self.region.currentText(),
             "bunny_cdn_hostname": self.cdn.text().strip(),
             "bunny_base_path": self.base_path.text().strip().strip("/"),
+            "library_auto_refresh": self.auto_refresh.isChecked(),
         })
         s.update(self.theme_tab.settings_values())
         if s.get("active_preset") not in {p["name"] for p in self.presets}:

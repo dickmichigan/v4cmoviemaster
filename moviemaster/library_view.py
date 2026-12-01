@@ -197,6 +197,9 @@ class PackageRow(_Row):
         elif up and listed and up_remote not in server.remotes:
             self.set_state("Gone from server", "warn", f"Uploaded {_date(up.get('uploaded_at', ''))}, "
                                                        "but the server no longer has this folder")
+        elif up and listed and up_remote in server.problems:
+            self.set_state("Incomplete on server", "warn", f"Uploaded {_date(up.get('uploaded_at', ''))}, but the "
+                           "server copy has a problem (see its card on the right). Uploading again fixes it.")
         elif up:
             self.set_state(f"Uploaded {_date(up.get('uploaded_at', ''))}", "copy", up.get("manifest_url", ""))
         elif on_server:
@@ -233,20 +236,64 @@ class ServerRow(_Row):
             cp.setToolTip(f"Copy the JSON link\n{e.manifest_url}")
             cp.clicked.connect(lambda _=False, b=cp: self._copy(b))
             self.top_lay.insertWidget(2, cp)
+        missing = self._missing_files(e)
         if e.error:
             self.set_state("Error", "error", e.error)
         elif e.manifest is None:
             self.set_state("No manifest", "warn", "No JSON manifest found in this folder")
-        elif in_library:
-            self.set_state("In library", "accent", "This movie's package is in the local library")
+        elif not mp4:
+            self.set_state("No videos", "warn", "The manifest is there, but the folder has no .mp4 files")
+        elif missing:
+            self.set_state("Files missing", "warn", "The manifest links to files that aren't in this folder:\n"
+                           + "\n".join(missing[:8]))
+        elif in_library:                         # healthy: green, like an uploaded card on the left
+            self.set_state("Live · in library", "copy",
+                           f"{e.manifest_url}\nThis movie's package is in the local library")
         else:
             self.set_state("Live", "copy", e.manifest_url)
+
+    @staticmethod
+    def _missing_files(e: lib.ServerEntry) -> list[str]:
+        """Files the manifest links to (in this folder) that the folder doesn't have."""
+        from urllib.parse import unquote, urlparse
+        have = {str(f.get("ObjectName", "")) for f in e.files}
+        folder = "/" + e.remote.strip("/") + "/"
+        out = []
+
+        def walk(v):
+            if isinstance(v, dict):
+                for x in v.values():
+                    walk(x)
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+            elif isinstance(v, str) and v.startswith(("http://", "https://")):
+                path = unquote(urlparse(v).path)
+                if path.startswith(folder):
+                    name = path[len(folder):]
+                    if name and "/" not in name and name not in have and name not in out:
+                        out.append(name)
+        walk(e.manifest or {})
+        return out
 
 
     def _copy(self, button: QPushButton):
         QGuiApplication.clipboard().setText(self.entry.manifest_url)
         from PySide6.QtWidgets import QToolTip
         QToolTip.showText(button.mapToGlobal(button.rect().bottomLeft()), "JSON link copied", button)
+
+
+def server_issue(e: lib.ServerEntry) -> str:
+    """Why a server folder isn't a complete movie ("" when it is)."""
+    if e.error:
+        return "error"
+    if e.manifest is None:
+        return "no manifest"
+    if not any(str(f.get("ObjectName", "")).lower().endswith(".mp4") for f in e.files):
+        return "no videos"
+    if ServerRow._missing_files(e):
+        return "files missing"
+    return ""
 
 
 class ServerState:
@@ -256,6 +303,8 @@ class ServerState:
         self.base = base
         self.names = {e.folder for e in entries}
         self.remotes = {e.remote for e in entries}
+        # folders that are on the server but not complete (what the server cards flag)
+        self.problems = {e.remote for e in entries if server_issue(e)}
 
 
 # ============================================================================ server browser
@@ -978,6 +1027,15 @@ class LibraryPage(QWidget):
         self.log("Uploads finished.")
 
     # ------------------------------------------------------------------ server
+    def auto_refresh(self):
+        """Opening the Library tab: list the server again (Settings → Bunny.net), unless it was
+        checked a moment ago or a check is already running."""
+        import time
+        if self._listing or not self._configured() or time.monotonic() - getattr(self, "_auto_at", -99) < 10:
+            return
+        self._auto_at = time.monotonic()
+        self.refresh_server()
+
     def refresh_server(self):
         if self._listing:
             self._relist = True          # an upload finished mid-listing: list again afterwards

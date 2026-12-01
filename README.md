@@ -389,7 +389,8 @@ The **queue** is on the left and the **preview** of the selected movie is on the
 ### Library
 
 * **Encoded on this PC** (left) lists every package in the output folder: title, runtime, each
-  version's size and the subtitle count, plus a status: *Ready to upload*, *Uploaded \<date\>*,
+  version's size and the subtitle count, plus a status: *Ready to upload*, *Uploaded \<date\>*
+  (green), *Incomplete on server* (uploaded, but the server copy now has a problem),
   *Gone from server* (uploaded once, but the folder has since disappeared from the server),
   *On server (not from here)*, or *Files missing*.
 * **Upload selected** or **Upload all new** sends packages to Bunny.net one after another, with
@@ -410,8 +411,11 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   first upload. If you've saved several Bunny.net logins, a drop-down next to *Browse…* switches
   between them.
 * **On the server** (right) lists the movie folders in that folder: title (from its manifest),
-  file and video/subtitle counts, size, and last change. The server is checked **only** when you
-  press **Refresh** and after each package finishes uploading. *Copy manifest URL* / *Open manifest*
+  file and video/subtitle counts, size, and last change. A movie that's complete on the server
+  (its manifest is there and every file it links to exists) is **green**, like an uploaded card on
+  the left; one with a problem (no manifest, no videos, or files the manifest links to are
+  missing) says so instead. The list is checked when you open the Library tab (switch this off in
+  *Settings → Bunny.net*), when you press **Refresh**, and after each package finishes uploading. *Copy manifest URL* / *Open manifest*
   act on the selected movie. The copy icon on each movie card copies its JSON link in one click. **Remove from server…** deletes the selected movie folders (every file in
   them) from the storage zone after a confirmation. The packages on this PC are kept and go back to
   *Ready to upload*.

@@ -876,6 +876,8 @@ class MainWindow(QMainWindow):
         self.nav_encode.setChecked(i == 0)
         self.nav_library.setChecked(i == 1)
         self._clear_badges(i, only_finished=True)
+        if i == 1 and self.settings.get("library_auto_refresh", True):
+            self.library.auto_refresh()
 
     # ------------------------------------------------------------------ tab badges
     def _badge_busy(self, i: int, remaining: int, progress: float):
