@@ -28,7 +28,7 @@ from .config import app_data_dir
 
 KINDS = {
     "bunny": ("Bunny.net", ["bunny_storage_zone", "bunny_storage_password", "bunny_region",
-                            "bunny_cdn_hostname", "bunny_base_path"]),
+                            "bunny_cdn_hostname", "bunny_base_path", "bunny_api_key"]),
     "metadata": ("OMDb", ["omdb_api_key"]),
     "opensubtitles": ("OpenSubtitles", ["opensubtitles_api_key", "opensubtitles_username",
                                         "opensubtitles_password"]),
@@ -168,7 +168,7 @@ def import_file(kind: str, path: str | Path) -> str:
 
 
 # Not part of "which login is this": you can browse to another folder and still be on the same login.
-_IGNORED_FOR_MATCH = {"bunny_base_path"}
+_IGNORED_FOR_MATCH = {"bunny_base_path", "bunny_api_key"}
 
 
 def matching(kind: str, settings: dict) -> Optional[str]:

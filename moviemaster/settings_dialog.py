@@ -208,7 +208,8 @@ class SettingsDialog(QDialog):
 
     def _redact(self, text: str) -> str:
         from .vault import redact
-        return redact(text, [self.omdb_key.text(), self.os_key.text(), self.os_pw.text(), self.zone_pw.text()])
+        return redact(text, [self.omdb_key.text(), self.os_key.text(), self.os_pw.text(), self.zone_pw.text(),
+                             self.bunny_api.text()])
 
     def show_tab(self, name: str):
         for i in range(self.tabs.count()):
@@ -693,6 +694,9 @@ class SettingsDialog(QDialog):
         f.addRow("Storage password:", _hinted(self.zone_pw, "Storage zone → FTP & API Access → Password, e.g. 5a3f0c2e-91d4-…-b7e1. Not your account API key. The read-only password can't upload."))
         self.base_path = QLineEdit(self.s.get("bunny_base_path", "movies"))
         f.addRow("Base folder in zone:", _hinted(self.base_path, 'Folder inside the zone that holds the movie folders, no leading slash, e.g. store/movies/_m4c. Leave empty for the zone root. Library → Browse… can pick it. Each movie gets its own folder named like uncle-buck-1989, holding Uncle Buck 1989_1080p.mp4, Uncle Buck 1989_eng.vtt and Uncle Buck 1989.json.'))
+        self.bunny_api = theme.secure_field(QLineEdit(self.s.get("bunny_api_key", "")))
+        self.bunny_api.setPlaceholderText("optional: bunny.net → Account settings → API key")
+        f.addRow("Account API key:", _hinted(self.bunny_api, "Optional. Used only to clear the CDN cache when you remove or replace a movie on the server, so the old files stop playing straight away instead of when their cache runs out. This is your account's API key, not the storage password."))
         self.auto_refresh = QCheckBox("Refresh the server list whenever the Library tab is opened")
         self.auto_refresh.setChecked(self.s.get("library_auto_refresh", True))
         f.addRow("", self.auto_refresh)
@@ -707,7 +711,8 @@ class SettingsDialog(QDialog):
         return {"bunny_storage_zone": self.zone.text().strip(),
                 "bunny_storage_password": self.zone_pw.text().strip(),
                 "bunny_region": self.region.currentText(), "bunny_cdn_hostname": self.cdn.text().strip(),
-                "bunny_base_path": self.base_path.text().strip().strip("/")}
+                "bunny_base_path": self.base_path.text().strip().strip("/"),
+                "bunny_api_key": self.bunny_api.text().strip()}
 
     def _set_bunny_values(self, v: dict):
         self.zone.setText(v.get("bunny_storage_zone", ""))
@@ -716,6 +721,8 @@ class SettingsDialog(QDialog):
             self.region.setCurrentText(v["bunny_region"])
         self.cdn.setText(v.get("bunny_cdn_hostname", ""))
         self.base_path.setText(v.get("bunny_base_path", ""))
+        if "bunny_api_key" in v:
+            self.bunny_api.setText(v.get("bunny_api_key", ""))
 
     def _test_bunny(self):
         from .bunny import BunnyStorage
@@ -752,6 +759,7 @@ class SettingsDialog(QDialog):
             "bunny_cdn_hostname": self.cdn.text().strip(),
             "bunny_base_path": self.base_path.text().strip().strip("/"),
             "library_auto_refresh": self.auto_refresh.isChecked(),
+            "bunny_api_key": self.bunny_api.text().strip(),
         })
         s.update(self.theme_tab.settings_values())
         if s.get("active_preset") not in {p["name"] for p in self.presets}:

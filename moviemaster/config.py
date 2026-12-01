@@ -112,6 +112,7 @@ DEFAULT_SETTINGS = {
     "bunny_storage_password": "",
     "bunny_region": "Falkenstein (DE) - default",
     "bunny_cdn_hostname": "",          # e.g. myzone.b-cdn.net or cdn.example.com
+    "bunny_api_key": "",               # account API key: optional, clears the CDN cache on removals
     "bunny_base_path": "movies",       # folder inside the storage zone
     "library_auto_refresh": True,      # list the server again whenever the Library tab is opened
     "folder_template": "{slug}",          # -> "uncle-buck-1989" (fixed, not a setting)

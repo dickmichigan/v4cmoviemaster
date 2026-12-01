@@ -60,6 +60,9 @@ def _encode_path(path: str) -> str:
     return "/".join(quote(p) for p in path.strip("/").split("/") if p)
 
 
+PURGE_API = "https://api.bunny.net/purge"
+
+
 class BunnyStorage:
     def __init__(self, settings: dict):
         self.zone = settings.get("bunny_storage_zone", "").strip()
@@ -70,6 +73,7 @@ class BunnyStorage:
         if cdn and not cdn.startswith(("http://", "https://")):
             cdn = "https://" + cdn
         self.cdn = cdn
+        self.api_key = settings.get("bunny_api_key", "").strip()     # account key: only for cache purges
         if not (self.zone and self.password and self.cdn):
             raise BunnyError("Bunny storage zone, password and CDN hostname must be set in Settings -> Bunny.net.")
 
@@ -146,6 +150,31 @@ class BunnyStorage:
             raise BunnyError(f"Couldn't delete '{remote_path}': {e}") from e
         if r.status_code not in (200, 204, 404):
             raise BunnyError(f"Deleting '{remote_path}' failed: HTTP {r.status_code} {r.text[:200]}")
+
+    @property
+    def can_purge(self) -> bool:
+        return bool(self.api_key)
+
+    def purge(self, remote_path: str, folder: bool = False) -> str:
+        """Clear the CDN cache for a file, or with ``folder`` everything under a folder.
+
+        Deleting or replacing files in storage doesn't clear the pull zone's cache (the CDN doesn't
+        watch the storage zone), so without this a removed movie could keep playing until its cache
+        lifetime runs out. Uses the account API key (Settings → Bunny.net → Account API key):
+        POST https://api.bunny.net/purge?url=<public URL>, where a URL ending in * purges a prefix."""
+        if not self.api_key:
+            raise BunnyError("No account API key set (Settings → Bunny.net), so the CDN cache wasn't cleared.")
+        url = self.public_url(remote_path).rstrip("/") + ("/*" if folder else "")
+        try:
+            r = requests.post(PURGE_API, params={"url": url},
+                              headers={"AccessKey": self.api_key, "Accept": "application/json"}, timeout=30)
+        except requests.RequestException as e:
+            raise BunnyError(f"Couldn't reach the bunny.net API to clear the cache: {type(e).__name__}") from None
+        if r.status_code in (401, 403):
+            raise BunnyError("bunny.net rejected the account API key, so the CDN cache wasn't cleared.")
+        if r.status_code not in (200, 204):
+            raise BunnyError(f"Clearing the CDN cache failed: HTTP {r.status_code} {r.text[:200]}")
+        return url
 
     def test_connection(self) -> str:
         r = requests.get(f"https://{self.host}/{quote(self.zone)}/",

@@ -957,7 +957,7 @@ class LibraryPage(QWidget):
                     copy, target = n, self.upload_folder(p, ml, n, s)
                     self.log(f"{p.display} will be uploaded as a copy: {target}")
             claimed.add(target)
-            out[p.name] = (ml, copy)
+            out[p.name] = (ml, copy, target in server)     # replacing a folder: clear its CDN cache after
         return out
 
     @staticmethod
@@ -1189,8 +1189,12 @@ class LibraryPage(QWidget):
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle("Remove from server")
         box.setText(f"<b>Delete {len(entries)} movie folder{'s' if len(entries) > 1 else ''} from Bunny.net?</b>")
-        box.setInformativeText(f"{names}\n\nEvery file in these folders is deleted from the storage zone and "
-                               "stops playing. Packages on this PC are kept, so you can upload them again.")
+        purge = bool(self._settings().get("bunny_api_key"))
+        box.setInformativeText(f"{names}\n\nEvery file in these folders is deleted from the storage zone"
+                               + (" and cleared from the CDN cache, so it stops playing straight away." if purge else
+                                  ". Without an account API key (Settings → Bunny.net) the CDN can keep serving "
+                                  "cached copies until they expire.")
+                               + " Packages on this PC are kept, so you can upload them again.")
         go = box.addButton("Delete from server", QMessageBox.ButtonRole.DestructiveRole)
         box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
         box.exec()
@@ -1214,6 +1218,17 @@ class LibraryPage(QWidget):
                     done.append(r)
                 except Exception as e:
                     errors.append(f"/{r}: {e}")
+                    continue
+                # Storage deletes don't clear the CDN's cache: purge the folder so it stops playing now.
+                if b.can_purge:
+                    try:
+                        self.sig.log.emit(f"Cleared the CDN cache for {b.purge(r, folder=True)}")
+                    except Exception as e:
+                        errors.append(f"/{r}: deleted, but {e}")
+            if done and not b.can_purge:
+                self.sig.log.emit("Note: the CDN may keep serving cached copies of the removed files until their "
+                                  "cache expires. Add your account API key in Settings → Bunny.net to clear it "
+                                  "automatically.")
             self.sig.removed.emit(done, errors)
         threading.Thread(target=work, daemon=True, name="server-remove").start()
 

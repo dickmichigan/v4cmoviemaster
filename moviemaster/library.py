@@ -295,7 +295,7 @@ def manifest_values(pkg: Package, bunny: BunnyStorage, remote: str, mname: str,
 
 def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
                    on_progress: Callable[[float], None], cancel: threading.Event,
-                   max_len: int | None = None, copy: int = 0) -> dict:
+                   max_len: int | None = None, copy: int = 0, replacing: bool = False) -> dict:
     """Upload videos + subtitles, then the manifest. Records the result in package.json.
 
     ``max_len`` / ``copy`` upload under shortened and/or "(2)" names (folder, videos, subtitles and
@@ -338,6 +338,15 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
     mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     bunny.upload_file(str(mpath), f"{remote}/{mname}", None, cancel, "application/json")
     log(f"  manifest → {values['manifest_url']}")
+    if replacing:      # files with the same names were already on the CDN: drop the cached old ones
+        if bunny.can_purge:
+            try:
+                log(f"  cleared the CDN cache for {bunny.purge(remote, folder=True)}")
+            except Exception as e:
+                log(f"  WARNING: {e}")
+        else:
+            log("  note: replaced files may play their old cached version until the CDN cache expires "
+                "(add the account API key in Settings → Bunny.net to clear it automatically)")
     on_progress(1.0)
 
     pkg.data["upload"] = {

@@ -34,7 +34,8 @@ SEALED = "v4c1:"
 DPAPI = "dpapi:"
 
 # settings.json keys that hold secrets
-SECRET_SETTINGS = ("bunny_storage_password", "omdb_api_key", "opensubtitles_api_key", "opensubtitles_password")
+SECRET_SETTINGS = ("bunny_storage_password", "bunny_api_key", "omdb_api_key", "opensubtitles_api_key",
+                   "opensubtitles_password")
 
 
 class VaultError(ValueError):

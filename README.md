@@ -275,7 +275,7 @@ files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per ta
 | **OMDb** | OMDb API key (free at omdbapi.com). Without one, the title and year come from the file name. |
 | **OpenSubtitles** | API key (opensubtitles.com → profile → API consumers), plus your username and password (optional, but without a login the daily download allowance is tiny). *Download automatically* fetches the best match when a movie has no subtitles at all, in the languages listed (default `eng`). |
 | **Theme** | Colour scheme (built-in presets or your own), every colour, and UI scale. See [Themes and UI scale](#themes-and-ui-scale). |
-| **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
+| **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder. Optionally add your **account API key** (bunny.net → Account settings → API key) so removed or replaced movies are also cleared from the CDN cache. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
 
 Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifest template is stored in
 `%APPDATA%\V4CMovieMaster\manifest_template.json`.
@@ -435,7 +435,11 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   missing) says so instead. The list is checked when you open the Library tab (switch this off in
   *Settings → Bunny.net*), when you press **Refresh**, and after each package finishes uploading. *Copy manifest URL* / *Open manifest*
   act on the selected movie. The copy icon on each movie card copies its JSON link in one click. **Remove from server…** deletes the selected movie folders (every file in
-  them) from the storage zone after a confirmation. The packages on this PC are kept and go back to
+  them) from the storage zone after a confirmation. Deleting files in storage doesn't clear Bunny's CDN cache (the CDN
+  doesn't watch the storage zone), so with an **account API key** set (*Settings → Bunny.net*) the
+  app also purges the folder from the cache, and the movie stops playing straight away. Without the
+  key the files are still deleted, but cached copies can play until they expire. Replacing a movie
+  that's already on the server (*Overwrite*) purges its old files the same way. The packages on this PC are kept and go back to
   *Ready to upload*.
 * *Show files* opens a package's folder. *Delete…* removes packages from this PC only, never from
   the server. *Rescan* re-reads the output folder.
