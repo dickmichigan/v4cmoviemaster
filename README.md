@@ -24,6 +24,8 @@ You drag movie files onto the window. For each one, V4C Movie Master:
   OCR), and **downloads subtitles from OpenSubtitles** when a movie has none,
 * ☁️ **uploads everything to Bunny.net** with a **JSON manifest** listing every link, so your
   player only needs one URL.
+* 🎨 **looks the way you like**: five built-in colour themes, every colour editable, and a UI
+  scale for big or high-resolution screens.
 
 Nothing is uploaded until you say so: movies are encoded into a local **Library** first, and you
 upload them from there when you're ready.
@@ -87,14 +89,30 @@ the explanation:
   <img src="docs/screenshots/warnings.png" width="740" alt="The warnings card at the bottom of the preview, highlighted">
 </p>
 
+Under the title, **Saved as** shows the name every file of the movie will get. If it's too long
+for your player or server, **✂ Shorten names…** trims it (the titles in the metadata stay
+complete):
+
+<p align="center">
+  <img src="docs/screenshots/saved_as.png" width="740" alt="The preview header: title, IMDb ID, genres, search fields and the Saved as line with Shorten names">
+</p>
+
 ### 4. Start the queue
 
 Press **Start queue**. Movies encode one after another, each with a progress bar split into its
-steps (one segment per video, one for subtitles). Finished movies turn green; failed ones turn red
-(so do failed uploads in the Library).
+steps (one segment per video, one for subtitles). The movie being encoded is caramel, finished ones
+turn green and failed ones red (uploads in the Library use the same colours).
+
+If a movie has been encoded before, you're asked what to do: leave it out, overwrite it, or keep
+both by saving this one as a copy:
 
 <p align="center">
-  <img src="docs/screenshots/queue.png" width="460" alt="The queue: one movie encoded (green), one encoding at 27%, one ready">
+  <img src="docs/screenshots/duplicate.png" width="480" alt="The duplicate dialog: Cancel, Overwrite or Make a copy">
+</p>
+
+
+<p align="center">
+  <img src="docs/screenshots/queue.png" width="460" alt="The queue: one movie encoded (green), one encoding at 27% (caramel), one ready">
 </p>
 
 You don't have to watch it: a badge on the **Encode** tab counts down the files left and fills up
@@ -109,7 +127,10 @@ fills up too, so you can keep an eye on it from anywhere.
 
 Open the **Library** tab. On the left is everything you've encoded; on the right, what's already on
 your Bunny.net storage zone. Select movies and press **Upload selected** (or **Upload all new**).
-When a movie is live, its card turns green, and the 📋 icon on the server card copies its JSON link.
+When a movie is live, its card turns green, and the copy icon on the server card copies its JSON
+link. Folders that already exist on the server get the same Cancel / Overwrite / Make a copy
+question, and **✂ Shorten names…** can upload a movie under shorter names without renaming
+anything on your PC.
 
 <p align="center">
   <img src="docs/screenshots/library.png" width="900" alt="The Library: encoded movies on the left, the server folder on the right">
@@ -289,7 +310,10 @@ The **queue** is on the left and the **preview** of the selected movie is on the
 * **Add movies** by dropping files or whole folders **anywhere on the window**, or with *Add files…*.
   Each file is analyzed in the background: streams, real frame timing, audio bitrate, subtitles and
   the metadata match.
-* **Preview** (right side). Select a queued movie to see, before anything runs:
+* **Queue cards** are grey while waiting, caramel while encoding, green when finished and red if
+  something failed; the selected card uses the theme's accent colour.
+* **Preview** (right side). It dims slightly while you're working elsewhere and comes back to full
+  colour when you point at it (and for a few seconds after jumping to its warnings). Select a queued movie to see, before anything runs:
   * the source, and what each output version will be (resolution, bitrate, frame rate, deinterlace,
     HDR→SDR, projected size), as colour-coded tags
   * the audio track picked, downmix, DRC and volume
@@ -350,6 +374,11 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   folder, videos, subtitles and JSON always share the same name, and the titles inside
   `package.json` and the manifest stay complete. The default for new movies is in *Settings →
   General → Shorten file names*.
+
+  <p align="center">
+    <img src="docs/screenshots/shorten_names.png" width="560" alt="The Shorten file names dialog with a live preview of the folder and file names">
+  </p>
+
 * **Start queue** encodes every *Ready* movie one after another. Files dropped while it runs are picked
   up too. **Stop** cancels the current job and halts the queue. **Retry failed** puts failed or
   cancelled jobs back to *Ready*.

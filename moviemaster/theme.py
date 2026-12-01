@@ -1253,7 +1253,8 @@ class FocusDim(QObject):
         self._poll.setInterval(150)
         self._poll.timeout.connect(self.check)
         area.installEventFilter(self)
-        QApplication.instance().focusChanged.connect(lambda *_: QTimer.singleShot(0, self.check))
+        self._removed = False
+        QApplication.instance().focusChanged.connect(self._focus_changed)
         self._target = None
         self._hold_until = 0.0
         self._hold_timer = QTimer(self)
@@ -1270,9 +1271,16 @@ class FocusDim(QObject):
         self.check()
 
     def remove(self):
-        self.area.removeEventFilter(self)
-        self.painted.setGraphicsEffect(None)
+        self._removed = True
+        self._anim.stop()
         self._poll.stop()
+        self._hold_timer.stop()
+        try:
+            QApplication.instance().focusChanged.disconnect(self._focus_changed)
+        except (RuntimeError, TypeError):
+            pass
+        self.area.removeEventFilter(self)
+        self.painted.setGraphicsEffect(None)      # deletes the effect
 
     def eventFilter(self, obj, ev):
         if ev.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
@@ -1298,7 +1306,12 @@ class FocusDim(QObject):
         self._poll.stop()
         return False
 
+    def _focus_changed(self, *_):
+        QTimer.singleShot(0, self.check)
+
     def check(self):
+        if self._removed:
+            return
         target = 0.0 if self.in_focus() else 1.0
         if target == self._target:
             return
