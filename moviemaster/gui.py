@@ -1407,6 +1407,10 @@ def main():
             pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    from .icon import app_icon
+    icon = app_icon()
+    if icon is not None:
+        app.setWindowIcon(icon)          # title bar, taskbar, Alt-Tab and every dialog
     theme.apply(app)
     w = MainWindow()
     w.show()

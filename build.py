@@ -23,10 +23,16 @@ def main(argv: list[str]) -> int:
     from moviemaster import __version__
     from moviemaster.ffmpeg_setup import SetupError, install
 
+    from moviemaster.icon import write_ico
+
     print(f"== Building {NAME} {__version__}")
+    ico = write_ico(ROOT / "build" / "icon.ico")
+    icon_args = ["--icon", str(ico)] if ico else []
+    print(f"== Icon: {ico}" if ico else "== No moviemaster/assets/icon.* found: default exe icon")
     PyInstaller.__main__.run([
         "--noconfirm", "--clean", "--windowed", "--name", NAME,
-        "--collect-all", "av",
+        "--collect-all", "av", *icon_args,
+        "--add-data", f"{ROOT / 'moviemaster' / 'assets'}{';' if sys.platform == 'win32' else ':'}moviemaster/assets",
         "--distpath", str(ROOT / "dist"), "--workpath", str(ROOT / "build"),
         "--specpath", str(ROOT / "build"),
         str(ROOT / "app.py"),
