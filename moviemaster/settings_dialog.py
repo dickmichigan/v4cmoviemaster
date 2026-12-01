@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from . import bitmap_subs as bs
 from . import ffmpeg_tools as ff
+from . import profiles
 from .config import BUNNY_REGIONS, DEFAULT_PRESETS, load_template_text, save_template_text
 from .encoding import kbps_to_gib
 from .manifest import DEFAULT_TEMPLATE, describe_tokens, render_manifest
@@ -44,6 +45,90 @@ def _browse_row(edit: QLineEdit, pick) -> QWidget:
     b.clicked.connect(pick)
     lay.addWidget(b)
     return w
+
+
+class ProfileBar(QWidget):
+    """Saved-login presets for one settings group: pick to load, save, delete, import."""
+
+    def __init__(self, kind: str, get_values, set_values, parent=None):
+        super().__init__(parent)
+        self.kind, self.get_values, self.set_values = kind, get_values, set_values
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 6)
+        lay.setSpacing(6)
+        self.combo = QComboBox()
+        self.combo.setMinimumWidth(220)
+        self.combo.activated.connect(self._picked)
+        lay.addWidget(self.combo, 1)
+        for text, fn, tip in (("Save as…", self._save, "Save the fields below as a named preset file"),
+                              ("Delete", self._delete, "Delete the selected preset file"),
+                              ("Import…", self._import, "Add a preset file, e.g. copied from another PC"),
+                              ("Open folder", self._open, "Show the preset files")):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            lay.addWidget(b)
+        self.reload()
+
+    def reload(self, select: str | None = None):
+        current = select or profiles.matching(self.kind, self.get_values())
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        self.combo.addItem("Unsaved / custom", None)
+        for name in profiles.list_profiles(self.kind):
+            self.combo.addItem(name, name)
+        idx = self.combo.findData(current) if current else 0
+        self.combo.setCurrentIndex(max(0, idx))
+        self.combo.blockSignals(False)
+
+    def _picked(self, _i):
+        name = self.combo.currentData()
+        if name:
+            try:
+                self.set_values(profiles.load(self.kind, name))
+            except (profiles.ProfileError, OSError, ValueError) as e:
+                QMessageBox.warning(self, "Presets", str(e))
+
+    def _save(self):
+        default = self.combo.currentData() or ""
+        name, ok = QInputDialog.getText(self, "Save preset", f"{profiles.KINDS[self.kind][0]} preset name:",
+                                        text=default)
+        if not ok or not name.strip():
+            return
+        if name.strip() in profiles.list_profiles(self.kind) and name.strip() != default and \
+                QMessageBox.question(self, "Save preset", f"Replace the preset '{name.strip()}'?") != \
+                QMessageBox.StandardButton.Yes:
+            return
+        try:
+            profiles.save(self.kind, name.strip(), self.get_values())
+        except (profiles.ProfileError, OSError) as e:
+            QMessageBox.warning(self, "Presets", str(e))
+            return
+        self.reload(name.strip())
+
+    def _delete(self):
+        name = self.combo.currentData()
+        if name and QMessageBox.question(self, "Delete preset", f"Delete the preset '{name}'?") == \
+                QMessageBox.StandardButton.Yes:
+            profiles.delete(self.kind, name)
+            self.reload()
+
+    def _import(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import preset", "", "Preset files (*.json)")
+        if not path:
+            return
+        try:
+            name = profiles.import_file(self.kind, path)
+            self.set_values(profiles.load(self.kind, name))
+        except (profiles.ProfileError, OSError, ValueError) as e:
+            QMessageBox.warning(self, "Presets", str(e))
+            return
+        self.reload(name)
+
+    def _open(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(profiles.folder(self.kind))))
 
 
 class SettingsDialog(QDialog):
@@ -399,7 +484,21 @@ class SettingsDialog(QDialog):
         test = QPushButton("Test lookup…")
         test.clicked.connect(self._test_metadata)
         f.addRow("", test)
+        self.meta_profiles = ProfileBar("metadata", self._meta_values, self._set_meta_values)
+        f.insertRow(0, "Saved logins:", self.meta_profiles)
         return w
+
+    def _meta_values(self) -> dict:
+        return {"metadata_provider": self.provider.currentData(), "tmdb_api_key": self.tmdb_key.text().strip(),
+                "omdb_api_key": self.omdb_key.text().strip(),
+                "metadata_language": self.lang.text().strip() or "en-US"}
+
+    def _set_meta_values(self, v: dict):
+        if "metadata_provider" in v:
+            self.provider.setCurrentIndex(max(0, self.provider.findData(v["metadata_provider"])))
+        self.tmdb_key.setText(v.get("tmdb_api_key", ""))
+        self.omdb_key.setText(v.get("omdb_api_key", ""))
+        self.lang.setText(v.get("metadata_language", "en-US") or "en-US")
 
     def _test_metadata(self):
         from . import metadata as md
@@ -450,7 +549,23 @@ class SettingsDialog(QDialog):
         test = QPushButton("Test connection")
         test.clicked.connect(self._test_bunny)
         f.addRow("", test)
+        self.bunny_profiles = ProfileBar("bunny", self._bunny_values, self._set_bunny_values)
+        f.insertRow(0, "Saved logins:", self.bunny_profiles)
         return w
+
+    def _bunny_values(self) -> dict:
+        return {"bunny_storage_zone": self.zone.text().strip(),
+                "bunny_storage_password": self.zone_pw.text().strip(),
+                "bunny_region": self.region.currentText(), "bunny_cdn_hostname": self.cdn.text().strip(),
+                "bunny_base_path": self.base_path.text().strip().strip("/")}
+
+    def _set_bunny_values(self, v: dict):
+        self.zone.setText(v.get("bunny_storage_zone", ""))
+        self.zone_pw.setText(v.get("bunny_storage_password", ""))
+        if v.get("bunny_region"):
+            self.region.setCurrentText(v["bunny_region"])
+        self.cdn.setText(v.get("bunny_cdn_hostname", ""))
+        self.base_path.setText(v.get("bunny_base_path", ""))
 
     def _test_bunny(self):
         from .bunny import BunnyStorage

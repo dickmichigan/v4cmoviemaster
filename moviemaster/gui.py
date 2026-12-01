@@ -621,6 +621,7 @@ class MainWindow(QMainWindow):
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.list.currentRowChanged.connect(self._selection_changed)
         self.list.itemDoubleClicked.connect(self._open_item)
         self.queue_stack.addWidget(self.list)
@@ -1059,14 +1060,26 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
     # ------------------------------------------------------------------ settings
+    def settings_changed(self):
+        """Something outside the Settings dialog (e.g. a Library login switch) changed settings."""
+        self._update_tool_pills()
+
     def open_settings(self):
         dlg = SettingsDialog(self.settings, self)
         if dlg.exec():
+            bunny_keys = ("bunny_storage_zone", "bunny_storage_password", "bunny_region",
+                          "bunny_cdn_hostname", "bunny_base_path")
+            old_bunny = [self.settings.get(k) for k in bunny_keys]
             self.settings = dlg.result_settings
             save_settings(self.settings)
             self._reload_presets()
             self._update_tool_pills()
             self.library.reload_local()          # the output folder may have changed
+            if [self.settings.get(k) for k in bunny_keys] != old_bunny:
+                self.library._folder_changed()   # another login or folder: list that one instead
+            else:
+                self.library.update_folder_label()
+                self.library.reload_profiles()
             names = {p["name"] for p in self.settings["presets"]}
             for j in self.jobs:
                 if j.state in EDITABLE | {ANALYZING, BAD}:

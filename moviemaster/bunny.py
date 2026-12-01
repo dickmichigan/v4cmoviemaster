@@ -135,6 +135,18 @@ class BunnyStorage:
         data = r.raw.read(max_bytes + 1, decode_content=True)
         return data[:max_bytes]
 
+    def delete(self, remote_path: str, is_dir: bool = False) -> None:
+        """Delete a file, or a whole folder recursively when ``is_dir``."""
+        if not remote_path.strip("/"):
+            raise BunnyError("Refusing to delete the root of the storage zone.")
+        url = self.storage_url(remote_path).rstrip("/") + ("/" if is_dir else "")
+        try:
+            r = requests.delete(url, headers={"AccessKey": self.password}, timeout=60)
+        except requests.RequestException as e:
+            raise BunnyError(f"Couldn't delete '{remote_path}': {e}") from e
+        if r.status_code not in (200, 204, 404):
+            raise BunnyError(f"Deleting '{remote_path}' failed: HTTP {r.status_code} {r.text[:200]}")
+
     def test_connection(self) -> str:
         r = requests.get(f"https://{self.host}/{quote(self.zone)}/",
                          headers={"AccessKey": self.password, "Accept": "application/json"}, timeout=20)

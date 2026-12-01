@@ -107,7 +107,7 @@ DEFAULT_SETTINGS = {
     "folder_template": "{slug}",          # e.g. "{title} ({year})" for Plex-style names
     "file_template": "{title} {year}_{suffix}",       # -> "Uncle Buck 1989_1080p.mp4"
     "subtitle_template": "{title} {year}_{lang}",     # -> "Uncle Buck 1989_eng.vtt"
-    "manifest_filename": "{title} ({year}).json",     # -> "Uncle Buck (1989).json"
+    "manifest_filename": "{title} {year}.json",       # -> "Uncle Buck 1989.json" (same base as the videos)
 }
 
 
@@ -120,6 +120,9 @@ def load_settings() -> dict:
                 settings.update(saved)
         except (OSError, ValueError):
             pass
+    # The JSON used to default to "Title (Year).json"; it now shares the videos' "Title Year" base.
+    if settings.get("manifest_filename") == "{title} ({year}).json":
+        settings["manifest_filename"] = DEFAULT_SETTINGS["manifest_filename"]
     presets = settings.get("presets") or []
     # Presets from v1 (free-form ffmpeg args) don't fit the new output rules: replace them.
     if not presets or any("video_bitrate_kbps" not in v for p in presets for v in p.get("versions", [])):

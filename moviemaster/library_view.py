@@ -6,18 +6,22 @@ import os
 import sys
 import threading
 from datetime import datetime
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+    QAbstractItemView, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout,
     QWidget,
 )
 
 from . import ffmpeg_tools as ff
 from . import library as lib
+from . import profiles
+from .bunny import BunnyStorage
+from .config import save_settings
 from . import theme
 from .theme import Pill
 
@@ -130,7 +134,7 @@ class PackageRow(_Row):
         self.upload_progress: float | None = None
         self.refresh(None)
 
-    def refresh(self, server_names: set[str] | None):
+    def refresh(self, server: "ServerState | None"):
         p = self.pkg
         self.title.setText(p.display)
         self.sub.setText(f"{p.name}  ·  encoded {_date(p.data.get('encoded_at', ''))}")
@@ -151,10 +155,16 @@ class PackageRow(_Row):
             self.bar.setValue(int(self.upload_progress * 1000))
             return
         self.bar.hide()
-        on_server = server_names is not None and p.name in server_names
+        listed = server is not None
+        up_remote = (up or {}).get("remote_folder", "")
+        up_parent = up_remote.rsplit("/", 1)[0] if "/" in up_remote else ""
+        on_server = listed and p.name in server.names
         if missing:
             self.set_state("Files missing", "error", "Missing: " + ", ".join(missing))
-        elif up and server_names is not None and not on_server:
+        elif up and listed and up_parent != server.base:
+            self.set_state("Uploaded to another folder", "info", f"Uploaded to /{up_remote} "
+                                                                 f"on {_date(up.get('uploaded_at', ''))}")
+        elif up and listed and up_remote not in server.remotes:
             self.set_state("Gone from server", "warn", f"Uploaded {_date(up.get('uploaded_at', ''))}, "
                                                        "but the server no longer has this folder")
         elif up:
@@ -193,6 +203,192 @@ class ServerRow(_Row):
             self.set_state("Live", "copy", e.manifest_url)
 
 
+class ServerState:
+    """What the last server listing saw: the folder it listed and the movies in it."""
+
+    def __init__(self, base: str, entries: list[lib.ServerEntry]):
+        self.base = base
+        self.names = {e.folder for e in entries}
+        self.remotes = {e.remote for e in entries}
+
+
+# ============================================================================ server browser
+class ServerBrowser(QDialog):
+    """Navigate the storage zone's folders, see which hold movies, and pick the library folder."""
+
+    class _Sig(QObject):
+        listed = Signal(int, str, object, object)       # request id, path, entries, error
+        scanned = Signal(int, str, object)              # request id, subfolder, info dict
+
+    def __init__(self, parent, settings: dict):
+        super().__init__(parent)
+        self.setWindowTitle("Choose the server folder")
+        self.resize(720, 560)
+        self.settings = settings
+        self.chosen: str | None = None
+        self.path = settings.get("bunny_base_path", "").strip("/")
+        self._req = 0
+        self.sig = self._Sig()
+        self.sig.listed.connect(self._on_listed)
+        self.sig.scanned.connect(self._on_scanned)
+        self._rows: dict[str, _Row] = {}
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(8)
+        zone = settings.get("bunny_storage_zone", "")
+        top = QHBoxLayout()
+        self.up_btn = QPushButton("↑ Up")
+        self.up_btn.clicked.connect(self._up)
+        top.addWidget(self.up_btn)
+        top.addWidget(_label(f"<b>{zone}</b> :", ""))
+        self.path_edit = QLineEdit()
+        self.path_edit.setPlaceholderText("/  (root of the storage zone)")
+        self.path_edit.returnPressed.connect(lambda: self.open_path(self.path_edit.text()))
+        top.addWidget(self.path_edit, 1)
+        go = QPushButton("Go")
+        go.clicked.connect(lambda: self.open_path(self.path_edit.text()))
+        top.addWidget(go)
+        rescan = QPushButton("Rescan")
+        rescan.clicked.connect(lambda: self.open_path(self.path))
+        top.addWidget(rescan)
+        lay.addLayout(top)
+        self.summary = _label("", "Muted", wrap=True)
+        lay.addWidget(self.summary)
+        self.list = QListWidget()
+        self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.list.itemDoubleClicked.connect(self._enter)
+        lay.addWidget(self.list, 1)
+        hint = _label("Double-click a folder to open it. A folder holding movie folders (each with videos and a "
+                      "JSON manifest) is a good library folder. A folder that doesn't exist yet is created by "
+                      "the first upload: type its path above and press Go.", "Faint", wrap=True)
+        lay.addWidget(hint)
+        bb = QHBoxLayout()
+        bb.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        self.use_btn = QPushButton("Use this folder")
+        self.use_btn.setObjectName("Primary")
+        self.use_btn.clicked.connect(self._use)
+        bb.addWidget(cancel)
+        bb.addWidget(self.use_btn)
+        lay.addLayout(bb)
+        self.open_path(self.path)
+
+    def open_path(self, path: str):
+        self.path = "/".join(p for p in path.strip().strip("/").split("/") if p and p != ".")
+        self.path_edit.setText("/" + self.path)
+        self.up_btn.setEnabled(bool(self.path))
+        self.use_btn.setText(f"Use /{self.path}" if self.path else "Use the zone root")
+        self.list.clear()
+        self._rows.clear()
+        self.summary.setText("Listing…")
+        self._req += 1
+        req, path, settings = self._req, self.path, self.settings
+
+        def work():
+            try:
+                entries = BunnyStorage(settings).list_dir(path)
+                self.sig.listed.emit(req, path, entries, None)
+            except Exception as e:
+                self.sig.listed.emit(req, path, None, str(e))
+        threading.Thread(target=work, daemon=True, name="browse").start()
+
+    def _on_listed(self, req: int, path: str, entries, err):
+        if req != self._req:
+            return
+        if err:
+            self.summary.setText(f"Couldn't list /{path}: {err}")
+            return
+        dirs = sorted((e["ObjectName"] for e in entries if e.get("IsDirectory")), key=str.lower)
+        files = [e for e in entries if not e.get("IsDirectory")]
+        self._counts = {"movies": 0, "folders": len(dirs), "scanned": 0}
+        here_movie = any(str(f.get("ObjectName", "")).lower().endswith(".mp4") for f in files)
+        self.summary.setText(f"/{path}: {len(dirs)} folder{'s' if len(dirs) != 1 else ''}, "
+                             f"{len(files)} file{'s' if len(files) != 1 else ''}" +
+                             (" (this looks like a single movie's folder; its parent is "
+                              "probably the library folder)" if here_movie else "") +
+                             ("  ·  scanning for movies…" if dirs else ""))
+        if not dirs:
+            empty = QListWidgetItem("No subfolders here.")
+            empty.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.list.addItem(empty)
+        for d in dirs:
+            row = _Row()
+            row.title.setText(d)
+            row.sub.setText("/" + "/".join(p for p in (path, d) if p))
+            row.set_state("Scanning…", "neutral")
+            item = QListWidgetItem()
+            item.setData(Qt.ItemDataRole.UserRole, d)
+            item.setSizeHint(QSize(100, _Row.HEIGHT))
+            self.list.addItem(item)
+            self.list.setItemWidget(item, row)
+            self._rows[d] = row
+        settings = dict(self.settings)
+        sem = threading.Semaphore(6)
+
+        def scan(d: str):
+            with sem:
+                if req != self._req:
+                    return
+                remote = "/".join(p for p in (path, d) if p)
+                try:
+                    items = BunnyStorage(settings).list_dir(remote)
+                except Exception as e:
+                    self.sig.scanned.emit(req, d, {"error": str(e)})
+                    return
+                names = [str(i.get("ObjectName", "")) for i in items if not i.get("IsDirectory")]
+                self.sig.scanned.emit(req, d, {
+                    "mp4": sum(n.lower().endswith(".mp4") for n in names),
+                    "vtt": sum(n.lower().endswith(".vtt") for n in names),
+                    "json": sum(n.lower().endswith(".json") for n in names),
+                    "dirs": sum(1 for i in items if i.get("IsDirectory")),
+                    "size": sum(int(i.get("Length") or 0) for i in items if not i.get("IsDirectory")),
+                })
+        for d in dirs[:300]:
+            threading.Thread(target=scan, args=(d,), daemon=True).start()
+
+    def _on_scanned(self, req: int, d: str, info: dict):
+        if req != self._req or d not in self._rows:
+            return
+        row = self._rows[d]
+        self._counts["scanned"] += 1
+        if "error" in info:
+            row.set_state("Error", "error", info["error"])
+        elif info["mp4"] and info["json"]:
+            self._counts["movies"] += 1
+            row.set_state("Movie", "copy")
+            pills = [("encode", f"{info['mp4']} video{'s' if info['mp4'] > 1 else ''}")]
+            if info["vtt"]:
+                pills.append(("sub", f"{info['vtt']} sub{'s' if info['vtt'] > 1 else ''}"))
+            pills.append(("neutral", _size(info["size"])))
+            row.set_pills(pills)
+        elif info["dirs"]:
+            row.set_state(f"{info['dirs']} folder{'s' if info['dirs'] > 1 else ''}", "neutral")
+        elif info["mp4"]:
+            row.set_state("Videos, no manifest", "warn")
+        else:
+            row.set_state("Empty" if not info["size"] else "Other files", "neutral")
+        c = self._counts
+        if c["scanned"] >= min(c["folders"], 300):
+            txt = self.summary.text().replace("  ·  scanning for movies…", "")
+            self.summary.setText(txt + f"  ·  {c['movies']} movie folder{'s' if c['movies'] != 1 else ''} found")
+
+    def _enter(self, item: QListWidgetItem):
+        d = item.data(Qt.ItemDataRole.UserRole)
+        if d:
+            self.open_path("/".join(p for p in (self.path, d) if p))
+
+    def _up(self):
+        self.open_path(self.path.rsplit("/", 1)[0] if "/" in self.path else "")
+
+    def _use(self):
+        self.chosen = self.path
+        self.accept()
+
+
 # ============================================================================ worker bridge
 class _Signals(QObject):
     log = Signal(str)
@@ -201,6 +397,7 @@ class _Signals(QObject):
     failed = Signal(str, str)
     uploads_finished = Signal()
     server_listed = Signal(object, object)   # entries | None, error | None
+    removed = Signal(object, object)         # removed remote paths, errors
 
 
 class LibraryPage(QWidget):
@@ -225,6 +422,8 @@ class LibraryPage(QWidget):
         self.sig.failed.connect(self._on_failed)
         self.sig.uploads_finished.connect(self._on_uploads_finished)
         self.sig.server_listed.connect(self._on_server_listed)
+        self.sig.removed.connect(self._on_removed)
+        self.server_base = ""                 # base path of the last listing
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 12, 12, 12)
@@ -264,6 +463,7 @@ class LibraryPage(QWidget):
         self.local_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.local_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.local_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.local_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.local_list.itemSelectionChanged.connect(self._update_buttons)
         self.local_list.itemDoubleClicked.connect(lambda it: _open_folder(self._row_pkg(it).folder))
         self.local_stack.addWidget(self.local_list)
@@ -313,14 +513,40 @@ class LibraryPage(QWidget):
         self.refresh_btn.clicked.connect(self.refresh_server)
         rh.addWidget(self.refresh_btn)
         rl.addLayout(rh)
+        fb = QFrame()
+        fb.setObjectName("Card")
+        fv = QVBoxLayout(fb)
+        fv.setContentsMargins(10, 8, 8, 8)
+        fv.setSpacing(4)
+        fl = QHBoxLayout()
+        fl.setSpacing(8)
+        fl.addWidget(_label("SERVER FOLDER", "Section"))
+        fl.addStretch(1)
+        fv.addLayout(fl)
+        self.folder_lbl = QLabel()
+        self.folder_lbl.setWordWrap(True)           # always show the whole path
+        self.folder_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        fv.addWidget(self.folder_lbl)
+        self.profile_combo = QComboBox()
+        self.profile_combo.setToolTip("Switch between saved Bunny.net logins (Settings → Bunny.net → Saved logins)")
+        self.profile_combo.setMinimumWidth(150)
+        self.profile_combo.activated.connect(self._profile_picked)
+        fl.addWidget(self.profile_combo)
+        self.browse_btn = QPushButton("Browse…")
+        self.browse_btn.setToolTip("Browse the storage zone and choose the folder that holds your movies")
+        self.browse_btn.clicked.connect(self.browse_server)
+        fl.addWidget(self.browse_btn)
+        rl.addWidget(fb)
         self.server_stack = QStackedWidget()
         self.server_empty = _empty_state("Server not checked",
                                          "Press Refresh to list the movies on your Bunny.net storage zone. "
                                          "The list also refreshes after every upload.")
         self.server_stack.addWidget(self.server_empty)
         self.server_list = QListWidget()
+        self.server_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.server_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.server_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.server_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.server_list.itemSelectionChanged.connect(self._update_buttons)
         self.server_list.itemDoubleClicked.connect(lambda it: self._open_manifest())
         self.server_stack.addWidget(self.server_list)
@@ -331,9 +557,13 @@ class LibraryPage(QWidget):
         self.copy_btn.clicked.connect(self._copy_manifest)
         self.open_btn = QPushButton("Open manifest")
         self.open_btn.clicked.connect(self._open_manifest)
+        self.remove_btn = QPushButton("Remove from server…")
+        self.remove_btn.setObjectName("Danger")
+        self.remove_btn.clicked.connect(self.remove_from_server)
         sb.addWidget(self.copy_btn)
         sb.addWidget(self.open_btn)
         sb.addStretch(1)
+        sb.addWidget(self.remove_btn)
         rl.addLayout(sb)
         split.addWidget(right)
         split.setSizes([640, 640])
@@ -350,6 +580,8 @@ class LibraryPage(QWidget):
         outer.addWidget(self.log_view)
 
         self.reload_local()
+        self.reload_profiles()
+        self.update_folder_label()
 
     # ------------------------------------------------------------------ helpers
     def log(self, msg: str):
@@ -375,6 +607,12 @@ class LibraryPage(QWidget):
         items = self.server_list.selectedItems()
         return self.server_list.itemWidget(items[0]).entry if items else None
 
+    def _selected_server_all(self) -> list[lib.ServerEntry]:
+        return [self.server_list.itemWidget(i).entry for i in self.server_list.selectedItems()]
+
+    def _server_state(self) -> ServerState | None:
+        return ServerState(self.server_base, self.server) if self.server is not None else None
+
     def _server_names(self) -> set[str] | None:
         return {e.folder for e in self.server} if self.server is not None else None
 
@@ -392,10 +630,13 @@ class LibraryPage(QWidget):
         self.del_btn.setEnabled(bool(sel) and not any(p.name in names for p in sel))
         self.pkg_folder_btn.setEnabled(len(sel) == 1)
         self.stop_btn.setEnabled(busy)
-        has = self._selected_server() is not None and bool(self._selected_server().manifest_url)
+        one = len(self._selected_server_all()) == 1
+        has = one and bool(self._selected_server().manifest_url)
         self.copy_btn.setEnabled(has)
         self.open_btn.setEnabled(has)
+        self.remove_btn.setEnabled(bool(self._selected_server_all()) and not busy and not self._listing)
         self.refresh_btn.setEnabled(not self._listing)
+        self.browse_btn.setEnabled(self._configured())
 
     # ------------------------------------------------------------------ local packages
     def reload_local(self):
@@ -404,11 +645,11 @@ class LibraryPage(QWidget):
         progress = {name: row.upload_progress for name, (_i, row) in self._rows.items()}
         self.local_list.clear()
         self._rows.clear()
-        names = self._server_names()
+        state = self._server_state()
         for p in self.packages:
             row = PackageRow(p)
             row.upload_progress = progress.get(p.name)
-            row.refresh(names)
+            row.refresh(state)
             item = QListWidgetItem()
             item.setSizeHint(QSize(100, _Row.HEIGHT))
             self.local_list.addItem(item)
@@ -424,9 +665,9 @@ class LibraryPage(QWidget):
         self._update_buttons()
 
     def _refresh_rows(self):
-        names = self._server_names()
+        state = self._server_state()
         for _item, row in self._rows.values():
-            row.refresh(names)
+            row.refresh(state)
 
     def _show_selected_folder(self):
         sel = self._selected_packages()
@@ -511,7 +752,7 @@ class LibraryPage(QWidget):
         entry = self._rows.get(name)
         if entry:
             entry[1].upload_progress = p
-            entry[1].refresh(self._server_names())
+            entry[1].refresh(self._server_state())
 
     def _on_progress(self, name: str, p: float):
         entry = self._rows.get(name)
@@ -556,6 +797,7 @@ class LibraryPage(QWidget):
             self.server_stack.setCurrentIndex(0)
             return
         self._listing = True
+        self._listing_base = s.get("bunny_base_path", "").strip("/")
         self.checked_lbl.setText("Checking…")
         self._update_buttons()
         settings = dict(s)
@@ -577,6 +819,7 @@ class LibraryPage(QWidget):
                 self.server_empty.desc.setText(f"Couldn't reach the server:\n{err}")
         else:
             self.server = entries
+            self.server_base = self._listing_base
             self.server_checked_at = datetime.now()
             self.checked_lbl.setText(f"Checked {self.server_checked_at:%H:%M:%S}")
             self._render_server()
@@ -605,6 +848,127 @@ class LibraryPage(QWidget):
         if not n:
             self.server_empty.desc.setText("The storage zone has no movie folders under the base path yet.")
         self.server_stack.setCurrentIndex(1 if n else 0)
+
+    # ------------------------------------------------------------------ folder, presets, browser
+    def _configured(self) -> bool:
+        s = self._settings()
+        return all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname"))
+
+    def update_folder_label(self):
+        s = self._settings()
+        zone = s.get("bunny_storage_zone") or "not connected"
+        base = s.get("bunny_base_path", "").strip("/")
+        self.folder_lbl.setText(
+            f"<b>{escape(zone)}</b><span style='color:{theme.MUTED}'> : </span>/{escape(base)}")
+        self.folder_lbl.setToolTip(f"Storage zone '{zone}', folder /{base}\n"
+                                   "Movies are uploaded into this folder and listed from it.")
+        self.browse_btn.setEnabled(self._configured())
+
+    def reload_profiles(self):
+        names = profiles.list_profiles("bunny")
+        current = profiles.matching("bunny", self._settings())
+        self.profile_combo.blockSignals(True)
+        self.profile_combo.clear()
+        if not current:
+            self.profile_combo.addItem("Current login", None)
+        for n in names:
+            self.profile_combo.addItem(n, n)
+        self.profile_combo.setCurrentIndex(max(0, self.profile_combo.findData(current)) if current else 0)
+        self.profile_combo.blockSignals(False)
+        self.profile_combo.setVisible(bool(names))
+
+    def _profile_picked(self, _i):
+        name = self.profile_combo.currentData()
+        if not name or self._uploading():
+            self.reload_profiles()
+            return
+        try:
+            self.win.settings.update(profiles.load("bunny", name))
+        except (profiles.ProfileError, OSError, ValueError) as e:
+            QMessageBox.warning(self, "Bunny.net", str(e))
+            return
+        save_settings(self.win.settings)
+        self.log(f"Switched to Bunny.net login '{name}'")
+        self.win.settings_changed()
+        self._folder_changed()
+
+    def _folder_changed(self):
+        """The storage zone or base folder changed: forget the old listing and list again."""
+        self.update_folder_label()
+        self.reload_profiles()
+        self.server = None
+        self.server_list.clear()
+        self.server_count.setText("")
+        self.server_stack.setCurrentIndex(0)
+        self._refresh_rows()
+        if self._listing:
+            self._relist = True
+        else:
+            self.refresh_server()
+
+    def browse_server(self):
+        if not self._configured():
+            return
+        dlg = ServerBrowser(self, dict(self._settings()))
+        if dlg.exec() and dlg.chosen is not None:
+            if self._uploading():
+                QMessageBox.information(self, "Bunny.net", "Wait for the current upload to finish first.")
+                return
+            self.win.settings["bunny_base_path"] = dlg.chosen
+            save_settings(self.win.settings)
+            self.log(f"Server folder is now /{dlg.chosen}")
+            self._folder_changed()
+
+    def remove_from_server(self):
+        entries = self._selected_server_all()
+        if not entries:
+            return
+        names = "\n".join(f"• {e.title}   (/{e.remote})" for e in entries[:12]) + ("\n…" if len(entries) > 12 else "")
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Remove from server")
+        box.setText(f"<b>Delete {len(entries)} movie folder{'s' if len(entries) > 1 else ''} from Bunny.net?</b>")
+        box.setInformativeText(f"{names}\n\nEvery file in these folders is deleted from the storage zone and "
+                               "stops playing. Packages on this PC are kept, so you can upload them again.")
+        go = box.addButton("Delete from server", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not go:
+            return
+        settings = dict(self._settings())
+        remotes = [e.remote for e in entries]
+        self.remove_btn.setEnabled(False)
+        self.log(f"Removing {len(remotes)} folder(s) from the server…")
+
+        def work():
+            done, errors = [], []
+            try:
+                b = BunnyStorage(settings)
+            except Exception as e:
+                self.sig.removed.emit([], [str(e)])
+                return
+            for r in remotes:
+                try:
+                    b.delete(r, is_dir=True)
+                    done.append(r)
+                except Exception as e:
+                    errors.append(f"/{r}: {e}")
+            self.sig.removed.emit(done, errors)
+        threading.Thread(target=work, daemon=True, name="server-remove").start()
+
+    def _on_removed(self, done: list, errors: list):
+        for r in done:
+            self.log(f"Removed /{r} from the server")
+        for e in errors:
+            self.log(f"✘ {e}")
+        # Packages that were live in a removed folder are ready to upload again.
+        for p in self.packages:
+            if p.upload and p.upload.get("remote_folder") in done:
+                p.data["upload"] = None
+                p.data["removed_from_server_at"] = lib._now()
+                p.save()
+        self.reload_local()
+        self.refresh_server()
 
     def _copy_manifest(self):
         e = self._selected_server()

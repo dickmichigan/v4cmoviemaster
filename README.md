@@ -29,7 +29,7 @@ https://yourzone.b-cdn.net/movies/uncle-buck-1989/
     Uncle Buck 1989_1080p.mp4
     Uncle Buck 1989_720p.mp4
     Uncle Buck 1989_eng.vtt
-    Uncle Buck (1989).json
+    Uncle Buck 1989.json
 ```
 
 ## Download (easiest)
@@ -84,6 +84,15 @@ ffmpeg is looked up in this order: the copy downloaded from inside the app → `
 exe → next to the exe → `bin\` → PATH. A custom path in Settings overrides all of them.
 
 You can also drag movie files onto the `.exe` icon to queue them.
+
+## Saved logins (presets)
+
+On the **Bunny.net** and **Metadata** tabs in Settings, the *Saved logins* bar stores the fields as named
+preset files: storage zone, password, region, CDN hostname and folder, or the provider, TMDb/OMDb keys and
+language. Pick a preset to fill the fields in. Use *Save as…* to store the current fields, *Delete* to
+remove one, *Import…* to add a preset file (e.g. copied from another PC), and *Open folder* to see the
+files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\bunny\` and `…\profiles\metadata\` as plain
+JSON, passwords and keys included, so keep them private.
 
 ## First-time setup (⚙ Settings)
 
@@ -170,10 +179,20 @@ The **queue** is on the left and the **preview** of the selected movie is on the
 * **Upload selected** or **Upload all new** sends packages to Bunny.net one after another, with
   progress on each row. **Stop** cancels. When a folder already exists on the server, you're asked
   before it's overwritten.
-* **On the server** (right) lists the movie folders on the storage zone: title (from its manifest),
+* **Server folder**: above the server list you always see the storage zone and folder in use,
+  e.g. `v4cup : /store/movies/_m4c/movienight files/fanksgivin innit`. **Browse…** opens a folder
+  browser for the storage zone. Double-click to go into folders, *Up* to go back, or type a path and
+  press *Go*. Each subfolder is scanned and tagged *Movie* (videos and a JSON manifest),
+  *Videos, no manifest*, *N folders* or *Empty*. **Use this folder** makes it the library folder:
+  movies are listed from it and uploaded into it. A folder that doesn't exist yet is created by the
+  first upload. If you've saved several Bunny.net logins, a drop-down next to *Browse…* switches
+  between them.
+* **On the server** (right) lists the movie folders in that folder: title (from its manifest),
   file and video/subtitle counts, size, and last change. The server is checked **only** when you
   press **Refresh** and after each package finishes uploading. *Copy manifest URL* / *Open manifest*
-  act on the selected movie.
+  act on the selected movie. **Remove from server…** deletes the selected movie folders (every file in
+  them) from the storage zone after a confirmation. The packages on this PC are kept and go back to
+  *Ready to upload*.
 * *Show files* opens a package's folder. *Delete…* removes packages from this PC only, never from
   the server. *Rescan* re-reads the output folder.
 
@@ -189,7 +208,7 @@ Everything about a movie lives in its folder in the output directory:
     The Matrix 1999_1080p.mp4
     The Matrix 1999_720p.mp4
     The Matrix 1999_eng.vtt
-    The Matrix (1999).json        ← the manifest, written when the movie is uploaded
+    The Matrix 1999.json          ← the manifest, written when the movie is uploaded
 ```
 
 `package.json` is written only after an encode finishes successfully, so a cancelled or failed encode
@@ -220,7 +239,7 @@ The default template produces this layout (two video sources and one subtitle tr
 }
 ```
 
-It's saved as `<title> (<year>).json` next to the videos. Edit the template in **Settings → JSON
+It's saved as `<title> <year>.json` next to the videos, with the same base name as the video and subtitle files. Edit the template in **Settings → JSON
 manifest**. *Validate / preview* renders it for a sample movie using your real CDN host, folder and
 file-naming settings. Any string can contain `{{token}}` placeholders:
 
@@ -248,7 +267,7 @@ file-naming settings. Any string can contain `{{token}}` placeholders:
 
 File names come from Settings → Bunny.net: *Video file name* `{title} {year}_{suffix}`, *Subtitle file
 name* `{title} {year}_{lang}` (forced/SDH tracks get `_forced` / `_sdh`), *JSON file name*
-`{title} ({year}).json`. Empty fields are tidied up, e.g. no year gives `Uncle Buck_1080p.mp4`.
+`{title} {year}.json`. Empty fields are tidied up, e.g. no year gives `Uncle Buck_1080p.mp4`.
 
 ## Notes and limitations
 
@@ -271,7 +290,8 @@ moviemaster/settings_dialog.py
 moviemaster/pipeline.py     probe → metadata → encode ×2 → subtitles → package folder
 moviemaster/encoding.py     output rules: source analysis, encode planning, ffmpeg commands
 moviemaster/library.py      packages (package.json), upload + manifest, server listing
-moviemaster/library_view.py Library tab
+moviemaster/library_view.py Library tab and server folder browser
+moviemaster/profiles.py     saved Bunny.net / metadata login presets
 moviemaster/bitmap_subs.py  PGS / VobSub decoding + Tesseract OCR → VTT
 moviemaster/ffmpeg_tools.py ffmpeg/ffprobe wrappers (progress, cancel, subtitles)
 moviemaster/ffmpeg_setup.py downloads/installs the Windows ffmpeg build (build, CI and in-app)

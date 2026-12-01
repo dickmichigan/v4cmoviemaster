@@ -1,0 +1,125 @@
+"""Saved login presets ("profiles") for Bunny.net and the metadata provider.
+
+Each preset is a small JSON file in the app-data folder:
+
+    %APPDATA%\\V4CMovieMaster\\profiles\\bunny\\<name>.json
+    %APPDATA%\\V4CMovieMaster\\profiles\\metadata\\<name>.json
+
+    {"kind": "bunny", "name": "Movie night", "values": {"bunny_storage_zone": "…", …}}
+
+Files can be copied between PCs and imported again. They contain passwords and API keys
+in plain text, like settings.json, so keep them private.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from pathlib import Path
+from typing import Optional
+
+from .config import app_data_dir
+
+KINDS = {
+    "bunny": ("Bunny.net", ["bunny_storage_zone", "bunny_storage_password", "bunny_region",
+                            "bunny_cdn_hostname", "bunny_base_path"]),
+    "metadata": ("TMDb / OMDb", ["metadata_provider", "tmdb_api_key", "omdb_api_key", "metadata_language"]),
+}
+
+
+class ProfileError(RuntimeError):
+    pass
+
+
+def folder(kind: str) -> Path:
+    d = app_data_dir() / "profiles" / kind
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _file_name(name: str) -> str:
+    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    if not safe:
+        raise ProfileError("Give the preset a name.")
+    return safe + ".json"
+
+
+def list_profiles(kind: str) -> list[str]:
+    names = []
+    for f in sorted(folder(kind).glob("*.json"), key=lambda p: p.stem.lower()):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            if data.get("kind") == kind:
+                names.append(data.get("name") or f.stem)
+        except (OSError, ValueError):
+            continue
+    return names
+
+
+def _path_for(kind: str, name: str) -> Optional[Path]:
+    for f in folder(kind).glob("*.json"):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if data.get("kind") == kind and (data.get("name") or f.stem) == name:
+            return f
+    return None
+
+
+def load(kind: str, name: str) -> dict:
+    p = _path_for(kind, name)
+    if p is None:
+        raise ProfileError(f"Preset '{name}' not found.")
+    values = json.loads(p.read_text(encoding="utf-8")).get("values", {})
+    keys = KINDS[kind][1]
+    return {k: values[k] for k in keys if k in values}
+
+
+def save(kind: str, name: str, values: dict) -> Path:
+    keys = KINDS[kind][1]
+    data = {"kind": kind, "name": name.strip(), "values": {k: values[k] for k in keys if k in values}}
+    old = _path_for(kind, name.strip())
+    target = old or folder(kind) / _file_name(name)
+    target.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return target
+
+
+def delete(kind: str, name: str) -> None:
+    p = _path_for(kind, name)
+    if p:
+        p.unlink()
+
+
+def import_file(kind: str, path: str | Path) -> str:
+    """Copy a preset file into the presets folder. Returns its name."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ProfileError(f"Not a valid preset file: {e}") from e
+    if data.get("kind") != kind or not isinstance(data.get("values"), dict):
+        raise ProfileError(f"This isn't a {KINDS[kind][0]} preset file.")
+    name = data.get("name") or Path(path).stem
+    target = folder(kind) / _file_name(name)
+    if Path(path).resolve() != target.resolve():
+        shutil.copyfile(path, target)
+    return name
+
+
+# Not part of "which login is this": you can browse to another folder and still be on the same login.
+_IGNORED_FOR_MATCH = {"bunny_base_path"}
+
+
+def matching(kind: str, settings: dict) -> Optional[str]:
+    """The saved preset whose login values equal the current settings, if any."""
+    keys = [k for k in KINDS[kind][1] if k not in _IGNORED_FOR_MATCH]
+    for name in list_profiles(kind):
+        try:
+            vals = load(kind, name)
+        except (ProfileError, OSError, ValueError):
+            continue
+        compared = [k for k in keys if k in vals]
+        if compared and all(str(vals[k]) == str(settings.get(k, "")) for k in compared):
+            return name
+    return None
