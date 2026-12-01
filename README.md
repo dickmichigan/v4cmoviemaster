@@ -43,6 +43,17 @@ such as `v1.0.0` also attaches the zip to a GitHub release. Unzip it anywhere an
 **ffmpeg and ffprobe are bundled** in `ffmpeg\bin` inside the app folder, so there's nothing else to
 install. Only Tesseract (for picture subtitles) is separate; see below.
 
+## Testing the latest version (auto-updating folder)
+
+1. Download **`tools/Setup V4C Movie Master.bat`** and double-click it, once. It installs Git and
+   Python with winget if they're missing, then clones this repo into a **V4C Movie Master** folder
+   on your Desktop and starts the app.
+2. From then on, double-click **`Update and Run.bat`** in that folder. It runs `git pull`, updates the
+   Python dependencies if needed, and starts the newest version.
+
+Your settings, the downloaded ffmpeg and your encoded movies live outside this folder, so updating
+never touches them.
+
 ## Quick start (from source)
 
 1. Install **Python 3.10+** from python.org (tick "Add python.exe to PATH").
