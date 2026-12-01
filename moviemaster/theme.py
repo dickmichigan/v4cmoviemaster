@@ -106,6 +106,17 @@ def mix(a: str, b: str, t: float) -> str:
     return QColor(round(r1 + (r2 - r1) * t), round(g1 + (g2 - g1) * t), round(b1 + (b2 - b1) * t)).name()
 
 
+def grey(c: str) -> str:
+    """A neutral grey exactly as bright (same WCAG luminance) as colour ``c``."""
+    def lin(v):
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (v / 255 for v in _rgb(c))
+    y = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    v = 12.92 * y if y <= 0.0031308 else 1.055 * y ** (1 / 2.4) - 0.055
+    n = max(0, min(255, round(v * 255)))
+    return QColor(n, n, n).name()
+
+
 def full_palette(pal: dict | None) -> dict:
     """The default palette with ``pal``'s valid colours on top."""
     out = dict(DEFAULT_PALETTE)
@@ -122,6 +133,7 @@ INPUT = INPUT_HI = BORDER = BORDER_HI = TRACK = TEXT = MUTED = FAINT = ""
 ACCENT = ACCENT_HI = ACCENT_DIM = ACCENT_TEXT = SELECT = SELECT_BORDER = TAB_BORDER = ""
 BUTTON = BUTTON_HOVER = BUTTON_PRESSED = BUTTON_BORDER = BUTTON_BORDER_HOVER = ""
 DONE = FAILED = DANGER_TEXT = GREEN = RED = BADGE_TODO = ""
+LIST_CARD = LIST_CARD_HI = LIST_BORDER = LIST_BORDER_HI = ""
 GREEN_TINT = ACCENT_RGB = (0, 0, 0)
 DONE_CARD = FAILED_CARD = ("", "", "", "")
 
@@ -144,6 +156,10 @@ def set_palette(pal: dict | None = None) -> dict:
         c, s = p[key + "_card"], p[key]
         g[line] = (c, mix(c, s, 0.05), mix(c, s, 0.09), mix(c, s, 0.32))
     g["BADGE_TODO"] = mix(p["accent_dim"], p["accent"], 0.45)
+    # List rows (queue, Library) in a neutral state are plain grey, so colour only ever means
+    # something: selected (accent), finished (green), failed (red). Same brightness as the cards.
+    g["LIST_CARD"], g["LIST_CARD_HI"] = grey(p["card"]), grey(p["card_hi"])
+    g["LIST_BORDER"], g["LIST_BORDER_HI"] = grey(p["card_border"]), grey(p["card_border_hi"])
     PILLS["accent"] = (mix(p["accent_hi"], p["text"], 0.15), _rgb(p["accent"]))
     PILLS["neutral"] = (mix(p["text"], p["muted"], 0.4), _rgb(mix(p["text"], p["muted"], 0.55)))
     return p
@@ -162,6 +178,8 @@ def build_qss(pal: dict | None = None) -> str:
     SELECT, SELECT_BORDER, TAB_BORDER = p["select"], p["select_border"], p["tab_border"]
     BUTTON, BUTTON_HOVER, BUTTON_PRESSED = p["button"], p["button_hover"], p["button_pressed"]
     BUTTON_BORDER, BUTTON_BORDER_HOVER, DANGER = p["button_border"], p["button_border_hover"], p["danger_text"]
+    LIST_CARD, LIST_CARD_HI = grey(CARD), grey(CARD_HI)
+    LIST_BORDER, LIST_BORDER_HI = grey(CARD_BORDER), grey(CARD_BORDER_HI)
     ar, ag, ab = _rgb(ACCENT)
     fr, fg, fb = _rgb(p["failed"])
     SPIN_HOVER = mix(INPUT_HI, TEXT, 0.08)
@@ -246,8 +264,8 @@ QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; im
 
 /* Lists hold cards: every row is its own rounded brown-grey card on the grey panel. */
 QListWidget {{ background: transparent; border: none; padding: 0; }}
-QListWidget::item {{ background: {CARD}; border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CARD}px; margin: 3px 2px; }}
-QListWidget::item:hover {{ background: {CARD_HI}; border-color: {CARD_BORDER_HI}; }}
+QListWidget::item {{ background: {LIST_CARD}; border: 1px solid {LIST_BORDER}; border-radius: {RADIUS_CARD}px; margin: 3px 2px; }}
+QListWidget::item:hover {{ background: {LIST_CARD_HI}; border-color: {LIST_BORDER_HI}; }}
 QListWidget::item:selected {{ background: {SELECT}; border: 1px solid {SELECT_BORDER}; color: {TEXT}; }}
 QListWidget#Plain {{ background: {INPUT}; border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px; padding: 4px; }}
 QListWidget#Plain::item {{ background: transparent; border: 1px solid transparent; border-radius: {RADIUS - 1}px;
@@ -791,7 +809,7 @@ class CardRow(QWidget):
         elif self.selected:
             bg, border, bw = SELECT, SELECT_BORDER, 2
         else:
-            bg, border, bw = (CARD_HI, CARD_BORDER_HI, 1) if self._hover else (CARD, CARD_BORDER, 1)
+            bg, border, bw = (LIST_CARD_HI, LIST_BORDER_HI, 1) if self._hover else (LIST_CARD, LIST_BORDER, 1)
         p.setPen(QPen(QColor(border), bw))
         p.setBrush(QColor(bg))
         inset = bw / 2
