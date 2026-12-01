@@ -5,10 +5,11 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
+                            QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
                            QPolygonF, QRegion)
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QGraphicsEffect, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
                                QSizePolicy, QWidget)
 
 # ---------------------------------------------------------------- palette
@@ -1026,3 +1027,106 @@ class BottomFade(QWidget):
         g.setColorAt(0.0, clear)
         g.setColorAt(1.0, self._color)
         p.fillRect(self.rect(), g)
+
+
+# ---------------------------------------------------------------- "idle" dimming
+# How far an out-of-focus area fades: 0 = unchanged, 1 = fully grey / fully transparent.
+DIM_DESATURATE = 0.40
+DIM_FADE = 0.22
+
+
+class DimEffect(QGraphicsEffect):
+    """Renders a widget desaturated and faded as a whole, by ``amount`` (0..1) of the DIM_ values.
+    No colours anywhere need changing: remove the effect and everything looks exactly as before."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.amount = 0.0
+
+    def set_amount(self, a: float):
+        self.amount = max(0.0, min(1.0, a))
+        self.update()
+
+    def draw(self, painter):
+        if self.amount <= 0.001:
+            self.drawSource(painter)
+            return
+        logical = Qt.CoordinateSystem.LogicalCoordinates
+        pm = self.sourcePixmap(logical)
+        if pm.isNull():
+            return
+        off = self.sourceBoundingRect(logical).topLeft()
+        img = pm.toImage().convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        grey = img.convertToFormat(QImage.Format.Format_Grayscale8)
+        p = QPainter(img)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceAtop)   # keep transparency
+        p.setOpacity(DIM_DESATURATE * self.amount)
+        p.drawImage(0, 0, grey)
+        p.end()
+        painter.save()
+        painter.setOpacity(painter.opacity() * (1 - DIM_FADE * self.amount))
+        painter.drawImage(off, img)
+        painter.restore()
+
+
+class FocusDim(QObject):
+    """Dims ``area`` (desaturated + faded) while it's out of focus: the mouse isn't over it, no
+    field in it has the keyboard, and no popup opened from it is showing. Normal again on focus.
+
+    Applying it is one line (``FocusDim(widget)``); ``remove()`` takes it off again."""
+
+    def __init__(self, area: QWidget, ms: int = 220, painted: QWidget | None = None):
+        """``painted`` is what gets dimmed (default: ``area``), e.g. a scroll area's viewport, so
+        its scroll bar stays crisp while hovering anywhere on ``area`` counts as focus."""
+        super().__init__(area)
+        self.area = area
+        self.painted = painted or area
+        self.effect = DimEffect(self.painted)
+        self.painted.setGraphicsEffect(self.effect)
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(ms)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(lambda v: self.effect.set_amount(float(v)))
+        self._poll = QTimer(self)                 # only runs while a popup from the area is open
+        self._poll.setInterval(150)
+        self._poll.timeout.connect(self.check)
+        area.installEventFilter(self)
+        QApplication.instance().focusChanged.connect(lambda *_: QTimer.singleShot(0, self.check))
+        self._target = None
+        QTimer.singleShot(0, self.check)
+
+    def remove(self):
+        self.area.removeEventFilter(self)
+        self.painted.setGraphicsEffect(None)
+        self._poll.stop()
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+            QTimer.singleShot(0, self.check)
+        return False
+
+    def in_focus(self) -> bool:
+        a = self.area
+        if a.underMouse():
+            return True
+        fw = QApplication.focusWidget()
+        if fw is not None and a.isAncestorOf(fw) and fw.focusPolicy() & Qt.FocusPolicy.TabFocus:
+            return True
+        if QApplication.activePopupWidget() is not None:
+            # A pill editor or menu is open (they belong to the main window, so where they came from
+            # can't be told): keep the current state until it closes. One opened by clicking in the
+            # area therefore keeps the area bright while the mouse is over the popup.
+            self._poll.start()
+            return self._target == 0.0
+        self._poll.stop()
+        return False
+
+    def check(self):
+        target = 0.0 if self.in_focus() else 1.0
+        if target == self._target:
+            return
+        self._target = target
+        self._anim.stop()
+        self._anim.setStartValue(self.effect.amount)
+        self._anim.setEndValue(target)
+        self._anim.start()
