@@ -52,6 +52,75 @@ def fmt_names(template: str, values: dict) -> str:
     return re.sub(r"\s{2,}", " ", out).strip(" _-")
 
 
+# ============================================================================ naming
+# Every file of a movie shares one base name, "Title Year" (+ " (2)" for a second copy):
+#   folder  {slug}                     uncle-buck-1989        uncle-buck-1989-2
+#   videos  {title} {year}{copy}_{suffix}   Uncle Buck 1989_1080p.mp4
+#   subs    {title} {year}{copy}_{lang}     Uncle Buck 1989_eng.vtt
+#   json    {title} {year}{copy}.json       Uncle Buck 1989.json
+# Shortening ("truncating") only changes these names; titles in package.json and the manifest
+# always stay complete.
+BASE_TEMPLATE = "{title} {year}{copy}"
+
+
+def copy_tag(n: int) -> str:
+    return f" ({n})" if n and n > 1 else ""
+
+
+def shorten_title(title: str, year, max_len: int) -> str:
+    """Cut ``title`` so "Title Year" fits in ``max_len`` characters (0 = no limit): at a word
+    boundary where possible, always keeping the year. "Night of the Living Dead" 1968, 20 ->
+    "Night of the" (+ " 1968")."""
+    year_part = f" {year}" if year else ""
+    if not max_len or len(title) + len(year_part) <= max_len:
+        return title
+    room = max(3, max_len - len(year_part))
+    cut = title[:room]
+    if len(title) > room and title[room] != " " and " " in cut.strip():
+        word_cut = cut[:cut.rstrip().rfind(" ")]
+        if len(word_cut.strip()) >= 3:
+            cut = word_cut
+    return cut.rstrip(" -_,.:;&'") or title[:room]
+
+
+def make_names(title: str, year, max_len: int = 0, copy: int = 0, **extra) -> dict:
+    """The values every naming template is filled from."""
+    from .metadata import safe_name, slugify
+    full = safe_name(title)
+    short = shorten_title(full, year, max_len)
+    slug = slugify(f"{short} {year or ''}") + (f"-{copy}" if copy and copy > 1 else "")
+    return {**extra, "title": short, "full_title": full, "year": year or "", "slug": slug,
+            "copy": copy_tag(copy), "copy_n": copy if copy and copy > 1 else 0, "max_len": max_len or 0}
+
+
+def base_name(names: dict) -> str:
+    return fmt_names(BASE_TEMPLATE, names)
+
+
+def renamer(old: dict, new: dict) -> Callable[[str], str]:
+    """Maps a package's file names (built from ``old``) to the names ``new`` would give them."""
+    ob, nb = base_name(old), base_name(new)
+
+    def rename(filename: str) -> str:
+        if ob and filename.startswith(ob) and filename[len(ob):len(ob) + 1] in ("_", ".", ""):
+            return nb + filename[len(ob):]
+        return filename
+    return rename
+
+
+def upload_names(pkg: "Package", max_len: int | None = None, copy: int = 0) -> dict:
+    """Names an upload will use: the package's own, or re-made from its (complete) metadata title
+    with another length limit and/or copy number."""
+    names = pkg.data.get("names") or {}
+    if max_len is None and not copy:
+        return names
+    meta = pkg.data.get("metadata", {})
+    title = names.get("full_title") or meta.get("title") or pkg.title
+    ml = names.get("max_len", 0) if max_len is None else max_len
+    return make_names(title, meta.get("year") if meta.get("year") is not None else names.get("year"), ml,
+                      copy, imdb_id=names.get("imdb_id", ""), tmdb_id=names.get("tmdb_id", ""))
+
+
 # ============================================================================ packages
 @dataclass
 class Package:
@@ -131,13 +200,15 @@ def new_package_data(**kw) -> dict:
 
 
 # ============================================================================ upload
-def remote_folder(settings: dict, pkg: Package) -> str:
-    return "/".join(p for p in (settings.get("bunny_base_path", "").strip("/"), pkg.name) if p)
+def remote_folder(settings: dict, pkg: Package, names: dict | None = None) -> str:
+    folder = pkg.name if names is None else (fmt_names(settings.get("folder_template") or "{slug}", names)
+                                             or pkg.name)
+    return "/".join(p for p in (settings.get("bunny_base_path", "").strip("/"), folder) if p)
 
 
-def manifest_name(settings: dict, pkg: Package) -> str:
+def manifest_name(settings: dict, pkg: Package, names: dict | None = None) -> str:
     name = fmt_names(settings.get("manifest_filename", "movie.json") or "movie.json",
-                     pkg.data.get("names", {}))
+                     pkg.data.get("names", {}) if names is None else names)
     name = name.replace("/", "_").replace("\\", "_")
     return name if name.lower().endswith(".json") and len(name) > 5 else (name or "movie") + ".json"
 
@@ -178,24 +249,25 @@ def order_subtitles(subs: list[dict], preferred_lang: str = "eng") -> list[dict]
 
 
 def manifest_values(pkg: Package, bunny: BunnyStorage, remote: str, mname: str,
-                    preferred_lang: str = "eng") -> dict:
+                    preferred_lang: str = "eng", rename: Callable[[str], str] = lambda n: n,
+                    slug: str | None = None) -> dict:
     d = pkg.data
     meta = d.get("metadata", {})
     duration = float(d.get("runtime_seconds", 0))
-    videos = [{"label": v["label"], "url": bunny.public_url(f"{remote}/{v['filename']}"),
-               "quality": _quality(v), "filename": v["filename"], "size_bytes": v.get("size_bytes"),
+    videos = [{"label": v["label"], "url": bunny.public_url(f"{remote}/{rename(v['filename'])}"),
+               "quality": _quality(v), "filename": rename(v["filename"]), "size_bytes": v.get("size_bytes"),
                "width": v.get("width"), "height": v.get("height"), "bitrate_kbps": v.get("bitrate_kbps")}
               for v in d.get("videos", [])]
     ordered = order_subtitles(d.get("subtitles", []), preferred_lang)
     subtitles = [{"language": s["language"], "name": _subtitle_name(s), "label": s.get("label", ""),
-                  "url": bunny.public_url(f"{remote}/{s['filename']}"), "filename": s["filename"],
+                  "url": bunny.public_url(f"{remote}/{rename(s['filename'])}"), "filename": rename(s["filename"]),
                   "default": i == 0, "forced": bool(s.get("forced"))}
                  for i, s in enumerate(ordered)]
     title = meta.get("title") or pkg.name
     values = {
         **meta,
         "display_title": f"{title} ({meta['year']})" if meta.get("year") else title,
-        "slug": d.get("slug", pkg.name),
+        "slug": slug or d.get("slug", pkg.name),
         "source_filename": d.get("source", {}).get("filename", ""),
         "duration": int(round(duration)),
         "runtime_seconds": round(duration, 3),
@@ -222,14 +294,23 @@ def manifest_values(pkg: Package, bunny: BunnyStorage, remote: str, mname: str,
 
 
 def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
-                   on_progress: Callable[[float], None], cancel: threading.Event) -> dict:
-    """Upload videos + subtitles, then the manifest. Records the result in package.json."""
+                   on_progress: Callable[[float], None], cancel: threading.Event,
+                   max_len: int | None = None, copy: int = 0) -> dict:
+    """Upload videos + subtitles, then the manifest. Records the result in package.json.
+
+    ``max_len`` / ``copy`` upload under shortened and/or "(2)" names (folder, videos, subtitles and
+    JSON alike) without touching the local files; the metadata keeps the complete title."""
     missing = pkg.missing_files()
     if missing:
         raise FileNotFoundError("Files missing from the package folder: " + ", ".join(missing))
     bunny = BunnyStorage(settings)
-    remote = remote_folder(settings, pkg)
-    mname = manifest_name(settings, pkg)
+    names = upload_names(pkg, max_len, copy)
+    renamed = names is not pkg.data.get("names")
+    rename = renamer(pkg.data.get("names") or {}, names) if renamed else (lambda n: n)
+    remote = remote_folder(settings, pkg, names if renamed else None)
+    mname = manifest_name(settings, pkg, names)
+    if renamed:
+        log(f"Uploading under the names '{base_name(names)}' (folder {remote.rsplit('/', 1)[-1]})")
     files = pkg.files()
     total = sum(f.stat().st_size for f in files) or 1
     done = 0
@@ -244,12 +325,14 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
         def prog(p, start=start, size=size):
             on_progress(0.98 * (start + p * size) / total)
 
-        urls[f.name] = bunny.upload_file(str(f), f"{remote}/{f.name}", prog, cancel,
-                                         MIME.get(f.suffix.lower(), "application/octet-stream"))
+        rname = rename(f.name)
+        urls[rname] = bunny.upload_file(str(f), f"{remote}/{rname}", prog, cancel,
+                                        MIME.get(f.suffix.lower(), "application/octet-stream"))
         done += size
-        log(f"  {f.name} ({size / 2**20:.1f} MiB) → {urls[f.name]}")
+        log(f"  {rname} ({size / 2**20:.1f} MiB) → {urls[rname]}")
 
-    values = manifest_values(pkg, bunny, remote, mname, settings.get("preferred_audio_language") or "eng")
+    values = manifest_values(pkg, bunny, remote, mname, settings.get("preferred_audio_language") or "eng",
+                             rename, names.get("slug") if renamed else None)
     manifest = render_manifest(load_template_text(), values)
     mpath = pkg.folder / mname
     mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -261,6 +344,7 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
         "uploaded_at": _now(), "remote_folder": remote, "manifest_url": values["manifest_url"],
         "manifest_file": mname, "urls": urls, "cdn_hostname": settings.get("bunny_cdn_hostname", ""),
         "storage_zone": settings.get("bunny_storage_zone", ""),
+        **({"names": {k: names.get(k) for k in ("title", "slug", "copy_n", "max_len")}} if renamed else {}),
     }
     if settings.get("delete_local_after_upload"):
         for f in files:

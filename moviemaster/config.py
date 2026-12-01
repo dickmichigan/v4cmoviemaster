@@ -110,9 +110,10 @@ DEFAULT_SETTINGS = {
     "bunny_cdn_hostname": "",          # e.g. myzone.b-cdn.net or cdn.example.com
     "bunny_base_path": "movies",       # folder inside the storage zone
     "folder_template": "{slug}",          # -> "uncle-buck-1989" (fixed, not a setting)
-    "file_template": "{title} {year}_{suffix}",       # -> "Uncle Buck 1989_1080p.mp4"
-    "subtitle_template": "{title} {year}_{lang}",     # -> "Uncle Buck 1989_eng.vtt"
-    "manifest_filename": "{title} {year}.json",       # -> "Uncle Buck 1989.json" (same base as the videos)
+    "file_template": "{title} {year}{copy}_{suffix}",       # -> "Uncle Buck 1989_1080p.mp4"
+    "subtitle_template": "{title} {year}{copy}_{lang}",     # -> "Uncle Buck 1989_eng.vtt"
+    "manifest_filename": "{title} {year}{copy}.json",       # -> "Uncle Buck 1989.json" (same base as the videos)
+    "max_name_length": 0,              # shorten "Title Year" in file/folder names to this many characters (0 = off)
 }
 
 

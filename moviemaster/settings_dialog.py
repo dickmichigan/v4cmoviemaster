@@ -233,6 +233,12 @@ class SettingsDialog(QDialog):
 
         self.output_dir = QLineEdit(self.s.get("output_dir", ""))
         f.addRow("Local output folder:", _browse_row(self.output_dir, self._pick_dir))
+        self.max_name = QSpinBox()
+        self.max_name.setRange(0, 150)
+        self.max_name.setSpecialValueText("Off (full names)")
+        self.max_name.setSuffix(" characters")
+        self.max_name.setValue(int(self.s.get("max_name_length", 0) or 0))
+        f.addRow("Shorten file names:", _hinted(self.max_name, "Default for new movies: limit \"Title Year\" in the folder, video, subtitle and JSON names, e.g. 20 → Night of the 1968_1080p.mp4. Titles in the metadata stay complete. Each movie can still change it (preview → Shorten names…), and so can each upload (Library → Shorten names…)."))
         self.auto_start = QCheckBox("Start the queue as soon as dropped files are analyzed (skip reviewing the preview)")
         self.auto_start.setChecked(self.s.get("auto_start", True))
         f.addRow("", self.auto_start)
@@ -717,6 +723,7 @@ class SettingsDialog(QDialog):
             "ffprobe_path": self.ffprobe.text().strip(),
             "output_dir": self.output_dir.text().strip(),
             "auto_start": self.auto_start.isChecked(),
+            "max_name_length": self.max_name.value(),
             "delete_local_after_upload": self.delete_local.isChecked(),
             "extract_subtitles": self.extract_subs.isChecked(),
             "include_sidecar_subtitles": self.sidecar_subs.isChecked(),

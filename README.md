@@ -90,7 +90,8 @@ the explanation:
 ### 4. Start the queue
 
 Press **Start queue**. Movies encode one after another, each with a progress bar split into its
-steps (one segment per video, one for subtitles). Finished movies turn green.
+steps (one segment per video, one for subtitles). Finished movies turn green; failed ones turn red
+(so do failed uploads in the Library).
 
 <p align="center">
   <img src="docs/screenshots/queue.png" width="460" alt="The queue: one movie encoded (green), one encoding at 27%, one ready">
@@ -201,7 +202,7 @@ JSON, passwords and keys included, so keep them private.
 
 | Tab | What to fill in |
 |---|---|
-| **General** | ffmpeg/ffprobe paths (blank = auto-detect), local output folder, auto-start, subtitle options |
+| **General** | ffmpeg/ffprobe paths (blank = auto-detect), local output folder, default name length (*Shorten file names*), auto-start, subtitle options |
 | **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. New movies use the preset you last picked in a movie's preview. |
 | **OMDb** | OMDb API key (free at omdbapi.com). Without one, the title and year come from the file name. |
 | **OpenSubtitles** | API key (opensubtitles.com → profile → API consumers), plus your username and password (optional, but without a login the daily download allowance is tiny). *Download automatically* fetches the best match when a movie has no subtitles at all, in the languages listed (default `eng`). |
@@ -307,6 +308,18 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   edits, such as resolution or encoder, and added or removed streams are kept. **↺ Reset to preset** puts the
   defaults back to the master preset from *Settings → Encoding presets*. If the
   title match is wrong, fix *Search title / Year* and press *Look up*.
+* **Duplicates.** When you press *Start queue* (or a file finishes analysing while the queue runs),
+  any movie whose output folder already holds an encoded movie, or that another queued movie will
+  also be saved as, gets a question: **Cancel** (leave it out; *Retry failed* puts it back),
+  **Overwrite**, or **Make a copy**, which saves it as `Title Year (2)` in `title-year-2/`. Tick
+  *Do the same for the other duplicates* to answer once for the whole batch.
+* **Shorter file names.** *Saved as* in the preview header shows the name a movie's files will get.
+  **✂ Shorten names…** limits the "Title Year" part to a number of characters, with a live preview,
+  e.g. 20 → `night-of-the-1968/`, `Night of the 1968_1080p.mp4`, `Night of the 1968_eng.vtt`,
+  `Night of the 1968.json`. The title is cut at a word boundary and the year is always kept. The
+  folder, videos, subtitles and JSON always share the same name, and the titles inside
+  `package.json` and the manifest stay complete. The default for new movies is in *Settings →
+  General → Shorten file names*.
 * **Start queue** encodes every *Ready* movie one after another. Files dropped while it runs are picked
   up too. **Stop** cancels the current job and halts the queue. **Retry failed** puts failed or
   cancelled jobs back to *Ready*.
@@ -321,8 +334,14 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   *Gone from server* (uploaded once, but the folder has since disappeared from the server),
   *On server (not from here)*, or *Files missing*.
 * **Upload selected** or **Upload all new** sends packages to Bunny.net one after another, with
-  progress on each row. **Stop** cancels. When a folder already exists on the server, you're asked
-  before it's overwritten.
+  progress on each row. **Stop** cancels. When a movie's folder already exists on the server
+  (including your own earlier upload of it), you're asked: **Cancel** (leave it out),
+  **Overwrite**, or **Make a copy**, which uploads it as `title-year-2/` with `Title Year (2)`
+  file names.
+* **✂ Shorten names…** picks shorter names for uploading the selected movies, the same way as in the
+  preview. Only the uploaded names change: the files on this PC keep theirs, the manifest's links
+  point at the new names, and its titles stay complete. The card shows *uploads as …* until you
+  set it back.
 * **Server folder**: above the server list you always see the storage zone and folder in use,
   e.g. `v4cup : /store/movies/_m4c/movienight files/fanksgivin innit`. **Browse…** opens a folder
   browser for the storage zone. Double-click to go into folders, *Up* to go back, or type a path and
@@ -411,7 +430,8 @@ contain `{{token}}` placeholders:
 | Other | `generated_at` |
 
 File names are fixed and share one base name: `Title Year_1080p.mp4`, `Title Year_eng.vtt` (forced/SDH
-tracks get `_forced` / `_sdh`) and `Title Year.json`. A missing year is tidied up, e.g.
+tracks get `_forced` / `_sdh`) and `Title Year.json`. A second copy of a movie gets `Title Year (2)` and
+`title-year-2`, and names can be shortened (see *Shorter file names* above). A missing year is tidied up, e.g.
 `Uncle Buck_1080p.mp4`. Each movie's folder is named after its slug, e.g. `uncle-buck-1989`. None of these names are settings.
 
 ## Notes and limitations
@@ -445,6 +465,7 @@ build.py                    PyInstaller build + bundled ffmpeg + zip (build.bat 
 moviemaster/metadata.py     filename parsing, OMDb lookup
 moviemaster/opensubs.py     OpenSubtitles search/download
 moviemaster/subs_dialog.py  OpenSubtitles picker
+moviemaster/naming_dialogs.py duplicate (cancel / overwrite / copy) and shorten-names dialogs
 moviemaster/bunny.py        bunny.net storage uploads + public URLs
 moviemaster/manifest.py     JSON template rendering
 moviemaster/config.py       defaults, presets, settings persistence

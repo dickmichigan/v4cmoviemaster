@@ -192,6 +192,7 @@ class JobItem(CardRow):
             self.pills_lay.addStretch(1)
         self.spinner.set_running(j.state in (ANALYZING, RUNNING))
         self.set_done(j.state == DONE)           # finished: the whole card turns green
+        self.set_failed(j.state in (FAILED, BAD))  # failed (or unreadable): red
         self.bar.setVisible(j.state in (RUNNING, DONE, FAILED, CANCELLED) and j.progress > 0)
         self.bar.set_progress(j.progress, failed=j.state in (FAILED, CANCELLED))
 
@@ -279,6 +280,19 @@ class PreviewPanel(QWidget):
         hl.addWidget(self.h_pills)
         hl.addSpacing(4)
         hl.addLayout(search)
+        names_row = QHBoxLayout()
+        names_row.setSpacing(8)
+        names_row.addWidget(_label("Saved as", "Faint"))
+        self.h_names = _label()
+        self.h_names.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        names_row.addWidget(self.h_names, 1)
+        self.names_btn = QPushButton("✂  Shorten names…")
+        self.names_btn.setObjectName("Flat")
+        self.names_btn.setToolTip("Limit the length of this movie's folder, video, subtitle and JSON names.\n"
+                                  "The title in the metadata stays complete.")
+        self.names_btn.clicked.connect(self._shorten_names)
+        names_row.addWidget(self.names_btn)
+        hl.addLayout(names_row)
         self.body.addWidget(header)
 
         # dynamic sections
@@ -450,6 +464,13 @@ class PreviewPanel(QWidget):
         if job.result:
             self.h_pills_lay.addWidget(Pill("In library", "copy", job.result["folder"]))
         self.h_pills._sync(self.h_pills.width())
+        from .pipeline import job_names, name_limit
+        from .library import base_name, fmt_names
+        nm = job_names(job, s)
+        self.h_names.setText(f"<b>{base_name(nm)}</b>  ·  {fmt_names(s.get('folder_template') or '{slug}', nm)}/")
+        lim = name_limit(job, s)
+        self.names_btn.setText(f"✂  Names ≤ {lim} characters" if lim else "✂  Shorten names…")
+        self.names_btn.setEnabled(editable)
 
         # Keep the scroll position when the same movie is re-rendered (edits, added/removed streams).
         # Focus is parked on the panel first: if a button that's about to be deleted kept focus, Qt
@@ -574,6 +595,29 @@ class PreviewPanel(QWidget):
         self.job.overrides = an.default_overrides(self.win.settings, self.job.preset_name)
         self._load_overrides(self.job.overrides)
         self.changed.emit(self.job)
+
+    def _shorten_names(self):
+        job = self.job
+        if job is None:
+            return
+        from .naming_dialogs import NameLengthDialog
+        from .pipeline import name_limit
+        s = self.win.settings
+        a = job.analysis
+        meta = (a.meta if a and a.meta else None) or {"title": job.search_title or Path(job.path).stem,
+                                                       "year": job.search_year}
+        labels = tuple(v.get("suffix") or v.get("label") or "video"
+                       for v in an.resolve_video_streams(s, job.preset_name, job.overrides, job.video_streams))
+        langs = tuple(dict.fromkeys(st.get("language", "und") for st in an.resolve_sub_streams(a, job.sub_streams))) \
+            if a else ()
+        d = NameLengthDialog(self, meta["title"], meta.get("year"), name_limit(job, s), job.copy_n,
+                             labels or ("1080p",), langs, s.get("folder_template") or "{slug}",
+                             s.get("file_template"), s.get("subtitle_template"), s.get("manifest_filename"),
+                             what="this movie's files")
+        if d.exec():
+            job.name_max = d.value
+            self.win.log_job(job, f"File names limited to {d.value} characters" if d.value else "Full file names")
+            self.changed.emit(job)
 
     def _lookup(self):
         if self.job is None:
@@ -1197,6 +1241,13 @@ class MainWindow(QMainWindow):
         if job.state == ANALYZING:
             job.state = BAD if err else READY
             job.status = "Can't read" if err else "Ready"
+            if job.state == READY and self.thread is not None:
+                # The queue is running and may pick this movie up next: check its output name first,
+                # holding it back (not Ready) while the question is open.
+                job.state = ANALYZING
+                self._check_duplicates([job])
+                if job.state == ANALYZING:
+                    job.state = READY
         if err:
             self.log_job(job, f"Analysis failed: {err}")
         else:
@@ -1276,6 +1327,9 @@ class MainWindow(QMainWindow):
 
     def start(self):
         if self.thread is not None or not any(j.state in (READY, ANALYZING) for j in self.jobs):
+            return
+        self._check_duplicates([j for j in self.jobs if j.state == READY])
+        if not any(j.state in (READY, ANALYZING) for j in self.jobs):
             return
         self.thread = QThread()
         self.worker = Worker(self._next_job, lambda: dict(self.settings))
@@ -1366,6 +1420,75 @@ class MainWindow(QMainWindow):
 
     def clear_finished(self):
         self._remove([j for j in self.jobs if j.state in (DONE, FAILED, CANCELLED, BAD)])
+
+    def _check_duplicates(self, jobs: list[Job]) -> None:
+        """Movies whose output folder already holds an encoded movie, or that another movie in the
+        queue will also write to: ask Cancel (skip it) / Overwrite / Make a copy ("Title Year (2)")."""
+        from .naming_dialogs import CANCEL, COPY, ask_duplicate, next_copy
+        from .pipeline import output_folder
+        from .library import PACKAGE_FILE
+        s = self.settings
+        root = Path(s.get("output_dir") or ".")
+        on_disk = {d.name.lower() for d in root.iterdir() if d.is_dir()} if root.is_dir() else set()
+        claimed = {output_folder(j, s).name.lower(): j for j in self.jobs
+                   if j not in jobs and j.state in (RUNNING, READY, ANALYZING)}
+
+        def conflict(j) -> str:
+            f = output_folder(j, s)
+            key = f.name.lower()
+            if key in claimed and claimed[key] is not j:
+                return "queue"
+            if (f / PACKAGE_FILE).exists() and getattr(j, "dup_ok", None) != str(f).lower():
+                return "disk"
+            return ""
+
+        todo = [j for j in jobs if conflict(j)]
+        remembered = None
+        for j in jobs:
+            why = conflict(j)
+            if why:
+                f = output_folder(j, s)
+                left = sum(1 for x in todo[todo.index(j) + 1:]) if j in todo else 0
+                copy_n = next_copy(on_disk | set(claimed), lambda n, j=j: self._folder_with_copy(j, n))
+                if remembered is None:
+                    where = ("Another movie in the queue is also saved as" if why == "queue" else
+                             "An encoded movie is already saved as")
+                    from .pipeline import job_names
+                    from .library import base_name
+                    old, j.copy_n = j.copy_n, copy_n
+                    j_copy = base_name(job_names(j, s))
+                    j.copy_n = old
+                    choice, for_all = ask_duplicate(
+                        self, f"{j.search_title or Path(j.path).name} is already encoded",
+                        f"{where} <b>{f.name}</b> in {f.parent}.<br>Overwrite replaces it when this movie "
+                        f"is encoded. Cancel leaves this movie out of the queue.",
+                        j_copy, left)
+                    if for_all:
+                        remembered = choice
+                else:
+                    choice = remembered
+                if choice == CANCEL:
+                    j.state, j.status = CANCELLED, "Skipped: already encoded"
+                    self.log_job(j, f"Skipped: {f.name} already exists (Retry failed puts it back)")
+                    self._refresh_job(j)
+                    continue
+                if choice == COPY:
+                    j.copy_n = copy_n
+                    self.log_job(j, f"Will be saved as a copy: {output_folder(j, s).name}")
+                    self._refresh_job(j)
+                else:
+                    j.dup_ok = str(output_folder(j, s)).lower()
+                    self.log_job(j, f"Will overwrite {f.name}")
+            claimed[output_folder(j, s).name.lower()] = j
+
+    def _folder_with_copy(self, job: Job, n: int) -> str:
+        from .pipeline import output_folder
+        old = job.copy_n
+        job.copy_n = n
+        try:
+            return output_folder(job, self.settings).name.lower()
+        finally:
+            job.copy_n = old
 
     def retry_failed(self):
         for j in self.jobs:

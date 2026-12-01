@@ -52,6 +52,7 @@ RADIUS = 4       # buttons, inputs, small surfaces
 RADIUS_CARD = 5  # cards and list rows
 RADIUS_PANEL = 7  # the big panels
 GREEN = "#86c274"          # completed work
+RED = "#e0645a"            # failed work
 GREEN_TINT = (134, 194, 116)
 
 QSS = f"""
@@ -624,7 +625,8 @@ class Spinner(QWidget):
 
 
 class CardRow(QWidget):
-    """A list row that draws its own rounded card: normal, hover, selected, and finished (green)."""
+    """A list row that draws its own rounded card: normal, hover, selected, finished (green) and
+    failed (red)."""
 
     def __init__(self):
         super().__init__()
@@ -633,6 +635,7 @@ class CardRow(QWidget):
         self.setStyleSheet("background: transparent;")
         self.selected = False
         self.done = False
+        self.failed = False
         self._hover = False
 
     def set_selected(self, on: bool):
@@ -643,6 +646,11 @@ class CardRow(QWidget):
     def set_done(self, on: bool):
         if on != self.done:
             self.done = on
+            self.update()
+
+    def set_failed(self, on: bool):
+        if on != self.failed:
+            self.failed = on
             self.update()
 
     def enterEvent(self, e):
@@ -658,7 +666,10 @@ class CardRow(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self.done:
+        if self.failed:
+            bg = "#3d2826" if self.selected else ("#362423" if self._hover else "#2e201f")
+            border, bw = (RED, 2) if self.selected else ("#6e3f3a", 1)
+        elif self.done:
             bg = "#2c3a2a" if self.selected else ("#28332a" if self._hover else "#232c24")
             border, bw = (GREEN, 2) if self.selected else ("#4c6644", 1)
         elif self.selected:
@@ -807,8 +818,6 @@ def copy_icon(color: str = MUTED):
     p.end()
     return QIcon(px)
 
-
-RED = "#e0645a"
 
 
 class TabBadge(QWidget):
