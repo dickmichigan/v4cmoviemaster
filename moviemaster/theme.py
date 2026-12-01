@@ -1102,7 +1102,19 @@ class FocusDim(QObject):
         area.installEventFilter(self)
         QApplication.instance().focusChanged.connect(lambda *_: QTimer.singleShot(0, self.check))
         self._target = None
+        self._hold_until = 0.0
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setSingleShot(True)
+        self._hold_timer.timeout.connect(self.check)
         QTimer.singleShot(0, self.check)
+
+    def hold(self, ms: int = 3000):
+        """Show the area in focus for ``ms`` (e.g. while drawing attention to something in it), then
+        fade back out unless it's in focus by then for another reason."""
+        import time
+        self._hold_until = max(self._hold_until, time.monotonic() + ms / 1000)
+        self._hold_timer.start(ms + 20)
+        self.check()
 
     def remove(self):
         self.area.removeEventFilter(self)
@@ -1115,7 +1127,10 @@ class FocusDim(QObject):
         return False
 
     def in_focus(self) -> bool:
+        import time
         a = self.area
+        if time.monotonic() < self._hold_until:
+            return True
         if a.underMouse():
             return True
         fw = QApplication.focusWidget()
