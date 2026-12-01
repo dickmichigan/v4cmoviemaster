@@ -386,7 +386,9 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
         pill(ENCODE if scaled else NEUTRAL, f"{plan.width}×{plan.height}", "max_height",
              tip=f"Fits inside {v.get('max_width')}×{v.get('max_height')}")
         pill(ENCODE, f"{int(v['video_bitrate_kbps'])}k video", "video_bitrate_kbps")
-        enc_name = "NVENC" if v.get("encoder") == "h264_nvenc" else "x264"
+        # "x\u200c264": the zero-width non-joiner stops the UI font's contextual alternates from
+        # drawing the x between numbers as a multiplication sign ("H.264 ×264").
+        enc_name = "NVENC" if v.get("encoder") == "h264_nvenc" else "x\u200c264"
         pill(ENCODE, f"H.264 {enc_name}{' 2-pass' if v.get('two_pass', True) else ''}", "encoder",
              keys=("encoder", "two_pass"))
         pill(ENCODE if s.vfr else NEUTRAL, f"{_fps(s.fps)} fps CFR")

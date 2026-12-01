@@ -1,38 +1,139 @@
-# V4C Movie Master
+<p align="center">
+  <img src="moviemaster/assets/icon.png" width="110" alt="">
+</p>
 
-A Windows desktop app that works in two halves.
+<h1 align="center">V4C Movie Master</h1>
 
-**Encode** (drop movies in, review, start the queue). For each movie it will
+<p align="center">
+  <b>Drop in a movie. Get back web-ready MP4s, subtitles and a JSON manifest, live on your Bunny CDN.</b><br>
+  A friendly Windows app that does the fiddly ffmpeg, subtitle and upload work for you.
+</p>
 
-1. **Probe** the file with ffprobe and read the exact runtime.
-2. **Look up metadata** (title, year, IMDb ID, overview, genres, cast, poster…) from
-   **OMDb** (IMDb data). It searches using the
-   title and year it parses from the filename (`The.Matrix.1999.1080p.BluRay.x264.mkv` → *The Matrix*, 1999).
-3. **Make two versions** (default: 1080p and 720p), following the [output rules](#output-rules):
-   **.mp4, H.264, constant frame rate, AAC**. Every movie is fully re-encoded (video in two passes
-   at a target bitrate), so results are consistent.
-4. **Extract subtitles** and convert them to **.vtt**. Text tracks (SRT/ASS/mov_text) are converted
-   directly. **Picture subtitles** (Blu-ray PGS / `.sup`, DVD VobSub / `.idx`+`.sub`) are converted
-   with OCR. Files next to the movie (`Movie.en.srt`, `Movie.sup`, `Movie.idx`) are included too. Cue
-   times line up with the first video frame.
-5. **Save a package**: one folder per movie holding the videos, the `.vtt` files and a
-   `package.json` with all of the movie's metadata.
+<p align="center">
+  <img src="docs/screenshots/encode.png" width="900" alt="The Encode page: a queue of movies on the left, the selected movie's preview on the right">
+</p>
 
-**Library** (upload when you're ready). Select encoded packages and upload them:
+## What it does
 
-6. **Upload** both videos and all `.vtt` files to a **bunny.net Storage Zone**.
-7. **Build a JSON manifest** containing every CDN link, the title, the runtime and the metadata, and
-   upload it to the **same folder**. The Library also lists what's already on the server.
+You drag movie files onto the window. For each one, V4C Movie Master:
+
+* 🔎 **looks it up** on OMDb (title, year, IMDb ID, genres, cast, poster) using the file name,
+* 🎞️ **encodes two versions**, 1080p and 720p by default: **MP4, H.264, constant frame rate, AAC**,
+  web optimized, ready for any browser,
+* 💬 **turns every subtitle into `.vtt`**, including picture subtitles from Blu-rays and DVDs (via
+  OCR), and **downloads subtitles from OpenSubtitles** when a movie has none,
+* ☁️ **uploads everything to Bunny.net** with a **JSON manifest** listing every link, so your
+  player only needs one URL.
+
+Nothing is uploaded until you say so: movies are encoded into a local **Library** first, and you
+upload them from there when you're ready.
 
 ```
-https://yourzone.b-cdn.net/movies/uncle-buck-1989/
-    Uncle Buck 1989_1080p.mp4
-    Uncle Buck 1989_720p.mp4
-    Uncle Buck 1989_eng.vtt
-    Uncle Buck 1989.json
+https://yourzone.b-cdn.net/movies/charade-1963/
+    Charade 1963_1080p.mp4
+    Charade 1963_720p.mp4
+    Charade 1963_eng.vtt
+    Charade 1963.json          ← the manifest your player reads
 ```
 
-## Download (easiest)
+---
+
+## Quick start
+
+### 1. Get the app
+
+Download **`V4CMovieMaster-<version>-win64.zip`** from the latest run of the
+[**Build Windows app**](https://github.com/dickmichigan/v4cmoviemaster/actions) workflow (open the run → *Artifacts*), unzip it anywhere and
+run **`V4CMovieMaster.exe`**. ffmpeg comes bundled, so there's nothing else to install.
+
+> Prefer always having the newest version? See [Testing the latest version](#testing-the-latest-version-auto-updating-folder)
+> for a Desktop folder that updates itself with one double-click.
+
+### 2. Add your accounts
+
+Click **Settings** (or any of the status pills along the top: each one jumps straight to its tab).
+Green pills are ready; orange and red ones still need something.
+
+<p align="center">
+  <img src="docs/screenshots/settings_bunny.png" width="620" alt="Settings, Bunny.net tab: CDN hostname, region, storage zone, password and base folder">
+</p>
+
+| Tab | What you need | Required? |
+|---|---|---|
+| **Bunny.net** | Your storage zone name and its **password** (*Storage → your zone → FTP & API Access*), its region, and the **CDN hostname** of the pull zone linked to it. *Test connection* checks it. | Yes, to upload |
+| **OMDb** | A free API key from [omdbapi.com](https://www.omdbapi.com/apikey.aspx). | Recommended |
+| **OpenSubtitles** | A free API key, plus your username and password, from [opensubtitles.com](https://www.opensubtitles.com/en/consumers). | Optional |
+
+Every field has an example under it, and **Saved logins** lets you keep several accounts and switch
+between them.
+
+### 3. Drop in your movies and check the preview
+
+Drag movie files, or whole folders, anywhere onto the window. Each one is analysed in a few
+seconds; select it to see exactly what's going to happen before anything runs.
+
+Every output stream gets its own card. **Click any pill to change that setting for just that
+stream**: edited pills get a thicker outline, and *Reset to default* undoes it.
+
+<p align="center">
+  <img src="docs/screenshots/streams.png" width="740" alt="Stream cards in the preview, with the video bitrate editor open on the 720p stream">
+</p>
+
+If something needs a look (a variable frame rate, two streams at the same size, a subtitle
+language that's missing), the movie's card shows a **warning** pill. Click it to jump straight to
+the explanation:
+
+<p align="center">
+  <img src="docs/screenshots/warnings.png" width="740" alt="The warnings card at the bottom of the preview, highlighted">
+</p>
+
+### 4. Start the queue
+
+Press **Start queue**. Movies encode one after another, each with a progress bar split into its
+steps (one segment per video, one for subtitles). Finished movies turn green.
+
+<p align="center">
+  <img src="docs/screenshots/queue.png" width="460" alt="The queue: one movie encoded (green), one encoding at 27%, one ready">
+</p>
+
+You don't have to watch it: a badge on the **Encode** tab counts down the files left and fills up
+with the overall progress, then turns into a green ✔ (or a red ! if something failed).
+
+<p align="center">
+  <img src="docs/screenshots/topbar.png" width="760" alt="The top bar, with a progress badge on the Encode tab">
+</p>
+
+### 5. Upload from the Library
+
+Open the **Library** tab. On the left is everything you've encoded; on the right, what's already on
+your Bunny.net storage zone. Select movies and press **Upload selected** (or **Upload all new**).
+When a movie is live, its card turns green, and the 📋 icon on the server card copies its JSON link.
+
+<p align="center">
+  <img src="docs/screenshots/library.png" width="900" alt="The Library: encoded movies on the left, the server folder on the right">
+</p>
+
+That's it. Point your player at the JSON link and enjoy the movie. 🍿
+
+### Bonus: subtitles from OpenSubtitles
+
+With an OpenSubtitles key set, a movie that has no subtitles gets the best English match downloaded
+automatically. To pick one yourself, or another language, use **＋ Add subtitle stream →
+Download from OpenSubtitles…**:
+
+<p align="center">
+  <img src="docs/screenshots/opensubtitles.png" width="560" alt="The OpenSubtitles picker, with an exact match for the file listed first">
+</p>
+
+---
+
+# Reference
+
+Everything below goes into more detail. You don't need it to get started.
+
+## Installing
+
+### Download (easiest)
 
 Each push to GitHub runs the **Build Windows app** workflow (*Actions* tab), which produces
 `V4CMovieMaster-<version>-win64.zip`. Open the run and download it from *Artifacts*. Pushing a tag
@@ -42,7 +143,7 @@ such as `v1.0.0` also attaches the zip to a GitHub release. Unzip it anywhere an
 **ffmpeg and ffprobe are bundled** in `ffmpeg\bin` inside the app folder. Tesseract (only needed for
 picture subtitles) installs with one click from the top bar's **Install OCR** button.
 
-## Testing the latest version (auto-updating folder)
+### Testing the latest version (auto-updating folder)
 
 1. Download **`tools/Setup V4C Movie Master.bat`** and double-click it, once. It installs Git and
    Python with winget if they're missing, then clones this repo into a **V4C Movie Master** folder
@@ -53,7 +154,7 @@ picture subtitles) installs with one click from the top bar's **Install OCR** bu
 Your settings, the downloaded ffmpeg and your encoded movies live outside this folder, so updating
 never touches them.
 
-## Quick start (from source)
+### Run from source
 
 1. Install **Python 3.10+** from python.org (tick "Add python.exe to PATH").
 2. Double-click **`run.bat`**. The first run creates a virtual environment and installs dependencies.
@@ -67,7 +168,7 @@ never touches them.
    official MSI. An existing
    install in `C:\Program Files\Tesseract-OCR` is also detected.
 
-## Build the .exe yourself
+### Build the .exe yourself
 
 Double-click **`build.bat`**. It needs internet access to fetch ffmpeg, and it produces:
 
@@ -92,7 +193,7 @@ You can also drag movie files onto the `.exe` icon to queue them.
 On the **Bunny.net**, **OMDb** and **OpenSubtitles** tabs in Settings, the *Saved logins* bar stores the fields as named
 preset files: storage zone, password, region, CDN hostname and folder, the OMDb API key, or the OpenSubtitles key and login. Pick a preset to fill the fields in. Use *Save as…* to store the current fields, *Delete* to
 remove one, *Import…* to add a preset file (e.g. copied from another PC), and *Open folder* to see the
-files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\bunny\` and `…\profiles\metadata\` as plain
+files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per tab) as plain
 JSON, passwords and keys included, so keep them private.
 
 ## First-time setup (⚙ Settings)
@@ -170,7 +271,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   language to pick from. Regional codes count as their base language, so British (`en-GB`), Canadian
   (`en-CA`) and American English subtitles are all English (`eng`). Downloads are kept in
   `%APPDATA%\V4CMovieMaster\downloaded_subtitles\` and reused, so they don't use up your daily allowance twice.
-* **Tab badges.** While a queue is encoding or uploading, a circle next to the *Encode* / *Library* tab
+* **Tab badges.** While a queue is encoding or uploading, a circle inside the *Encode* / *Library* tab
   shows how many files are left and fills up with the overall progress, with a throbber around it. When
   the queue finishes it turns into a green ✔ (plus a red ! to its left if anything failed). They clear
   when you open that tab, or after a few seconds if you're already on it.
@@ -184,7 +285,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
     file.
   * The dashed add card is always there, even after every stream is removed.
   * **Click a pill to edit that setting for that stream only**. On video streams that's resolution,
-    video bitrate, encoder/preset/two-pass, AAC bitrate, channels, DRC and volume. On subtitle streams
+    video bitrate, encoder/two-pass, AAC bitrate, channels, DRC and volume. On subtitle streams
     it's language, forced, and main track. Edited pills get a **thicker outline**. The editor's *Reset
     to default* removes the edit, and choosing the default value again does the same. The **↺**
     button on a stream card resets every setting on that stream to the current defaults. The channel
@@ -331,7 +432,7 @@ moviemaster/pipeline.py     probe → metadata → encode ×2 → subtitles → 
 moviemaster/encoding.py     output rules: source analysis, encode planning, ffmpeg commands
 moviemaster/library.py      packages (package.json), upload + manifest, server listing
 moviemaster/library_view.py Library tab and server folder browser
-moviemaster/profiles.py     saved Bunny.net / metadata login presets
+moviemaster/profiles.py     saved Bunny.net / OMDb / OpenSubtitles login presets
 moviemaster/bitmap_subs.py  PGS / VobSub decoding + Tesseract OCR → VTT
 moviemaster/ffmpeg_tools.py ffmpeg/ffprobe wrappers (progress, cancel, subtitles)
 moviemaster/ffmpeg_setup.py downloads/installs the Windows ffmpeg build (build, CI and in-app)
@@ -343,4 +444,6 @@ moviemaster/subs_dialog.py  OpenSubtitles picker
 moviemaster/bunny.py        bunny.net storage uploads + public URLs
 moviemaster/manifest.py     JSON template rendering
 moviemaster/config.py       defaults, presets, settings persistence
+moviemaster/icon.py         app icon (moviemaster/assets/icon.png) for the window and the .exe
+docs/screenshots/           the pictures in this README
 ```
