@@ -434,12 +434,25 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   the left; one with a problem (no manifest, no videos, or files the manifest links to are
   missing) says so instead. The list is checked when you open the Library tab (switch this off in
   *Settings → Bunny.net*), when you press **Refresh**, and after each package finishes uploading. *Copy manifest URL* / *Open manifest*
-  act on the selected movie. The copy icon on each movie card copies its JSON link in one click. **Remove from server…** deletes the selected movie folders (every file in
-  them) from the storage zone after a confirmation. Deleting files in storage doesn't clear Bunny's CDN cache (the CDN
-  doesn't watch the storage zone), so with an **account API key** set (*Settings → Bunny.net*) the
-  app also purges the folder from the cache, and the movie stops playing straight away. Without the
-  key the files are still deleted, but cached copies can play until they expire. Replacing a movie
-  that's already on the server (*Overwrite*) purges its old files the same way. The packages on this PC are kept and go back to
+  act on the selected movie. The copy icon on each movie card copies its JSON link in one click. **Remove from server…** deletes the selected movies from the storage zone after a confirmation,
+  with failsafes so nothing else on your CDN can be touched:
+  * Only files the app can prove it uploaded are deleted: files this PC's upload record lists for
+    that folder, and files linked by the folder's own V4C manifest (named and shaped like the app's
+    manifests, linking into that folder on your CDN hostname), plus that movie's other
+    `Title Year_….mp4` / `.vtt` files. Only `.mp4`, `.vtt` and that one manifest `.json` qualify.
+  * Files are deleted one by one, never a whole folder. Anything else in a folder (images, notes,
+    another app's files) is left alone, and the folder itself is removed only once a fresh listing
+    shows it's empty.
+  * The confirmation lists, per movie, how many files will go and which other files are kept, and
+    which selected folders are skipped because nothing in them is the app's.
+  * Underneath, the storage code refuses any delete outside the base folder, at any depth other than
+    `<base>/<movie folder>/<file>`, with `..` in the path, or of any other file type.
+  * Deleting files in storage doesn't clear Bunny's CDN cache, so with an **account API key** set
+    (*Settings → Bunny.net*) exactly the deleted files are purged from the cache and stop playing
+    straight away (re-uploads that overwrite files purge exactly those files too). Without the key,
+    cached copies can play until they expire.
+
+  The packages on this PC are kept and go back to
   *Ready to upload*.
 * *Show files* opens a package's folder. *Delete…* removes packages from this PC only, never from
   the server. *Rescan* re-reads the output folder.

@@ -340,8 +340,10 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
     log(f"  manifest → {values['manifest_url']}")
     if replacing:      # files with the same names were already on the CDN: drop the cached old ones
         if bunny.can_purge:
-            try:
-                log(f"  cleared the CDN cache for {bunny.purge(remote, folder=True)}")
+            try:                                  # exactly the files just replaced, nothing else
+                for name in list(urls) + [mname]:
+                    bunny.purge(f"{remote}/{name}")
+                log(f"  cleared {len(urls) + 1} replaced file(s) from the CDN cache")
             except Exception as e:
                 log(f"  WARNING: {e}")
         else:
@@ -432,6 +434,101 @@ class ServerEntry:
         return max((f.get("LastChanged") or "" for f in self.files), default="")
 
 
+@dataclass
+class RemovalPlan:
+    """What "Remove from server" may delete in one movie folder."""
+    entry: ServerEntry
+    delete: list[str] = field(default_factory=list)   # file names in the folder, app-made movie files
+    keep: list[str] = field(default_factory=list)     # everything else: left alone
+    why: str = ""                                     # how the files were recognised (or why none were)
+
+
+def removal_plan(entry: ServerEntry, settings: dict, local: list[Package] | None = None) -> RemovalPlan:
+    """Only files that provably belong to a movie this app uploaded are ever deleted:
+
+    * files this PC's upload record lists for that exact server folder, and/or
+    * files linked by the folder's manifest, when the manifest is the app's own: its name follows
+      the app's naming (or this PC uploaded it) and its links point into this folder on this
+      CDN host. A stray .json from something else is never trusted.
+
+    Of those, only .mp4 / .vtt files and the manifest itself, and only ones the folder really has.
+    """
+    from urllib.parse import unquote, urlparse
+    plan = RemovalPlan(entry)
+    present = [str(f.get("ObjectName", "")) for f in entry.files if f.get("ObjectName")]
+    have = set(present)
+    owned: set[str] = set()
+    reasons = []
+
+    # 1. this PC's upload record for exactly this folder
+    for p in local or []:
+        up = p.upload or {}
+        if up.get("remote_folder") == entry.remote:
+            owned |= set((up.get("urls") or {}).keys())
+            if up.get("manifest_file"):
+                owned.add(up["manifest_file"])
+            reasons.append("uploaded from this PC")
+
+    # 2. the folder's manifest, if it's verifiably the app's
+    mname = entry.manifest_url.rsplit("/", 1)[-1] if entry.manifest_url else ""
+    mname = unquote(mname)
+    cdn = (settings.get("bunny_cdn_hostname") or "").strip().lower()
+    cdn = urlparse(cdn if "://" in cdn else "https://" + cdn).netloc
+    folder_path = "/" + entry.remote.strip("/") + "/"
+    if entry.manifest and mname and mname in have:
+        # the app's own manifest: uploaded from here, or named and shaped like the app makes them
+        names_ok = mname in owned or _looks_like_app_manifest(mname, entry.manifest)
+        linked = []
+
+        def walk(v):
+            if isinstance(v, dict):
+                for x in v.values():
+                    walk(x)
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+            elif isinstance(v, str) and v.startswith(("http://", "https://")):
+                u = urlparse(v)
+                path = unquote(u.path)
+                if u.netloc.lower() == cdn and path.startswith(folder_path):
+                    name = path[len(folder_path):]
+                    if name and "/" not in name:
+                        linked.append(name)
+        walk(entry.manifest)
+        if names_ok and linked:
+            owned |= set(linked) | {mname}
+            reasons.append("listed in its V4C manifest")
+            # The manifest may link only the main subtitle; the app names every file of a movie
+            # "<manifest base>_<suffix>", so videos/subtitles with exactly that prefix are its too.
+            stem = mname[:-5]
+            owned |= {n for n in present if n.startswith(stem + "_") and n.lower().endswith((".mp4", ".vtt"))}
+
+    allowed = (".mp4", ".vtt")
+    for n in present:
+        low = n.lower()
+        if n in owned and (low.endswith(allowed) or (low.endswith(".json") and n in {mname} |
+                                                     {(p.upload or {}).get("manifest_file") for p in local or []})):
+            plan.delete.append(n)
+        else:
+            plan.keep.append(n)
+    plan.why = " and ".join(dict.fromkeys(reasons)) if plan.delete else \
+        "no files uploaded by V4C Movie Master were found in it"
+    return plan
+
+
+def _looks_like_app_manifest(name: str, manifest) -> bool:
+    """The app's manifests are '<Title> <Year>.json' (optionally ' (2)') or movie.json and hold a
+    title plus video sources (the default template) or video_/subtitle_ fields."""
+    if not isinstance(manifest, dict):
+        return False
+    if name.lower() != "movie.json" and not re.fullmatch(r".+? \d{4}( \(\d+\))?\.json|[^/]+\.json", name):
+        return False
+    has_title = isinstance(manifest.get("title"), str)
+    has_media = isinstance(manifest.get("sources"), list) or any(
+        str(k).startswith(("video_", "videos", "subtitle")) for k in manifest)
+    return has_title and has_media
+
+
 def list_server(settings: dict, local: list[Package] | None = None) -> list[ServerEntry]:
     """Every movie folder under the base path, with its files and (if present) its manifest."""
     bunny = BunnyStorage(settings)
@@ -449,9 +546,7 @@ def list_server(settings: dict, local: list[Package] | None = None) -> list[Serv
             candidates = [manifest_name(settings, pkg)] if pkg else []
             candidates += [settings.get("manifest_filename", "movie.json"), "movie.json"]
             mname = next((c for c in candidates if c in names), None)
-            if mname is None:
-                mname = next((n for n in names if n and n.endswith(".json")), None)
-            if mname:
+            if mname is not None:
                 raw = bunny.get_bytes(f"{remote}/{mname}")
                 if raw:
                     try:
@@ -459,6 +554,20 @@ def list_server(settings: dict, local: list[Package] | None = None) -> list[Serv
                     except ValueError:
                         e.error = f"{mname} isn't valid JSON"
                 e.manifest_url = bunny.public_url(f"{remote}/{mname}")
+            else:
+                # No manifest under the expected name: look at the folder's .json files ("Title Year.json"
+                # first) and take the first one shaped like the app's manifest; never just any .json.
+                jsons = sorted((n for n in names if n and n.lower().endswith(".json")),
+                               key=lambda n: (re.fullmatch(r".+ \d{4}( \(\d+\))?\.json", n) is None, n.lower()))
+                for n in jsons[:6]:
+                    raw = bunny.get_bytes(f"{remote}/{n}", max_bytes=1_000_000)
+                    try:
+                        data = json.loads(raw.decode("utf-8")) if raw else None
+                    except ValueError:
+                        continue
+                    if _looks_like_app_manifest(n, data):
+                        e.manifest, e.manifest_url = data, bunny.public_url(f"{remote}/{n}")
+                        break
         except Exception as ex:      # one bad folder shouldn't hide the rest
             e.error = str(ex)
         return e

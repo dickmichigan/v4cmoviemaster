@@ -139,8 +139,41 @@ class BunnyStorage:
         data = r.raw.read(max_bytes + 1, decode_content=True)
         return data[:max_bytes]
 
-    def delete(self, remote_path: str, is_dir: bool = False) -> None:
-        """Delete a file, or a whole folder recursively when ``is_dir``."""
+    # -- deleting: guarded ------------------------------------------------------------------
+    # The app only ever deletes single movie files (videos, subtitles, its manifest) that sit
+    # exactly one folder below the base folder, and a movie folder once it is empty. Anything else
+    # is refused here, whatever the caller asks for, so a bug elsewhere can't wipe other files.
+    DELETABLE = (".mp4", ".vtt", ".json")
+
+    @staticmethod
+    def _check_movie_path(remote_path: str, base: str, is_file: bool) -> list[str]:
+        base_parts = [p for p in (base or "").strip("/").split("/") if p]
+        parts = [p for p in remote_path.strip("/").split("/") if p]
+        want = len(base_parts) + (2 if is_file else 1)
+        if any(p in (".", "..") or "\\" in p for p in parts) or "//" in remote_path.strip("/"):
+            raise BunnyError(f"Refusing to delete '{remote_path}': not a plain path.")
+        if parts[:len(base_parts)] != base_parts or len(parts) != want:
+            raise BunnyError(f"Refusing to delete '{remote_path}': it isn't a movie "
+                             f"{'file' if is_file else 'folder'} inside '/{'/'.join(base_parts)}'.")
+        if is_file and not parts[-1].lower().endswith(BunnyStorage.DELETABLE):
+            raise BunnyError(f"Refusing to delete '{remote_path}': only movie files (.mp4, .vtt, .json) "
+                             "are ever deleted.")
+        return parts
+
+    def delete_movie_file(self, remote_path: str, base: str) -> None:
+        """Delete one movie file (.mp4 / .vtt / .json) in a movie folder under ``base``."""
+        self._check_movie_path(remote_path, base, is_file=True)
+        self._delete(remote_path, is_dir=False)
+
+    def delete_empty_folder(self, remote_path: str, base: str) -> bool:
+        """Delete a movie folder under ``base`` only if it's empty right now. Returns True if deleted."""
+        self._check_movie_path(remote_path, base, is_file=False)
+        if self.list_dir(remote_path):
+            return False
+        self._delete(remote_path, is_dir=True)
+        return True
+
+    def _delete(self, remote_path: str, is_dir: bool = False) -> None:
         if not remote_path.strip("/"):
             raise BunnyError("Refusing to delete the root of the storage zone.")
         url = self.storage_url(remote_path).rstrip("/") + ("/" if is_dir else "")

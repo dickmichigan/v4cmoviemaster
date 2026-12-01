@@ -1181,29 +1181,61 @@ class LibraryPage(QWidget):
             self._folder_changed()
 
     def remove_from_server(self):
+        """Delete the selected movies from the server: only the files the app uploaded for them
+        (videos, subtitles, its manifest), file by file. Anything else in a folder is left alone and
+        the folder itself goes only once it's empty. See library.removal_plan."""
+        from html import escape
         entries = self._selected_server_all()
         if not entries:
             return
-        names = "\n".join(f"• {e.title}   (/{e.remote})" for e in entries[:12]) + ("\n…" if len(entries) > 12 else "")
+        settings = dict(self._settings())
+        plans = [lib.removal_plan(e, settings, self.packages) for e in entries]
+        doing = [p for p in plans if p.delete]
+        skipped = [p for p in plans if not p.delete]
+        purge = bool(settings.get("bunny_api_key"))
+
+        def lst(items, n=6):
+            items = list(items)
+            return ", ".join(escape(x) for x in items[:n]) + (f" and {len(items) - n} more" if len(items) > n else "")
+
+        parts = []
+        for p in doing:
+            line = (f"<b>{escape(p.entry.title)}</b> (/{escape(p.entry.remote)}): deletes {len(p.delete)} file"
+                    f"{'s' if len(p.delete) != 1 else ''}")
+            if p.keep:
+                line += (f"<br><span style='color:{theme.PILLS['warn'][0]}'>⚠ keeps {len(p.keep)} other file"
+                         f"{'s' if len(p.keep) != 1 else ''} the app didn't upload: {lst(p.keep)}</span>")
+            parts.append(line)
+        for p in skipped:
+            parts.append(f"<span style='color:{theme.PILLS['warn'][0]}'>⚠ <b>{escape(p.entry.title)}</b> "
+                         f"(/{escape(p.entry.remote)}) is skipped: {escape(p.why)}.</span>")
+        if not doing:
+            QMessageBox.warning(self, "Remove from server", "Nothing to remove.<br><br>" + "<br>".join(parts) +
+                                "<br><br>Only files V4C Movie Master uploaded (its videos, subtitles and manifest) "
+                                "are ever deleted.")
+            return
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle("Remove from server")
-        box.setText(f"<b>Delete {len(entries)} movie folder{'s' if len(entries) > 1 else ''} from Bunny.net?</b>")
-        purge = bool(self._settings().get("bunny_api_key"))
-        box.setInformativeText(f"{names}\n\nEvery file in these folders is deleted from the storage zone"
-                               + (" and cleared from the CDN cache, so it stops playing straight away." if purge else
-                                  ". Without an account API key (Settings → Bunny.net) the CDN can keep serving "
-                                  "cached copies until they expire.")
-                               + " Packages on this PC are kept, so you can upload them again.")
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setText(f"<b>Delete {len(doing)} movie{'s' if len(doing) > 1 else ''} from Bunny.net?</b>")
+        box.setInformativeText(
+            "<br><br>".join(parts) +
+            "<br><br>Only the files V4C Movie Master uploaded are deleted (videos, subtitles and the manifest); "
+            "a folder is removed only once it's empty. "
+            + ("Deleted files are also cleared from the CDN cache, so they stop playing straight away." if purge else
+               "Without an account API key (Settings → Bunny.net) the CDN can keep serving cached copies "
+               "until they expire.")
+            + " Packages on this PC are kept, so you can upload them again.")
         go = box.addButton("Delete from server", QMessageBox.ButtonRole.DestructiveRole)
         box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is not go:
             return
-        settings = dict(self._settings())
-        remotes = [e.remote for e in entries]
+        base = settings.get("bunny_base_path", "").strip("/")
+        jobs = [(p.entry.remote, list(p.delete), list(p.keep)) for p in doing]
         self.remove_btn.setEnabled(False)
-        self.log(f"Removing {len(remotes)} folder(s) from the server…")
+        self.log(f"Removing {len(jobs)} movie(s) from the server…")
 
         def work():
             done, errors = [], []
@@ -1212,19 +1244,36 @@ class LibraryPage(QWidget):
             except Exception as e:
                 self.sig.removed.emit([], [str(e)])
                 return
-            for r in remotes:
-                try:
-                    b.delete(r, is_dir=True)
-                    done.append(r)
-                except Exception as e:
-                    errors.append(f"/{r}: {e}")
-                    continue
-                # Storage deletes don't clear the CDN's cache: purge the folder so it stops playing now.
-                if b.can_purge:
+            for remote, files, keep in jobs:
+                removed = []
+                for name in files:
                     try:
-                        self.sig.log.emit(f"Cleared the CDN cache for {b.purge(r, folder=True)}")
+                        b.delete_movie_file(f"{remote}/{name}", base)
+                        removed.append(name)
                     except Exception as e:
-                        errors.append(f"/{r}: deleted, but {e}")
+                        errors.append(f"/{remote}/{name}: {e}")
+                if removed:
+                    done.append(remote)
+                    self.sig.log.emit(f"Deleted {len(removed)} file(s) from /{remote}")
+                # Storage deletes don't clear the CDN's cache: purge exactly the deleted files.
+                if removed and b.can_purge:
+                    for name in removed:
+                        try:
+                            b.purge(f"{remote}/{name}")
+                        except Exception as e:
+                            errors.append(f"/{remote}/{name}: deleted, but {e}")
+                            break
+                    else:
+                        self.sig.log.emit(f"Cleared {len(removed)} file(s) from the CDN cache")
+                if keep:
+                    self.sig.log.emit(f"Kept {len(keep)} file(s) in /{remote} that the app didn't upload: "
+                                      + ", ".join(keep[:8]))
+                elif removed and len(removed) == len(files):
+                    try:
+                        if b.delete_empty_folder(remote, base):
+                            self.sig.log.emit(f"Removed the empty folder /{remote}")
+                    except Exception as e:
+                        errors.append(f"/{remote}: files deleted, folder kept ({e})")
             if done and not b.can_purge:
                 self.sig.log.emit("Note: the CDN may keep serving cached copies of the removed files until their "
                                   "cache expires. Add your account API key in Settings → Bunny.net to clear it "
@@ -1234,7 +1283,7 @@ class LibraryPage(QWidget):
 
     def _on_removed(self, done: list, errors: list):
         for r in done:
-            self.log(f"Removed /{r} from the server")
+            self.log(f"Removed the movie in /{r} from the server")
         for e in errors:
             self.log(f"✘ {e}")
         # Packages that were live in a removed folder are ready to upload again.
