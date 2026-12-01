@@ -102,7 +102,6 @@ JSON, passwords and keys included, so keep them private.
 | **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. The active preset is chosen on the main window. |
 | **Metadata** | Provider plus API key. TMDb: free at themoviedb.org → Settings → API (a v3 key or a v4 token both work). OMDb: free at omdbapi.com. |
 | **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
-| **JSON manifest** | The manifest template (see below). *Validate / preview* renders it with sample values. |
 
 Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifest template is stored in
 `%APPDATA%\V4CMovieMaster\manifest_template.json`.
@@ -260,9 +259,10 @@ The default template produces this layout (two video sources and one subtitle tr
 }
 ```
 
-It's saved as `<title> <year>.json` next to the videos, with the same base name as the video and subtitle files. Edit the template in **Settings → JSON
-manifest**. *Validate / preview* renders it for a sample movie using your real CDN host, folder and
-file-naming settings. Any string can contain `{{token}}` placeholders:
+It's saved as `<title> <year>.json` next to the videos, with the same base name as the video and subtitle files. The layout comes from a
+template file, `%APPDATA%\V4CMovieMaster\manifest_template.json`. It isn't in Settings: edit it with any
+text editor if the layout ever needs to change, and delete it to get the default back. Any string can
+contain `{{token}}` placeholders:
 
 * `"{{duration}}"`: when the token is the **whole** string, it is replaced with the native value
   (number, list, true/false, null).

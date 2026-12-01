@@ -699,9 +699,9 @@ class MainWindow(QMainWindow):
         right = QFrame()
         right.setObjectName("Panel")
         rl = QVBoxLayout(right)
-        rl.setContentsMargins(10, 4, 4, 0)
+        rl.setContentsMargins(12, 6, 12, 12)      # even margins: the tab content sits inset like a window
         self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
+        self.tabs.setObjectName("Inner")
         self.preview = PreviewPanel(self)
         self.preview.changed.connect(self._overrides_changed)
         self.preview.apply_all.connect(self._apply_all)

@@ -8,17 +8,16 @@ import json
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox,
-    QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout,
+    QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox,
     QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from . import bitmap_subs as bs
 from . import ffmpeg_tools as ff
 from . import profiles
-from .config import BUNNY_REGIONS, DEFAULT_PRESETS, load_template_text, save_template_text
+from .config import BUNNY_REGIONS, DEFAULT_PRESETS
 from .encoding import kbps_to_gib
-from .manifest import DEFAULT_TEMPLATE, describe_tokens, render_manifest
 
 
 def _mono() -> QFont:
@@ -34,6 +33,12 @@ def _spin(lo: int, hi: int, step: int, suffix: str = "") -> QSpinBox:
     sp.setSuffix(suffix)
     sp.setMinimumWidth(110)
     return sp
+
+
+def _section_label(text: str) -> QLabel:
+    lb = QLabel(text)
+    lb.setObjectName("Section")
+    return lb
 
 
 def _hinted(widget: QWidget, hint: str) -> QWidget:
@@ -162,7 +167,6 @@ class SettingsDialog(QDialog):
         self.resize(1000, 760)
         tabs.addTab(self._metadata_tab(), "Metadata")
         tabs.addTab(self._bunny_tab(), "Bunny.net")
-        tabs.addTab(self._manifest_tab(), "JSON manifest")
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self._save)
@@ -272,10 +276,16 @@ class SettingsDialog(QDialog):
     def _presets_tab(self) -> QWidget:
         w = QWidget()
         outer = QHBoxLayout(w)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(18)
 
         left = QVBoxLayout()
+        left.setSpacing(6)
+        left.addWidget(_section_label("PRESETS"))
         self.preset_list = QListWidget()
-        self.preset_list.setMinimumWidth(270)
+        self.preset_list.setObjectName("Plain")
+        self.preset_list.setMinimumWidth(260)
+        self.preset_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.preset_list.setWordWrap(True)
         self.preset_list.currentRowChanged.connect(self._preset_selected)
         left.addWidget(self.preset_list, 1)
@@ -288,15 +298,23 @@ class SettingsDialog(QDialog):
         outer.addLayout(left, 1)
 
         right = QVBoxLayout()
+        right.setSpacing(6)
         help_ = QLabel(
-            "Every output is <b>.mp4 · H.264 · constant frame rate · AAC</b>. Video and audio are always "
-            "re-encoded at the bitrates below, even when the source already matches.")
+            "Every output is .mp4 · H.264 · constant frame rate · AAC. Video and audio are always "
+            "re-encoded at the bitrates below, even when the source already matches. Each movie can still "
+            "add, remove or tweak streams in its preview.")
         help_.setWordWrap(True)
-        right.addWidget(help_)
+        help_.setStyleSheet("color: #7d7168; font-size: 8.5pt;")
         self.v_edits = []
         for i in range(2):
-            box = QGroupBox(f"Version {i + 1}")
+            right.addSpacing(4 if i == 0 else 14)
+            right.addWidget(_section_label(f"VERSION {i + 1}"))
+            box = QWidget()
+            box.setObjectName("Hinted")           # transparent: the panel colour shows, like other tabs
             g = QGridLayout(box)
+            g.setContentsMargins(0, 2, 0, 0)
+            g.setHorizontalSpacing(10)
+            g.setVerticalSpacing(10)
             e = {
                 "label": QLineEdit(), "suffix": QLineEdit(),
                 "max_width": _spin(320, 7680, 2), "max_height": _spin(240, 4320, 2),
@@ -325,7 +343,7 @@ class SettingsDialog(QDialog):
             enc_row.addWidget(e["two_pass"])
             enc_row.addStretch(1)
             r = 0
-            for text, field in (("Label (shown in JSON):", e["label"]), ("File suffix:", e["suffix"])):
+            for text, field in (("Label:", e["label"]), ("File suffix:", e["suffix"])):
                 g.addWidget(QLabel(text), r, 0)
                 g.addWidget(field, r, 1, 1, 3)
                 r += 1
@@ -353,6 +371,9 @@ class SettingsDialog(QDialog):
                 lambda _=0, e=e: e["x264_preset"].setEnabled(e["encoder"].currentData() == "libx264"))
             right.addWidget(box)
             self.v_edits.append(e)
+        right.addSpacing(6)
+        right.addWidget(help_)
+        right.addStretch(1)
         outer.addLayout(right, 3)
 
         self._refresh_preset_list(self.s.get("active_preset"))
@@ -577,52 +598,6 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "Bunny.net", str(e))
 
     # ------------------------------------------------------------------ Manifest
-    def _manifest_tab(self) -> QWidget:
-        w = QWidget()
-        lay = QHBoxLayout(w)
-        left = QVBoxLayout()
-        self.template = QPlainTextEdit(load_template_text())
-        self.template.setFont(_mono())
-        self.template.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        left.addWidget(self.template, 1)
-        row = QHBoxLayout()
-        for text, fn in (("Validate / preview", self._preview_template), ("Reset to default", self._reset_template)):
-            b = QPushButton(text)
-            b.clicked.connect(fn)
-            row.addWidget(b)
-        row.addStretch(1)
-        left.addLayout(row)
-        lay.addLayout(left, 3)
-        tokens = QLabel(describe_tokens())
-        tokens.setFont(_mono())
-        tokens.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        tokens.setAlignment(Qt.AlignmentFlag.AlignTop)
-        tokens.setWordWrap(True)
-        lay.addWidget(tokens, 2)
-        return w
-
-    def _preview_template(self):
-        from .library import preview_manifest
-        try:
-            out, mname = preview_manifest(self._collect(), self.template.toPlainText())
-        except ValueError as e:
-            QMessageBox.warning(self, "Manifest template", str(e))
-            return
-        dlg = QDialog(self)
-        dlg.setWindowTitle(f"Preview: {mname} (sample movie, your current settings)")
-        dlg.resize(760, 640)
-        v = QVBoxLayout(dlg)
-        t = QPlainTextEdit(json.dumps(out, indent=2, ensure_ascii=False))
-        t.setReadOnly(True)
-        t.setFont(_mono())
-        v.addWidget(t)
-        dlg.exec()
-
-    def _reset_template(self):
-        if QMessageBox.question(self, "Reset", "Replace the template with the built-in default?") == \
-                QMessageBox.StandardButton.Yes:
-            self.template.setPlainText(DEFAULT_TEMPLATE)
-
     # ------------------------------------------------------------------ Save
     def _collect(self) -> dict:
         self._store_current_preset()
@@ -654,11 +629,5 @@ class SettingsDialog(QDialog):
         return s
 
     def _save(self):
-        try:
-            render_manifest(self.template.toPlainText(), {})
-        except ValueError as e:
-            QMessageBox.warning(self, "Manifest template", f"{e}\n\nFix the JSON before saving.")
-            return
         self.result_settings = self._collect()
-        save_template_text(self.template.toPlainText())
         self.accept()

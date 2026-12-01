@@ -127,7 +127,11 @@ QListWidget {{ background: transparent; border: none; padding: 0; }}
 QListWidget::item {{ background: {CARD}; border: 1px solid #3a322c; border-radius: {RADIUS_CARD}px; margin: 3px 2px; }}
 QListWidget::item:hover {{ background: {CARD_HI}; border-color: #4a3f37; }}
 QListWidget::item:selected {{ background: {SELECT}; border: 1px solid {SELECT_BORDER}; color: {TEXT}; }}
-QListWidget#Plain::item {{ background: transparent; border: none; margin: 0; }}
+QListWidget#Plain {{ background: {INPUT}; border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px; padding: 4px; }}
+QListWidget#Plain::item {{ background: transparent; border: 1px solid transparent; border-radius: {RADIUS - 1}px;
+                          padding: 6px 8px; margin: 1px 0; }}
+QListWidget#Plain::item:hover {{ background: {INPUT_HI}; }}
+QListWidget#Plain::item:selected {{ background: {SELECT}; border-color: {SELECT_BORDER}; color: {TEXT}; }}
 /* Card lists: each row widget paints its own whole card (so state colours fill it edge to edge). */
 QListWidget#CardList {{ padding: 6px 6px 6px 6px; }}
 QListWidget#CardList::item, QListWidget#CardList::item:hover, QListWidget#CardList::item:selected {{
@@ -147,6 +151,9 @@ QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
 QTabWidget::pane {{ border: none; background: transparent; }}
+/* The Preview/Log area: an inset, bordered "window" with even margins inside its panel. */
+QTabWidget#Inner::pane {{ background: {BG}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; padding: 2px; top: 0px; }}
+QTabWidget#Inner QPlainTextEdit#Log {{ border: none; background: transparent; }}
 QTabWidget#Cards::pane {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS_PANEL}px; padding: 12px; }}
 QTabWidget#Cards > QStackedWidget, QTabWidget#Cards > QStackedWidget > QWidget {{ background: {PANEL}; }}
 QTabBar {{ qproperty-drawBase: 0; background: transparent; }}
