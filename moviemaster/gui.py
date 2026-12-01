@@ -648,14 +648,18 @@ class DropOverlay(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        self.setStyleSheet(f"DropOverlay {{ background: rgba(23,17,14,0.82); border: 3px dashed {theme.ACCENT};"
-                           f" border-radius: {theme.RADIUS_PANEL}px; }}")
         lay = QVBoxLayout(self)
-        lb = QLabel("Drop to add to the queue")
-        lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lb.setStyleSheet(f"font-size: 16pt; font-weight: 600; color: {theme.ACCENT_HI}; background: transparent;")
-        lay.addWidget(lb)
+        self.lb = QLabel("Drop to add to the queue")
+        self.lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.lb)
+        self.restyle()
         self.hide()
+
+    def restyle(self):
+        r, g, b = theme._rgb(theme.BG)
+        self.setStyleSheet(f"DropOverlay {{ background: rgba({r},{g},{b},0.82); border: 3px dashed {theme.ACCENT};"
+                           f" border-radius: {theme.RADIUS_PANEL}px; }}")
+        self.lb.setStyleSheet(f"font-size: 16pt; font-weight: 600; color: {theme.ACCENT_HI}; background: transparent;")
 
 
 class MainWindow(QMainWindow):
@@ -1518,7 +1522,11 @@ class MainWindow(QMainWindow):
             bunny_keys = ("bunny_storage_zone", "bunny_storage_password", "bunny_region",
                           "bunny_cdn_hostname", "bunny_base_path")
             old_bunny = [self.settings.get(k) for k in bunny_keys]
+            old_look = (theme.full_palette(self.settings.get("theme_palette")), self.settings.get("ui_scale") or 1.0)
             self.settings = dlg.result_settings
+            new_look = (theme.full_palette(self.settings.get("theme_palette")), self.settings.get("ui_scale") or 1.0)
+            if new_look != old_look:
+                QTimer.singleShot(0, lambda: self._look_changed(old_look, new_look))
             save_settings(self.settings)
             self._reload_presets()
             self._update_tool_pills()
@@ -1541,6 +1549,41 @@ class MainWindow(QMainWindow):
             if self.preview.job:
                 self.preview.show_job(self.preview.job)
             self.log_app("Settings saved.")
+
+    def _look_changed(self, old, new):
+        """Settings → Theme was changed: switch colours now, and offer a restart for the rest."""
+        colours, scale = new[0] != old[0], abs(float(new[1]) - float(old[1])) > 0.01
+        if colours:
+            theme.apply(QApplication.instance(), self.settings.get("theme_palette") or {})
+            self.overlay.restyle()
+            self._update_tool_pills()
+            self._update_counts()
+            if self.preview.job is not None:
+                self.preview.refresh()
+            for j in self.jobs:
+                entry = self._items.get(id(j))
+                if entry:
+                    entry[1].refresh()
+            self.library.reload_local()
+            for wdg in QApplication.allWidgets():
+                wdg.update()
+        why = ("The new UI scale applies after a restart" if scale and not colours else
+               "The new colours are in place; a few parts (and the UI scale) finish switching after a restart"
+               if scale else "The new colours are in place; a few parts finish switching after a restart")
+        box = QMessageBox(QMessageBox.Icon.Question, "Theme", why + ". Restart now?", parent=self)
+        now = box.addButton("Restart now", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is now:
+            self.restart()
+
+    def restart(self):
+        """Close (asking first if work is running) and start the app again."""
+        from PySide6.QtCore import QProcess
+        if self.close():
+            frozen = getattr(sys, "frozen", False)
+            QProcess.startDetached(sys.executable, [] if frozen else [os.path.abspath(sys.argv[0])])
+            QApplication.instance().quit()
 
     def closeEvent(self, e):
         busy = [what for what, on in (("an encode", self.thread is not None),
@@ -1566,13 +1609,17 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("V4C.MovieMaster")
         except Exception:
             pass
+    startup = load_settings()
+    scale = float(startup.get("ui_scale") or 1.0)
+    if abs(scale - 1.0) > 0.01 and "QT_SCALE_FACTOR" not in os.environ:
+        os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"     # Settings → Theme → UI scale (needs a restart)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     from .icon import app_icon
     icon = app_icon()
     if icon is not None:
         app.setWindowIcon(icon)          # title bar, taskbar, Alt-Tab and every dialog
-    theme.apply(app)
+    theme.apply(app, startup.get("theme_palette") or {})
     w = MainWindow()
     w.show()
     if sys.platform == "win32":

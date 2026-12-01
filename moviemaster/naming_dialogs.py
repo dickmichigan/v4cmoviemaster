@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import library as lib
+from . import theme
 
 CANCEL, OVERWRITE, COPY = "cancel", "overwrite", "copy"
 
@@ -120,7 +121,7 @@ class NameLengthDialog(QDialog):
         lay.addLayout(row)
         self.preview = QLabel()
         self.preview.setTextFormat(Qt.TextFormat.RichText)
-        self.preview.setStyleSheet("background: #1b1918; border: 1px solid #2e2a27; border-radius: 5px;"
+        self.preview.setStyleSheet(f"background: {theme.PANEL}; border: 1px solid {theme.BORDER}; border-radius: 5px;"
                                    " padding: 10px 12px; font-family: Consolas, 'Cascadia Mono', monospace;")
         self.preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.preview)

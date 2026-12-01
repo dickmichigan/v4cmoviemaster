@@ -190,6 +190,33 @@ exe → next to the exe → `bin\` → PATH. A custom path in Settings overrides
 
 You can also drag movie files onto the `.exe` icon to queue them.
 
+## Themes and UI scale
+
+*Settings → Theme* changes every colour in the app and its overall size.
+
+<p align="center">
+  <img src="docs/screenshots/theme_tab.png" width="760" alt="Settings, Theme tab: presets, UI scale, colour fields and a live preview">
+</p>
+
+* **Presets.** Five built-in schemes: **Coffee** (the default), **Midnight**, **Forest**, **Plum** and
+  **Slate**. They're made from Coffee by changing each colour's hue and saturation while keeping its
+  exact *luminance* (perceived brightness), so every light/dark relationship and all the contrast
+  are the same, only the colour changes. Green still means finished and red still means failed in
+  every scheme.
+* **Every colour is editable**, grouped as backgrounds, inputs and lines, text, accent, buttons
+  and status. Click a swatch to pick a colour or type a hex value. The preview on the right
+  updates as you go.
+* **Save as…** stores the colours as a named theme; **Import…** / **Export…** share them as a
+  `.json` file; **Delete** removes a saved one; **Open folder** shows
+  `%APPDATA%\V4CMovieMaster\profiles\theme\`. *Reset to Coffee* goes back to the default.
+* **UI scale** (80–200 %) makes everything bigger or smaller.
+* Saving switches the colours straight away. A few parts, and the UI scale, finish switching after
+  a restart, which the app offers to do for you.
+
+<p align="center">
+  <img src="docs/screenshots/themes.png" width="900" alt="The five built-in schemes: Coffee, Midnight, Forest, Plum and Slate">
+</p>
+
 ## Saved logins (presets)
 
 On the **Bunny.net**, **OMDb** and **OpenSubtitles** tabs in Settings, the *Saved logins* bar stores the fields as named
@@ -206,6 +233,7 @@ JSON, passwords and keys included, so keep them private.
 | **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. New movies use the preset you last picked in a movie's preview. |
 | **OMDb** | OMDb API key (free at omdbapi.com). Without one, the title and year come from the file name. |
 | **OpenSubtitles** | API key (opensubtitles.com → profile → API consumers), plus your username and password (optional, but without a login the daily download allowance is tiny). *Download automatically* fetches the best match when a movie has no subtitles at all, in the languages listed (default `eng`). |
+| **Theme** | Colour scheme (built-in presets or your own), every colour, and UI scale. See [Themes and UI scale](#themes-and-ui-scale). |
 | **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
 
 Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifest template is stored in
@@ -465,6 +493,9 @@ build.py                    PyInstaller build + bundled ffmpeg + zip (build.bat 
 moviemaster/metadata.py     filename parsing, OMDb lookup
 moviemaster/opensubs.py     OpenSubtitles search/download
 moviemaster/subs_dialog.py  OpenSubtitles picker
+moviemaster/theme.py        palette roles, stylesheet, painted widgets (cards, pills, badges, progress)
+moviemaster/themes.py       built-in colour schemes (luminance-matched)
+moviemaster/theme_tab.py    Settings → Theme
 moviemaster/naming_dialogs.py duplicate (cancel / overwrite / copy) and shorten-names dialogs
 moviemaster/bunny.py        bunny.net storage uploads + public URLs
 moviemaster/manifest.py     JSON template rendering

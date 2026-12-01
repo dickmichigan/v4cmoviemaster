@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from . import bitmap_subs as bs
 from . import ffmpeg_tools as ff
 from . import profiles
+from . import theme
 from .config import BUNNY_REGIONS, DEFAULT_PRESETS
 from . import encoding as enc
 from .encoding import kbps_to_gib
@@ -72,7 +73,7 @@ def _hinted(widget: QWidget, hint: str) -> QWidget:
     lay.addWidget(widget)
     h = QLabel(hint)
     h.setWordWrap(True)
-    h.setStyleSheet("color: #7d7168; font-size: 8.5pt;")
+    h.setStyleSheet(f"color: {theme.mix(theme.FAINT, theme.MUTED, 0.3)}; font-size: 8.5pt;")
     lay.addWidget(h)
     return w
 
@@ -193,6 +194,9 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._metadata_tab(), "OMDb")
         tabs.addTab(self._opensubs_tab(), "OpenSubtitles")
         tabs.addTab(self._bunny_tab(), "Bunny.net")
+        from .theme_tab import ThemeTab
+        self.theme_tab = ThemeTab(self.s)
+        tabs.addTab(self.theme_tab, "Theme")
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self._save)
@@ -327,8 +331,8 @@ class SettingsDialog(QDialog):
     def _check_tools(self):
         a = ff.find_tool("ffmpeg", self.ffmpeg.text().strip())
         b = ff.find_tool("ffprobe", self.ffprobe.text().strip())
-        ok = "<span style='color:#a9d89c'>✔ {}</span>"
-        bad = "<span style='color:#f2908a'>✘ {} not found</span>"
+        ok = f"<span style='color:{theme.PILLS['copy'][0]}'>✔ {{}}</span>"
+        bad = f"<span style='color:{theme.DANGER_TEXT}'>✘ {{}} not found</span>"
         self.tool_status.setText("<br>".join([
             ok.format(a) if a else bad.format("ffmpeg"),
             ok.format(b) if b else bad.format("ffprobe"),
@@ -337,7 +341,7 @@ class SettingsDialog(QDialog):
             t = bs.find_tesseract(self.tesseract.text().strip())
             if t:
                 langs = sorted(bs.tesseract_languages(t) - {"osd"})
-                self.tess_status.setText(ok.format(t) + f"<br><span style='color:#a08c7d'>OCR languages: "
+                self.tess_status.setText(ok.format(t) + f"<br><span style='color:{theme.MUTED}'>OCR languages: "
                                          f"{', '.join(langs) or 'none'}</span>")
             else:
                 self.tess_status.setText(
@@ -376,7 +380,7 @@ class SettingsDialog(QDialog):
             "re-encoded at the bitrates below, even when the source already matches. Each movie can still "
             "add, remove or tweak streams in its preview.")
         help_.setWordWrap(True)
-        help_.setStyleSheet("color: #7d7168; font-size: 8.5pt;")
+        help_.setStyleSheet(f"color: {theme.mix(theme.FAINT, theme.MUTED, 0.3)}; font-size: 8.5pt;")
         self.v_edits = []
         for i in range(2):
             right.addSpacing(4 if i == 0 else 14)
@@ -401,7 +405,7 @@ class SettingsDialog(QDialog):
             e["encoder"].addItem("NVENC (NVIDIA GPU)", "h264_nvenc")
             e["encoder"].setToolTip("x264: best quality per bitrate, slower. NVENC: much faster on an NVIDIA GPU.")
             e["extra_video_args"].setPlaceholderText("optional, e.g. -tune film")
-            e["_target"].setStyleSheet("color: #a08c7d")
+            e["_target"].setStyleSheet(f"color: {theme.MUTED}")
             res = QHBoxLayout()
             res.setSpacing(8)
             res.addWidget(e["max_width"])
@@ -741,6 +745,7 @@ class SettingsDialog(QDialog):
             "bunny_cdn_hostname": self.cdn.text().strip(),
             "bunny_base_path": self.base_path.text().strip().strip("/"),
         })
+        s.update(self.theme_tab.settings_values())
         if s.get("active_preset") not in {p["name"] for p in self.presets}:
             s["active_preset"] = self.presets[0]["name"]
         return s

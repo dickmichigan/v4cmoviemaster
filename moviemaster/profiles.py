@@ -1,4 +1,4 @@
-"""Saved login presets ("profiles") for Bunny.net, OMDb and OpenSubtitles.
+"""Saved presets ("profiles"): logins for Bunny.net, OMDb and OpenSubtitles, and colour themes.
 
 Each preset is a small JSON file in the app-data folder:
 
@@ -27,7 +27,16 @@ KINDS = {
     "metadata": ("OMDb", ["omdb_api_key"]),
     "opensubtitles": ("OpenSubtitles", ["opensubtitles_api_key", "opensubtitles_username",
                                         "opensubtitles_password"]),
+    "theme": ("Theme", []),          # colour roles: filled in below from theme.PALETTE_KEYS
 }
+
+
+def _theme_keys():
+    from .theme import PALETTE_KEYS
+    KINDS["theme"] = ("Theme", list(PALETTE_KEYS))
+
+
+_theme_keys()
 
 
 class ProfileError(RuntimeError):

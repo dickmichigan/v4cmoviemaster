@@ -15,27 +15,69 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QGraphicsEffect, 
 # ---------------------------------------------------------------- palette
 # Duotone: neutral charcoal greys for the page and panels, warm coffee-brown greys for the
 # cards that sit on them, a cooler grey for inputs, and caramel as the single accent.
-BG = "#121110"          # page: near-black charcoal
-PANEL = "#1b1918"       # panels: neutral grey
-PANEL_HI = "#211f1d"
-CARD = "#2a2420"        # cards: brown-grey
-CARD_HI = "#342c27"
-INPUT = "#252423"       # inputs: cool grey
-INPUT_HI = "#2e2c2b"
-BORDER = "#2e2a27"
-BORDER_HI = "#4a413b"
-TEXT = "#efe6dd"
-MUTED = "#a3958a"
-FAINT = "#6f655d"
-ACCENT = "#c8925f"      # caramel
-ACCENT_HI = "#dcaa7a"
-ACCENT_DIM = "#5c4532"
-ACCENT_TEXT = "#1a120d"
-SELECT = "#3b2d23"
-SELECT_BORDER = "#7d5c43"
-TRACK = "#2f2b28"       # empty progress segments
+# Every colour the app draws comes from these roles (Settings → Theme edits them); a few tints,
+# like the green "finished" and red "failed" cards, are derived from them in set_palette().
+DEFAULT_PALETTE = {
+    # backgrounds
+    "bg": "#121110",             # page: near-black charcoal
+    "panel": "#1b1918",          # panels: neutral grey
+    "panel_hi": "#211f1d",
+    "card": "#2a2420",           # cards: brown-grey
+    "card_hi": "#342c27",
+    "card_border": "#3a322c",
+    "card_border_hi": "#4a3f37",
+    # inputs and lines
+    "input": "#252423",          # inputs: cool grey
+    "input_hi": "#2e2c2b",
+    "border": "#2e2a27",
+    "border_hi": "#4a413b",
+    "track": "#2f2b28",          # empty progress segments
+    # text
+    "text": "#efe6dd",
+    "muted": "#a3958a",
+    "faint": "#6f655d",
+    # accent
+    "accent": "#c8925f",         # caramel
+    "accent_hi": "#dcaa7a",
+    "accent_dim": "#5c4532",
+    "accent_text": "#1a120d",
+    "select": "#3b2d23",
+    "select_border": "#7d5c43",
+    "tab_border": "#4d3d31",
+    # buttons
+    "button": "#2e2c2b",
+    "button_hover": "#3a3633",
+    "button_pressed": "#2a2725",
+    "button_border": "#4a413b",
+    "button_border_hover": "#5e544d",
+    # status
+    "done": "#86c274",           # finished work
+    "done_card": "#232c24",      # a finished card
+    "failed": "#e0645a",         # failed work
+    "failed_card": "#2e201f",    # a failed card
+    "danger_text": "#f2908a",
+}
 
-# pill kind -> (text colour, rgb for tinted background/border)
+# Shown in Settings → Theme, in this order.
+PALETTE_GROUPS = [
+    ("Backgrounds", [("bg", "Page"), ("panel", "Panels"), ("panel_hi", "Raised panels"),
+                     ("card", "Cards"), ("card_hi", "Cards (hover)"), ("card_border", "Card outline"),
+                     ("card_border_hi", "Card outline (hover)")]),
+    ("Inputs and lines", [("input", "Inputs"), ("input_hi", "Inputs (raised)"), ("border", "Lines"),
+                          ("border_hi", "Lines (strong)"), ("track", "Empty progress")]),
+    ("Text", [("text", "Text"), ("muted", "Muted text"), ("faint", "Faint text")]),
+    ("Accent", [("accent", "Accent"), ("accent_hi", "Accent (bright)"), ("accent_dim", "Accent (dim)"),
+                ("accent_text", "Text on accent"), ("select", "Selection"),
+                ("select_border", "Selection outline"), ("tab_border", "Selected tab outline")]),
+    ("Buttons", [("button", "Button"), ("button_hover", "Button (hover)"), ("button_pressed", "Button (pressed)"),
+                 ("button_border", "Button outline"), ("button_border_hover", "Button outline (hover)")]),
+    ("Status", [("done", "Finished"), ("done_card", "Finished card"), ("failed", "Failed"),
+                ("failed_card", "Failed card"), ("danger_text", "Delete / remove text")]),
+]
+PALETTE_KEYS = [k for _, rows in PALETTE_GROUPS for k, _ in rows]
+
+# pill kind -> (text colour, rgb for tinted background/border). "accent" and "neutral" follow the
+# palette (see set_palette); the others keep their meaning in every theme.
 PILLS = {
     "copy":    ("#a9d89c", (128, 196, 112)),
     "encode":  ("#eabd7a", (226, 168, 84)),
@@ -51,18 +93,89 @@ PILLS = {
 RADIUS = 4       # buttons, inputs, small surfaces
 RADIUS_CARD = 5  # cards and list rows
 RADIUS_PANEL = 7  # the big panels
-GREEN = "#86c274"          # completed work
-RED = "#e0645a"            # failed work
-GREEN_TINT = (134, 194, 116)
 
-QSS = f"""
+
+def _rgb(c: str) -> tuple[int, int, int]:
+    q = QColor(c)
+    return q.red(), q.green(), q.blue()
+
+
+def mix(a: str, b: str, t: float) -> str:
+    """``a`` blended ``t`` of the way towards ``b``."""
+    (r1, g1, b1), (r2, g2, b2) = _rgb(a), _rgb(b)
+    return QColor(round(r1 + (r2 - r1) * t), round(g1 + (g2 - g1) * t), round(b1 + (b2 - b1) * t)).name()
+
+
+def full_palette(pal: dict | None) -> dict:
+    """The default palette with ``pal``'s valid colours on top."""
+    out = dict(DEFAULT_PALETTE)
+    for k, v in (pal or {}).items():
+        if k in out and isinstance(v, str) and QColor(v).isValid():
+            out[k] = QColor(v).name()
+    return out
+
+
+CURRENT: dict = {}
+# Filled in by set_palette() (one module-level name per role, e.g. BG, ACCENT, BUTTON_HOVER):
+BG = PANEL = PANEL_HI = CARD = CARD_HI = CARD_BORDER = CARD_BORDER_HI = ""
+INPUT = INPUT_HI = BORDER = BORDER_HI = TRACK = TEXT = MUTED = FAINT = ""
+ACCENT = ACCENT_HI = ACCENT_DIM = ACCENT_TEXT = SELECT = SELECT_BORDER = TAB_BORDER = ""
+BUTTON = BUTTON_HOVER = BUTTON_PRESSED = BUTTON_BORDER = BUTTON_BORDER_HOVER = ""
+DONE = FAILED = DANGER_TEXT = GREEN = RED = BADGE_TODO = ""
+GREEN_TINT = ACCENT_RGB = (0, 0, 0)
+DONE_CARD = FAILED_CARD = ("", "", "", "")
+
+
+def set_palette(pal: dict | None = None) -> dict:
+    """Make ``pal`` the app's palette: updates the module-level colour names every painted widget
+    reads (BG, ACCENT, …) and the derived tints. Returns the complete palette."""
+    p = full_palette(pal)
+    CURRENT.clear()
+    CURRENT.update(p)
+    g = globals()
+    for k, v in p.items():
+        g[k.upper()] = v
+    g["GREEN"], g["RED"] = p["done"], p["failed"]
+    g["GREEN_TINT"] = _rgb(p["done"])
+    g["ACCENT_RGB"] = _rgb(p["accent"])
+    # finished / failed cards: the panel tinted with the status colour
+    # finished / failed cards: (normal, hover, selected, outline), shaded from the card tint
+    for key, line in (("done", "DONE_CARD"), ("failed", "FAILED_CARD")):
+        c, s = p[key + "_card"], p[key]
+        g[line] = (c, mix(c, s, 0.05), mix(c, s, 0.09), mix(c, s, 0.32))
+    g["BADGE_TODO"] = mix(p["accent_dim"], p["accent"], 0.45)
+    PILLS["accent"] = (mix(p["accent_hi"], p["text"], 0.15), _rgb(p["accent"]))
+    PILLS["neutral"] = (mix(p["text"], p["muted"], 0.4), _rgb(mix(p["text"], p["muted"], 0.55)))
+    return p
+
+
+set_palette()
+
+def build_qss(pal: dict | None = None) -> str:
+    """The app stylesheet for a palette (the current one by default)."""
+    p = full_palette(pal if pal is not None else CURRENT)
+    BG, PANEL, PANEL_HI, CARD, CARD_HI = p["bg"], p["panel"], p["panel_hi"], p["card"], p["card_hi"]
+    CARD_BORDER, CARD_BORDER_HI = p["card_border"], p["card_border_hi"]
+    INPUT, INPUT_HI, BORDER, BORDER_HI = p["input"], p["input_hi"], p["border"], p["border_hi"]
+    TRACK, TEXT, MUTED, FAINT = p["track"], p["text"], p["muted"], p["faint"]
+    ACCENT, ACCENT_HI, ACCENT_DIM, ACCENT_TEXT = p["accent"], p["accent_hi"], p["accent_dim"], p["accent_text"]
+    SELECT, SELECT_BORDER, TAB_BORDER = p["select"], p["select_border"], p["tab_border"]
+    BUTTON, BUTTON_HOVER, BUTTON_PRESSED = p["button"], p["button_hover"], p["button_pressed"]
+    BUTTON_BORDER, BUTTON_BORDER_HOVER, DANGER = p["button_border"], p["button_border_hover"], p["danger_text"]
+    ar, ag, ab = _rgb(ACCENT)
+    fr, fg, fb = _rgb(p["failed"])
+    SPIN_HOVER = mix(INPUT_HI, TEXT, 0.08)
+    SCROLL_HOVER = mix(BORDER_HI, TEXT, 0.15)
+    PRIMARY_DISABLED_TEXT = mix(ACCENT_DIM, ACCENT_TEXT, 0.6)
+    up, down, check = _arrow_images(MUTED, ACCENT_TEXT)
+    return f"""
 * {{ outline: 0; }}
 QWidget {{ background: {BG}; color: {TEXT}; font-size: 10pt; }}
 QMainWindow, QDialog {{ background: {BG}; }}
 QToolTip {{ background: {CARD_HI}; color: {TEXT}; border: 1px solid {BORDER_HI}; padding: 5px 8px; border-radius: {RADIUS}px; }}
 
 QFrame#Panel {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS_PANEL}px; }}
-QFrame#Card, QWidget#Card {{ background: {CARD}; border: 1px solid #3a322c; border-radius: {RADIUS_CARD}px; }}
+QFrame#Card, QWidget#Card {{ background: {CARD}; border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CARD}px; }}
 QFrame#SubCard {{ background: {PANEL_HI}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; }}
 QFrame#TopBar {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS_PANEL}px; }}
 QFrame#PanelHeader {{ background: transparent; border: none; border-bottom: 1px solid {BORDER}; border-radius: 0; }}
@@ -76,31 +189,31 @@ QLabel#Faint {{ color: {FAINT}; }}
 QLabel#Brand {{ font-size: 12pt; font-weight: 700; color: {ACCENT_HI}; letter-spacing: 0.5px; }}
 QLabel#Badge {{ background: {INPUT_HI}; color: {MUTED}; border-radius: 9px; padding: 1px 8px; font-size: 8.5pt; font-weight: 600; }}
 
-QPushButton {{ background: {INPUT_HI}; border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px;
+QPushButton {{ background: {BUTTON}; border: 1px solid {BUTTON_BORDER}; border-radius: {RADIUS}px;
               padding: 6px 14px; color: {TEXT}; }}
-QPushButton:hover {{ background: #3a3633; border-color: #5e544d; }}
-QPushButton:pressed {{ background: #2a2725; }}
+QPushButton:hover {{ background: {BUTTON_HOVER}; border-color: {BUTTON_BORDER_HOVER}; }}
+QPushButton:pressed {{ background: {BUTTON_PRESSED}; }}
 QPushButton:disabled {{ color: {FAINT}; border-color: {BORDER}; background: {PANEL_HI}; }}
 QPushButton#Primary {{ background: {ACCENT}; color: {ACCENT_TEXT}; border: 1px solid {ACCENT}; font-weight: 600; }}
 QPushButton#Primary:hover {{ background: {ACCENT_HI}; border-color: {ACCENT_HI}; }}
-QPushButton#Primary:disabled {{ background: {ACCENT_DIM}; color: #2a1f18; border-color: {ACCENT_DIM}; }}
-QPushButton#Danger {{ color: #f2908a; }}
+QPushButton#Primary:disabled {{ background: {ACCENT_DIM}; color: {PRIMARY_DISABLED_TEXT}; border-color: {ACCENT_DIM}; }}
+QPushButton#Danger {{ color: {DANGER}; }}
 QPushButton#Danger:disabled {{ color: {FAINT}; }}
 QPushButton#Nav {{ background: transparent; border: 1px solid transparent; color: {MUTED};
                    padding: 6px 16px; font-weight: 600; border-radius: {RADIUS}px; }}
 QPushButton#Nav:hover {{ color: {TEXT}; background: {INPUT}; }}
-QPushButton#Nav:checked {{ color: {ACCENT_HI}; background: {CARD}; border-color: #4d3d31; }}
+QPushButton#Nav:checked {{ color: {ACCENT_HI}; background: {CARD}; border-color: {TAB_BORDER}; }}
 QPushButton#AddCard {{ background: transparent; border: 2px dashed {BORDER_HI}; border-radius: {RADIUS_CARD}px;
                        color: {MUTED}; font-weight: 600; text-align: center; }}
-QPushButton#AddCard:hover {{ border-color: {ACCENT}; color: {ACCENT_HI}; background: rgba(200,146,95,0.06); }}
+QPushButton#AddCard:hover {{ border-color: {ACCENT}; color: {ACCENT_HI}; background: rgba({ar},{ag},{ab},0.06); }}
 QPushButton#AddCard:disabled {{ color: {FAINT}; border-color: {BORDER}; }}
 QPushButton#Remove {{ background: transparent; border: 1px solid transparent; color: {FAINT};
                       padding: 0; min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px;
                       border-radius: 11px; font-size: 12pt; }}
-QPushButton#Remove:hover {{ color: #f2908a; background: rgba(230,96,90,0.15); }}
+QPushButton#Remove:hover {{ color: {DANGER}; background: rgba({fr},{fg},{fb},0.15); }}
 QPushButton#IconBtn {{ background: transparent; border: 1px solid transparent; padding: 0;
                        min-width: 24px; max-width: 24px; min-height: 22px; max-height: 22px; border-radius: {RADIUS}px; }}
-QPushButton#IconBtn:hover {{ background: rgba(200,146,95,0.16); border-color: rgba(200,146,95,0.5); }}
+QPushButton#IconBtn:hover {{ background: rgba({ar},{ag},{ab},0.16); border-color: rgba({ar},{ag},{ab},0.5); }}
 QFrame#Editor {{ background: {CARD_HI}; border: 1px solid {SELECT_BORDER}; border-radius: {RADIUS_CARD}px; }}
 QPushButton#Flat {{ background: transparent; border: 1px solid transparent; color: {MUTED}; padding: 4px 10px; }}
 QPushButton#Flat:hover {{ color: {TEXT}; background: {INPUT}; border-color: {BORDER_HI}; }}
@@ -118,7 +231,7 @@ QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSp
 QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-position: top right; border-top-right-radius: {RADIUS}px; }}
 QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-position: bottom right; border-bottom-right-radius: {RADIUS}px; }}
 QSpinBox::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::up-button:hover,
-QDoubleSpinBox::down-button:hover {{ background: #403b37; }}
+QDoubleSpinBox::down-button:hover {{ background: {SPIN_HOVER}; }}
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url(@ARROW_UP@); width: 8px; height: 5px; }}
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QComboBox::down-arrow {{ image: url(@ARROW_DOWN@); width: 8px; height: 5px; }}
 QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled {{ image: none; }}
@@ -133,8 +246,8 @@ QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; im
 
 /* Lists hold cards: every row is its own rounded brown-grey card on the grey panel. */
 QListWidget {{ background: transparent; border: none; padding: 0; }}
-QListWidget::item {{ background: {CARD}; border: 1px solid #3a322c; border-radius: {RADIUS_CARD}px; margin: 3px 2px; }}
-QListWidget::item:hover {{ background: {CARD_HI}; border-color: #4a3f37; }}
+QListWidget::item {{ background: {CARD}; border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CARD}px; margin: 3px 2px; }}
+QListWidget::item:hover {{ background: {CARD_HI}; border-color: {CARD_BORDER_HI}; }}
 QListWidget::item:selected {{ background: {SELECT}; border: 1px solid {SELECT_BORDER}; color: {TEXT}; }}
 QListWidget#Plain {{ background: {INPUT}; border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px; padding: 4px; }}
 QListWidget#Plain::item {{ background: transparent; border: 1px solid transparent; border-radius: {RADIUS - 1}px;
@@ -155,7 +268,7 @@ QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: {BORDER_HI}; border-radius: 4px; min-height: 30px; }}
-QScrollBar::handle:vertical:hover {{ background: #6a5d54; }}
+QScrollBar::handle:vertical:hover {{ background: {SCROLL_HOVER}; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
 QScrollBar::handle:horizontal {{ background: {BORDER_HI}; border-radius: 4px; min-width: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
@@ -170,9 +283,9 @@ QTabWidget#Cards > QStackedWidget, QTabWidget#Cards > QStackedWidget > QWidget {
 QTabBar {{ qproperty-drawBase: 0; background: transparent; }}
 QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 6px 16px; margin: 6px 2px 6px 0;
                border: 1px solid transparent; border-radius: {RADIUS}px; }}
-QTabBar::tab:selected {{ color: {ACCENT_HI}; background: {CARD}; border-color: #4d3d31; }}
+QTabBar::tab:selected {{ color: {ACCENT_HI}; background: {CARD}; border-color: {TAB_BORDER}; }}
 QTabBar::tab:hover:!selected {{ color: {TEXT}; background: {INPUT}; }}
-QGroupBox {{ border: 1px solid #3a322c; border-radius: {RADIUS_CARD}px; margin-top: 16px; padding-top: 8px; background: {CARD}; }}
+QGroupBox {{ border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CARD}px; margin-top: 16px; padding-top: 8px; background: {CARD}; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {MUTED}; }}
 QSplitter::handle {{ background: transparent; }}
 QMessageBox, QInputDialog, QProgressDialog {{ background: {PANEL}; }}
@@ -182,17 +295,18 @@ QMenu::item:selected {{ background: {SELECT}; }}
 QSlider::groove:horizontal {{ height: 4px; background: {BORDER_HI}; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: {ACCENT_HI}; width: 14px; margin: -6px 0; border-radius: 7px; }}
-"""
+""".replace("@ARROW_UP@", up).replace("@ARROW_DOWN@", down).replace("@CHECK@", check)
 
 
-def _arrow_images() -> tuple[str, str, str]:
+def _arrow_images(muted: str | None = None, accent_text: str | None = None) -> tuple[str, str, str]:
     """Render the small caret images used by combo boxes and spin boxes (QSS can't draw them)."""
     folder = Path(tempfile.gettempdir()) / "v4c_movie_master_theme"
     folder.mkdir(exist_ok=True)
     paths = []
-    for name, pts, size, col in (("up", [(1, 9), (8, 2), (15, 9)], (16, 10), MUTED),
-                                 ("down", [(1, 1), (8, 8), (15, 1)], (16, 10), MUTED),
-                                 ("check", [(5, 14), (11, 20), (23, 7)], (28, 28), ACCENT_TEXT)):
+    muted, accent_text = muted or MUTED, accent_text or ACCENT_TEXT
+    for name, pts, size, col in (("up", [(1, 9), (8, 2), (15, 9)], (16, 10), muted),
+                                 ("down", [(1, 1), (8, 8), (15, 1)], (16, 10), muted),
+                                 ("check", [(5, 14), (11, 20), (23, 7)], (28, 28), accent_text)):
         img = QImage(size[0], size[1], QImage.Format.Format_ARGB32)
         img.fill(Qt.GlobalColor.transparent)
         p = QPainter(img)
@@ -201,7 +315,7 @@ def _arrow_images() -> tuple[str, str, str]:
                       Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         p.drawPolyline(QPolygonF([QPointF(x, y) for x, y in pts]))
         p.end()
-        path = folder / f"{name}.png"
+        path = folder / f"{name}_{QColor(col).name().lstrip('#')}.png"
         img.save(str(path))
         paths.append(path.as_posix())
     return paths[0], paths[1], paths[2]
@@ -238,7 +352,11 @@ class _InputPolisher(QObject):
         return False
 
 
-def apply(app: QApplication) -> None:
+def apply(app: QApplication, pal: dict | None = None) -> None:
+    """Style the app with ``pal`` (default: the current palette). Can be called again to switch
+    themes; widgets that bake colours in when they're built pick it up when they're rebuilt."""
+    if pal is not None:
+        set_palette(pal)
     app.setStyle("Fusion")
     pal = QPalette()
     for role, col in ((QPalette.ColorRole.Window, BG), (QPalette.ColorRole.Base, PANEL),
@@ -253,10 +371,10 @@ def apply(app: QApplication) -> None:
     f = QFont("Segoe UI")
     f.setPointSizeF(9.5)
     app.setFont(f)
-    app._input_polisher = _InputPolisher(app)
-    app.installEventFilter(app._input_polisher)
-    up, down, check = _arrow_images()
-    app.setStyleSheet(QSS.replace("@ARROW_UP@", up).replace("@ARROW_DOWN@", down).replace("@CHECK@", check))
+    if getattr(app, "_input_polisher", None) is None:
+        app._input_polisher = _InputPolisher(app)
+        app.installEventFilter(app._input_polisher)
+    app.setStyleSheet(build_qss())
 
 
 class Pill(QLabel):
@@ -666,16 +784,14 @@ class CardRow(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self.failed:
-            bg = "#3d2826" if self.selected else ("#362423" if self._hover else "#2e201f")
-            border, bw = (RED, 2) if self.selected else ("#6e3f3a", 1)
-        elif self.done:
-            bg = "#2c3a2a" if self.selected else ("#28332a" if self._hover else "#232c24")
-            border, bw = (GREEN, 2) if self.selected else ("#4c6644", 1)
+        if self.failed or self.done:
+            base, hover, sel, line = FAILED_CARD if self.failed else DONE_CARD
+            bg = sel if self.selected else (hover if self._hover else base)
+            border, bw = ((RED if self.failed else GREEN), 2) if self.selected else (line, 1)
         elif self.selected:
             bg, border, bw = SELECT, SELECT_BORDER, 2
         else:
-            bg, border, bw = (CARD_HI, "#4a3f37", 1) if self._hover else (CARD, "#3a322c", 1)
+            bg, border, bw = (CARD_HI, CARD_BORDER_HI, 1) if self._hover else (CARD, CARD_BORDER, 1)
         p.setPen(QPen(QColor(border), bw))
         p.setBrush(QColor(bg))
         inset = bw / 2
@@ -904,7 +1020,7 @@ class TabBadge(QWidget):
             # the circle, filling clockwise from 12 o'clock with the overall progress
             ir = QRectF(c.x() - inner, c.y() - inner, inner * 2, inner * 2)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#8c6c4f"))       # still to do: muted caramel, light enough for the cut-out number
+            p.setBrush(QColor(BADGE_TODO))      # still to do: muted accent, light enough for the cut-out number
             p.drawEllipse(ir)
             if self.progress > 0:
                 p.setBrush(QColor(ACCENT_HI))
@@ -936,7 +1052,7 @@ class TabBadge(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(col)
         p.drawEllipse(c, r, r)
-        ink = QColor("#17130f")
+        ink = QColor(BG)
         ink.setAlphaF(min(1.0, t * 1.4))
         w = max(1.8, s / 10)
         p.setPen(QPen(ink, w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
