@@ -66,6 +66,10 @@ QPushButton#Primary:hover {{ background: {ACCENT_HI}; border-color: {ACCENT_HI};
 QPushButton#Primary:disabled {{ background: #5a4433; color: #2a1f18; border-color: #5a4433; }}
 QPushButton#Danger {{ color: #f2908a; }}
 QPushButton#Danger:disabled {{ color: {FAINT}; }}
+QPushButton#Nav {{ background: transparent; border: 1px solid transparent; color: {MUTED};
+                   padding: 5px 14px; font-weight: 600; border-radius: {RADIUS}px; }}
+QPushButton#Nav:hover {{ color: {TEXT}; background: {CARD}; }}
+QPushButton#Nav:checked {{ color: {ACCENT_HI}; background: {SELECT}; border-color: #5a4232; }}
 QPushButton#Flat {{ background: transparent; border: 1px solid transparent; color: {MUTED}; padding: 4px 8px; }}
 QPushButton#Flat:hover {{ color: {TEXT}; border-color: {BORDER_HI}; }}
 

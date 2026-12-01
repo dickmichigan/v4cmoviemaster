@@ -71,7 +71,7 @@ def install(dest_bin: str | Path, on_progress: Callable[[float], None] | None = 
     """
     dest_bin = Path(dest_bin)
     url = url or pick_download_url(log)
-    log(f"Downloading {url.rsplit('/', 1)[-1]} …")
+    log(f"Downloading {url.rsplit('/', 1)[-1]} ...")
     with tempfile.TemporaryDirectory(prefix="v4c_ffmpeg_") as tmp:
         zpath = Path(tmp) / "ffmpeg.zip"
         try:

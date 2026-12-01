@@ -1,24 +1,20 @@
-"""The per-movie job: probe -> metadata -> encode x2 -> subtitles -> upload -> manifest."""
+"""The per-movie encode job: probe -> metadata -> encode x2 -> subtitles -> package folder.
+
+Uploading is a separate step (library.upload_package), started from the Library tab.
+"""
 
 from __future__ import annotations
 
-import json
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
 from . import bitmap_subs as bs
 from . import encoding as enc
 from . import ffmpeg_tools as ff
+from . import library as lib
 from . import metadata as md
-from .bunny import BunnyStorage
 from .analysis import analyze_file, effective_versions, lookup_metadata
-from .config import load_template_text
-from .manifest import render_manifest
-
-MIME = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mkv": "video/x-matroska",
-        ".mov": "video/quicktime", ".vtt": "text/vtt", ".json": "application/json"}
 
 
 class Job:
@@ -65,7 +61,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     versions = effective_versions(settings, job.preset_name, job.overrides)
 
     # Weights of each stage in the overall progress bar.
-    W_PROBE, W_ENC, W_SUBS, W_UP = 0.02, 0.68, 0.05, 0.25
+    W_PROBE, W_ENC, W_SUBS = 0.02, 0.90, 0.07
 
     def overall(base: float, span: float):
         return lambda p: rep.stage(job.status, base + span * p)
@@ -104,6 +100,9 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
                                .replace("()", "").strip())
     work = Path(settings.get("output_dir") or src.parent) / folder_name
     work.mkdir(parents=True, exist_ok=True)
+    # Re-encoding: drop the old package.json first, so a cancelled or failed run never
+    # leaves a package that looks finished but points at half-written files.
+    (work / lib.PACKAGE_FILE).unlink(missing_ok=True)
     rep.log(f"Working folder: {work}")
     o = job.overrides or {}
     rep.log(f"Adjustments: video {', '.join(str(v['video_bitrate_kbps']) + 'k' for v in versions)}, "
@@ -121,11 +120,9 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
                                    "label": v.get("label", "")}))
         dst = work / f"{fname}.mp4"
         plan = enc.plan_version(srcinfo, v, has_zscale)
-        mode = (f"video {'COPY' if plan.copy_video else 'ENCODE'} + "
-                f"audio {'none' if srcinfo.a_index is None else 'COPY' if plan.copy_audio else 'ENCODE'}")
-        rep.log(f"{v.get('label')}: {mode} -> {dst.name} {plan.width}x{plan.height} "
-                f"{float(srcinfo.fps):.3f} fps CFR, projected {plan.projected_kbps:.0f} kbps "
-                f"= {plan.projected_gib:.2f} GiB (threshold {v.get('max_total_kbps')} kbps)")
+        rep.log(f"{v.get('label')}: encode -> {dst.name} {plan.width}x{plan.height} "
+                f"{float(srcinfo.fps):.3f} fps CFR, {plan.video_kbps:.0f}k video + "
+                f"{plan.audio_kbps:.0f}k AAC, projected {plan.projected_gib:.2f} GiB")
         for r in plan.reasons:
             rep.log("  " + r)
         passlog = work / f".{fname}-2pass"
@@ -151,8 +148,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         kbps = size * 8 / duration / 1000 if duration else 0
         outputs.append({"label": v.get("label", ""), "path": dst, "width": ov.get("width"),
                         "height": ov.get("height"), "size_bytes": size, "bitrate_kbps": round(kbps),
-                        "video_mode": "copy" if plan.copy_video else "encode",
-                        "audio_mode": "copy" if plan.copy_audio else "encode"})
+                        "fps": ov.get("r_frame_rate"), "audio_channels": oa.get("channels")})
         rep.log(f"  done: {size / 2**30:.2f} GiB, {kbps:.0f} kbps average, "
                 f"{ov.get('width')}x{ov.get('height')} {ov.get('profile', '')} {ov.get('r_frame_rate')} fps")
 
@@ -235,73 +231,28 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
             except ff.FFmpegError as e:
                 rep.log(f"WARNING: sidecar subtitle {s['path']} failed: {e}")
 
-    # 5. Upload -----------------------------------------------------------
-    bunny = BunnyStorage(settings)
-    remote_folder = "/".join(p for p in (settings.get("bunny_base_path", "").strip("/"), folder_name) if p)
-    files = [o["path"] for o in outputs] + [s["path"] for s in subs]
-    total = sum(f.stat().st_size for f in files) or 1
-    done = 0
-    base_up = W_PROBE + W_ENC + W_SUBS
-    for f in files:
-        if cancel.is_set():
-            raise ff.Cancelled()
-        job.status = f"Uploading {f.name}"
-        size = f.stat().st_size
-        start = done
-
-        def prog(p, start=start, size=size):
-            rep.stage(job.status, base_up + W_UP * 0.97 * (start + p * size) / total)
-
-        url = bunny.upload_file(str(f), f"{remote_folder}/{f.name}", prog, cancel,
-                                MIME.get(f.suffix.lower(), "application/octet-stream"))
-        done += size
-        for item in outputs + subs:
-            if item["path"] == f:
-                item["url"] = url
-        rep.log(f"Uploaded -> {url}")
-
-    # 6. Manifest ---------------------------------------------------------
-    job.status = "Manifest"
-    rep.stage("Manifest", base_up + W_UP * 0.98)
-    manifest_name = settings.get("manifest_filename", "movie.json") or "movie.json"
-    manifest_name = _fmt(manifest_name, names)
-    manifest_remote = f"{remote_folder}/{manifest_name}"
-    videos = [{"label": o["label"], "url": o["url"], "filename": o["path"].name,
-               "size_bytes": o["size_bytes"], "width": o["width"], "height": o["height"],
-               "bitrate_kbps": o["bitrate_kbps"]} for o in outputs]
-    subtitles = [{"language": s["language"], "label": s["label"], "url": s["url"],
-                  "filename": s["path"].name, "default": s.get("default", False),
-                  "forced": s.get("forced", False)} for s in subs]
-    values = {
-        **meta,
-        "slug": slug,
-        "source_filename": src.name,
-        "runtime_seconds": round(duration, 3),
-        "runtime_minutes": int(round(duration / 60)),
-        "runtime_hms": ff.format_hms(duration),
-        "videos": videos,
-        "subtitles": subtitles,
-        "subtitle_urls": [s["url"] for s in subtitles],
-        "remote_folder": remote_folder,
-        "folder_url": bunny.public_url(remote_folder) + "/",
-        "manifest_url": bunny.public_url(manifest_remote),
-        "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
-    }
-    for i, v in enumerate(videos, start=1):
-        for k, val in v.items():
-            values[f"video_{i}_{'size' if k == 'size_bytes' else k}"] = val
-    manifest = render_manifest(load_template_text(), values)
-    manifest_path = work / manifest_name
-    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-    bunny.upload_file(str(manifest_path), manifest_remote, None, cancel, "application/json")
-    rep.log(f"Manifest -> {values['manifest_url']}")
-
-    if settings.get("delete_local_after_upload"):
-        for f in files:
-            f.unlink(missing_ok=True)
-        rep.log("Deleted local encoded files (manifest kept).")
-
+    # 5. Package --------------------------------------------------------
+    job.status = "Packaging"
+    rep.stage("Packaging", 0.99)
+    data = lib.new_package_data(
+        folder=folder_name,
+        slug=slug,
+        names=names,
+        metadata={k: v for k, v in meta.items()},
+        runtime_seconds=round(duration, 3),
+        runtime_hms=ff.format_hms(duration),
+        source={"path": str(src), "filename": src.name,
+                "summary": enc.describe_source(srcinfo).split(" | frame timing")[0]},
+        preset=job.preset_name,
+        adjustments=dict(job.overrides or {}),
+        videos=[{**{k: v for k, v in o.items() if k != "path"}, "filename": o["path"].name}
+                for o in outputs],
+        subtitles=[{"language": s["language"], "label": s.get("label", ""), "filename": s["path"].name,
+                    "default": bool(s.get("default")), "forced": bool(s.get("forced")),
+                    "sdh": bool(s.get("sdh")), "origin": s.get("codec", "")} for s in subs],
+    )
+    lib.write_package(work, data)
+    rep.log(f"Package ready: {work} ({len(outputs)} videos, {len(subs)} subtitles). "
+            f"Upload it from the Library tab.")
     rep.stage("Done", 1.0)
-    return {"manifest_url": values["manifest_url"], "manifest_path": str(manifest_path),
-            "folder": str(work), "title": meta["title"], "year": meta["year"]}
-
+    return {"folder": str(work), "title": meta["title"], "year": meta["year"]}

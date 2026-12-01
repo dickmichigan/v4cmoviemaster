@@ -1,21 +1,28 @@
 # V4C Movie Master
 
-A Windows desktop app: drop in a movie file and it will
+A Windows desktop app that works in two halves.
+
+**Encode** (drop movies in, review, start the queue). For each movie it will
 
 1. **Probe** the file with ffprobe and read the exact runtime.
 2. **Look up metadata** (title, year, IMDb/TMDb IDs, overview, genres, cast, poster…) from
    **TMDb** (the source Plex's movie agent uses) or **OMDb** (IMDb data). It searches using the
    title and year it parses from the filename (`The.Matrix.1999.1080p.BluRay.x264.mkv` → *The Matrix*, 1999).
 3. **Make two versions** (default: 1080p and 720p), following the [output rules](#output-rules):
-   **.mp4, H.264, constant frame rate, AAC**. Video is encoded in two passes at a target bitrate, and
-   source streams that already follow the rules are copied without re-encoding.
+   **.mp4, H.264, constant frame rate, AAC**. Every movie is fully re-encoded (video in two passes
+   at a target bitrate), so results are consistent.
 4. **Extract subtitles** and convert them to **.vtt**. Text tracks (SRT/ASS/mov_text) are converted
    directly. **Picture subtitles** (Blu-ray PGS / `.sup`, DVD VobSub / `.idx`+`.sub`) are converted
    with OCR. Files next to the movie (`Movie.en.srt`, `Movie.sup`, `Movie.idx`) are included too. Cue
    times line up with the first video frame.
-5. **Upload** both videos and all `.vtt` files to a **bunny.net Storage Zone**.
-6. **Build a JSON manifest** containing every CDN link, the title, the runtime and the metadata, and
-   upload it to the **same folder**.
+5. **Save a package**: one folder per movie holding the videos, the `.vtt` files and a
+   `package.json` with all of the movie's metadata.
+
+**Library** (upload when you're ready). Select encoded packages and upload them:
+
+6. **Upload** both videos and all `.vtt` files to a **bunny.net Storage Zone**.
+7. **Build a JSON manifest** containing every CDN link, the title, the runtime and the metadata, and
+   upload it to the **same folder**. The Library also lists what's already on the server.
 
 ```
 https://yourzone.b-cdn.net/movies/the-matrix-1999/
@@ -73,7 +80,7 @@ You can also drag movie files onto the `.exe` icon to queue them.
 | Tab | What to fill in |
 |---|---|
 | **General** | ffmpeg/ffprobe paths (blank = auto-detect), local output folder, auto-start, subtitle options |
-| **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate, two-pass, and the **copy threshold**. The tab shows live size estimates. The active preset is chosen on the main window. |
+| **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. The active preset is chosen on the main window. |
 | **Metadata** | Provider plus API key. TMDb: free at themoviedb.org → Settings → API (a v3 key or a v4 token both work). OMDb: free at omdbapi.com. |
 | **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder and naming templates. *Test connection* checks the credentials. |
 | **JSON manifest** | The manifest template (see below). *Validate / preview* renders it with sample values. |
@@ -84,29 +91,22 @@ Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifes
 ## Output rules
 
 Every video file is **.mp4 + H.264 (8-bit 4:2:0, High profile, square pixels) at a constant frame rate +
-AAC**. Before encoding, the app checks the source:
+AAC**. Video and audio are **always re-encoded**, even when the source is already H.264/AAC. While
+encoding, the app also handles these cases:
 
-* **Copied** (no quality loss, takes seconds): an H.264 8-bit 4:2:0 video that is constant frame rate,
-  progressive, not HDR, has square pixels, and fits the version's max resolution. An AAC audio track
-  with no more channels than the version allows.
-* **Re-encoded**: anything else, e.g. HEVC/VC-1/MPEG-2, 10-bit, variable frame rate, interlaced
-  (deinterlaced with bwdif), HDR (tone-mapped to SDR), anamorphic DVD (scaled to square pixels),
-  too large, DTS/AC3/TrueHD audio, or 5.1 when the version is set to stereo.
-* **Copy threshold**: even when a stream could be copied, it only is if the projected average bitrate
-  (video + audio) stays at or under the threshold. The planner tries, in order: copy both → copy video +
-  encode audio → encode video + copy audio → encode both. The log explains every decision.
-* Frame rate is detected from the real frame timestamps, not just the container header. A VFR
-  source is converted to its dominant frame rate (e.g. a 24/30 fps mix becomes 30 fps CFR). A copied
-  MKV stream's millisecond-rounded timestamps are snapped to an exact frame grid, so the MP4 is
-  strictly CFR.
+* **Variable frame rate**: detected from the real frame timestamps, not just the container header, and
+  converted to the dominant frame rate (e.g. a 24/30 fps mix becomes 30 fps CFR).
+* **Interlaced** sources are deinterlaced (bwdif). **HDR** is tone-mapped to SDR. **Anamorphic DVD**
+  video is scaled to square pixels.
+* **Audio**: DTS/AC3/TrueHD/etc. become AAC. Channels follow the movie's *Audio channels* setting
+  (never upmixed), with optional DRC and volume boost.
 
-Default thresholds. The threshold is a bitrate, so it scales with runtime. Sizes are in GiB, which is
-what Windows Explorer shows as "GB":
+Default targets. Sizes are in GiB, which is what Windows Explorer shows as "GB":
 
-| Version | Encode target | ≈ size, 2 h movie | Copy threshold | ≈ size, 2 h movie |
-|---|---|---|---|---|
-| 1080p (1920×1080) | 3200k video + 192k AAC, two-pass | 2.84 GiB | 3800 kbps | 3.19 GiB (+12%) |
-| 720p (1280×720) | 1600k video + 128k AAC, two-pass | 1.45 GiB | 1950 kbps | 1.63 GiB (+13%) |
+| Version | Target | ≈ size, 2 h movie |
+|---|---|---|
+| 1080p (1920×1080) | 3200k video + 192k AAC, two-pass | 2.84 GiB |
+| 720p (1280×720) | 1600k video + 128k AAC, two-pass | 1.45 GiB |
 
 ## Picture subtitles (OCR)
 
@@ -122,20 +122,23 @@ recordings) aren't supported.
 
 ## Using it
 
-The window has two halves: the **queue** on the left and the **preview** of the selected movie on
-the right.
+Switch between the two pages with **Encode** and **Library** in the top bar. The Library button shows
+how many encoded movies are waiting to be uploaded.
+
+### Encode
+
+The **queue** is on the left and the **preview** of the selected movie is on the right.
 
 * **Add movies** by dropping files or whole folders **anywhere on the window**, or with *Add files…*.
   Each file is analyzed in the background: streams, real frame timing, audio bitrate, subtitles and
   the metadata match.
 * **Preview** (right side). Select a queued movie to see, before anything runs:
-  * the source, and for each output version whether video and audio are **copied** or **encoded**
-    (resolution, bitrate, frame rate, deinterlace, HDR→SDR, projected size), as colour-coded tags
+  * the source, and what each output version will be (resolution, bitrate, frame rate, deinterlace,
+    HDR→SDR, projected size), as colour-coded tags
   * the audio track picked, downmix, DRC and volume
   * every subtitle track and how it becomes VTT (direct or OCR)
   * **warnings**, e.g. variable frame rate, the source being smaller than the target, both versions
-    coming out the same size, an OCR language not installed, missing Bunny.net settings, or a metadata
-    match failing
+    coming out the same size, an OCR language not installed, or a metadata match failing
 * **Adjustments** (per movie). Change the preset, each version's video bitrate, the audio channel
   layout (*Stereo*, *Mono*, *5.1*, or *Source up to 5.1*; it never upmixes), **volume boost** (dB) and
   **DRC** (on by default, ratio **6:1**). The preview updates instantly. *Apply to all queued* copies
@@ -146,14 +149,48 @@ the right.
   cancelled jobs back to *Ready*.
 * The **Log** tab shows the full log for the selected movie. Double-click a finished movie to open its
   output folder.
+* Finished movies go to the **Library**. Nothing is uploaded at this stage.
+
+### Library
+
+* **Encoded on this PC** (left) lists every package in the output folder: title, runtime, each
+  version's size and the subtitle count, plus a status: *Ready to upload*, *Uploaded \<date\>*,
+  *Gone from server* (uploaded once, but the folder has since disappeared from the server),
+  *On server (not from here)*, or *Files missing*.
+* **Upload selected** or **Upload all new** sends packages to Bunny.net one after another, with
+  progress on each row. **Stop** cancels. When a folder already exists on the server, you're asked
+  before it's overwritten.
+* **On the server** (right) lists the movie folders on the storage zone: title (from its manifest),
+  file and video/subtitle counts, size, and last change. The server is checked **only** when you
+  press **Refresh** and after each package finishes uploading. *Copy manifest URL* / *Open manifest*
+  act on the selected movie.
+* *Show files* opens a package's folder. *Delete…* removes packages from this PC only, never from
+  the server. *Rescan* re-reads the output folder.
+
+### Movie folders (packages)
+
+Everything about a movie lives in its folder in the output directory:
+
+```
+<output folder>/the-matrix-1999/
+    package.json                  ← title, year, IMDb/TMDb IDs, overview, genres, cast, poster,
+                                    runtime, source file, preset + adjustments, each video's size /
+                                    resolution / bitrate, subtitle list, and upload status + URLs
+    the-matrix-1999-1080p.mp4
+    the-matrix-1999-720p.mp4
+    the-matrix-1999.eng.vtt
+    movie.json                    ← the manifest, written when the movie is uploaded
+```
+
+`package.json` is written only after an encode finishes successfully, so a cancelled or failed encode
+never shows up as ready to upload. Re-encoding the same movie replaces its package.
 
 ### DRC and volume
 
 DRC is a compressor: above −24 dBFS, every *N* dB of input becomes 1 dB of output, and part of the
 reduction is won back as make-up gain. Quiet dialogue comes up and loud effects come down, which suits
 TV speakers and late-night viewing. A volume boost is applied after DRC, and a limiter at −0.3 dBFS
-prevents clipping. Either setting forces the audio to be re-encoded, even when the source is already
-AAC. Set DRC to *Off* and the boost to 0 dB to allow copying AAC audio untouched.
+prevents clipping.
 
 ## The JSON manifest
 
@@ -185,6 +222,7 @@ where your own parameters go. Tokens:
 * If a movie has several audio tracks, the app uses the track matching *Preferred audio language*
   (Settings → General), otherwise the file's default track.
 * Local copies are kept in the output folder unless *Delete local encoded files after upload* is ticked.
+  In that case `package.json` and the manifest stay, so the movie still appears in the Library.
 
 ## Project layout
 
@@ -192,8 +230,10 @@ where your own parameters go. Tokens:
 app.py                      entry point
 moviemaster/gui.py          main window, drop zone, queue, worker thread
 moviemaster/settings_dialog.py
-moviemaster/pipeline.py     probe → metadata → encode ×2 → subtitles → upload → manifest
-moviemaster/encoding.py     output rules: source analysis, copy-vs-encode planning, ffmpeg commands
+moviemaster/pipeline.py     probe → metadata → encode ×2 → subtitles → package folder
+moviemaster/encoding.py     output rules: source analysis, encode planning, ffmpeg commands
+moviemaster/library.py      packages (package.json), upload + manifest, server listing
+moviemaster/library_view.py Library tab
 moviemaster/bitmap_subs.py  PGS / VobSub decoding + Tesseract OCR → VTT
 moviemaster/ffmpeg_tools.py ffmpeg/ffprobe wrappers (progress, cancel, subtitles)
 moviemaster/ffmpeg_setup.py downloads/installs the Windows ffmpeg build (build, CI and in-app)

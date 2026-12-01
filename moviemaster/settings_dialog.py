@@ -188,9 +188,8 @@ class SettingsDialog(QDialog):
 
         right = QVBoxLayout()
         help_ = QLabel(
-            "Every output is <b>.mp4 · H.264 · constant frame rate · AAC</b>. A source stream that already "
-            "follows those rules is <b>copied</b> instead of re-encoded, if the projected size stays under "
-            "the copy threshold. Otherwise it is encoded at the target bitrate.")
+            "Every output is <b>.mp4 · H.264 · constant frame rate · AAC</b>. Video and audio are always "
+            "re-encoded at the bitrates below, even when the source already matches.")
         help_.setWordWrap(True)
         right.addWidget(help_)
         self.v_edits = []
@@ -204,18 +203,15 @@ class SettingsDialog(QDialog):
                 "video_bitrate_kbps": _spin(100, 100000, 100, " kbps"),
                 "audio_bitrate_kbps": _spin(32, 640, 16, " kbps"),
                 "audio_channels": _spin(1, 8, 1, " ch"),
-                "allow_copy": QCheckBox("Copy streams that already follow the rules"),
-                "max_total_kbps": _spin(100, 100000, 50, " kbps"),
                 "extra_video_args": QLineEdit(),
-                "_target": QLabel(), "_limit": QLabel(),
+                "_target": QLabel(),
             }
             e["encoder"].addItem("x264 (CPU, best quality)", "libx264")
             e["encoder"].addItem("NVENC (NVIDIA GPU, fast)", "h264_nvenc")
             e["x264_preset"].addItems(["ultrafast", "superfast", "veryfast", "faster", "fast",
                                        "medium", "slow", "slower", "veryslow"])
             e["extra_video_args"].setPlaceholderText("optional, e.g. -tune film")
-            for lbl in ("_target", "_limit"):
-                e[lbl].setStyleSheet("color: #a08c7d")
+            e["_target"].setStyleSheet("color: #a08c7d")
             res = QHBoxLayout()
             res.addWidget(e["max_width"])
             res.addWidget(QLabel("×"))
@@ -248,15 +244,9 @@ class SettingsDialog(QDialog):
             r += 1
             g.addWidget(e["_target"], r, 1, 1, 3)
             r += 1
-            g.addWidget(QLabel("Copy threshold:"), r, 0)
-            g.addWidget(e["max_total_kbps"], r, 1)
-            g.addWidget(e["allow_copy"], r, 2, 1, 2)
-            r += 1
-            g.addWidget(e["_limit"], r, 1, 1, 3)
-            r += 1
             g.addWidget(QLabel("Extra x264/NVENC args:"), r, 0)
             g.addWidget(e["extra_video_args"], r, 1, 1, 3)
-            for k in ("video_bitrate_kbps", "audio_bitrate_kbps", "max_total_kbps"):
+            for k in ("video_bitrate_kbps", "audio_bitrate_kbps"):
                 e[k].valueChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
             e["encoder"].currentIndexChanged.connect(
                 lambda _=0, e=e: e["x264_preset"].setEnabled(e["encoder"].currentData() == "libx264"))
@@ -272,10 +262,7 @@ class SettingsDialog(QDialog):
         def size(kbps):
             return f"{kbps_to_gib(kbps, 3600):.2f} GiB/hour · {kbps_to_gib(kbps, 7200):.2f} GiB per 2 h movie"
         target = e["video_bitrate_kbps"].value() + e["audio_bitrate_kbps"].value()
-        limit = e["max_total_kbps"].value()
         e["_target"].setText(f"Encoded size: {target} kbps total = {size(target)}")
-        headroom = (limit / target - 1) * 100 if target else 0
-        e["_limit"].setText(f"Copy if projected ≤ {limit} kbps = {size(limit)}  ({headroom:+.0f}% vs. encode target)")
 
     def _refresh_preset_list(self, select_name=None):
         self._current_preset = -1
@@ -304,8 +291,6 @@ class SettingsDialog(QDialog):
                     "video_bitrate_kbps": e["video_bitrate_kbps"].value(),
                     "audio_bitrate_kbps": e["audio_bitrate_kbps"].value(),
                     "audio_channels": e["audio_channels"].value(),
-                    "allow_copy": e["allow_copy"].isChecked(),
-                    "max_total_kbps": e["max_total_kbps"].value(),
                     "extra_video_args": e["extra_video_args"].text().strip(),
                 })
             self.presets[i]["versions"] = versions
@@ -329,8 +314,6 @@ class SettingsDialog(QDialog):
             e["video_bitrate_kbps"].setValue(int(v["video_bitrate_kbps"]))
             e["audio_bitrate_kbps"].setValue(int(v["audio_bitrate_kbps"]))
             e["audio_channels"].setValue(int(v["audio_channels"]))
-            e["allow_copy"].setChecked(bool(v["allow_copy"]))
-            e["max_total_kbps"].setValue(int(v["max_total_kbps"]))
             e["extra_video_args"].setText(v.get("extra_video_args", ""))
             self._update_size_labels(e)
 

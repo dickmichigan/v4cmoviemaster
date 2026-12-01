@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import threading
-from typing import Callable
+from typing import Callable, Optional
 from urllib.parse import quote
 
 import requests
@@ -103,6 +103,37 @@ class BunnyStorage:
         if r.status_code not in (200, 201):
             raise BunnyError(f"Upload of {os.path.basename(local)} failed: HTTP {r.status_code} {r.text[:300]}")
         return self.public_url(remote_path)
+
+    def list_dir(self, remote_path: str = "") -> list[dict]:
+        """Directory listing: [{ObjectName, IsDirectory, Length, LastChanged, ...}]. [] if missing."""
+        url = self.storage_url(remote_path).rstrip("/") + "/"
+        try:
+            r = requests.get(url, headers={"AccessKey": self.password, "Accept": "application/json"},
+                             timeout=30)
+        except requests.RequestException as e:
+            raise BunnyError(f"Couldn't list '{remote_path or '/'}': {e}") from e
+        if r.status_code == 404:
+            return []
+        if r.status_code == 401:
+            raise BunnyError("Unauthorized - check the storage zone name, password and region.")
+        if r.status_code != 200:
+            raise BunnyError(f"Listing '{remote_path or '/'}' failed: HTTP {r.status_code} {r.text[:200]}")
+        data = r.json()
+        return data if isinstance(data, list) else []
+
+    def get_bytes(self, remote_path: str, max_bytes: int = 5_000_000) -> Optional[bytes]:
+        """Download a small file (e.g. a manifest). None if it doesn't exist."""
+        try:
+            r = requests.get(self.storage_url(remote_path), headers={"AccessKey": self.password},
+                             timeout=30, stream=True)
+        except requests.RequestException as e:
+            raise BunnyError(f"Couldn't read '{remote_path}': {e}") from e
+        if r.status_code == 404:
+            return None
+        if r.status_code != 200:
+            raise BunnyError(f"Reading '{remote_path}' failed: HTTP {r.status_code}")
+        data = r.raw.read(max_bytes + 1, decode_content=True)
+        return data[:max_bytes]
 
     def test_connection(self) -> str:
         r = requests.get(f"https://{self.host}/{quote(self.zone)}/",

@@ -162,35 +162,26 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
             vps.append(vp)
             continue
         vp.plan = plan
-        if plan.copy_video:
-            vp.pills.append((COPY, "Video copy"))
-            vp.pills.append((NEUTRAL, f"{plan.width}×{plan.height}"))
-            vp.pills.append((NEUTRAL, f"~{plan.video_kbps:.0f}k"))
-        else:
-            enc_name = "NVENC" if v.get("encoder") == "h264_nvenc" else "x264"
-            vp.pills.append((ENCODE, f"H.264 {enc_name}{' 2-pass' if v.get('two_pass', True) else ''}"))
-            vp.pills.append((ENCODE if (plan.width, plan.height) != (s.width, s.height) else NEUTRAL,
-                             f"{plan.width}×{plan.height}"))
-            vp.pills.append((ENCODE, f"{int(v['video_bitrate_kbps'])}k"))
-        vp.pills.append((ENCODE if s.vfr and not plan.copy_video else NEUTRAL,
-                         f"{_fps(s.fps)} fps CFR"))
+        enc_name = "NVENC" if v.get("encoder") == "h264_nvenc" else "x264"
+        vp.pills.append((ENCODE, f"H.264 {enc_name}{' 2-pass' if v.get('two_pass', True) else ''}"))
+        vp.pills.append((ENCODE if (plan.width, plan.height) != (s.width, s.height) else NEUTRAL,
+                         f"{plan.width}×{plan.height}"))
+        vp.pills.append((ENCODE, f"{int(v['video_bitrate_kbps'])}k"))
+        vp.pills.append((ENCODE if s.vfr else NEUTRAL, f"{_fps(s.fps)} fps CFR"))
         for f in plan.filters:
             if f.startswith("bwdif"):
                 vp.pills.append((ENCODE, "Deinterlace"))
             elif f.startswith("zscale"):
                 vp.pills.append((ENCODE, "HDR → SDR"))
         if s.a_index is not None:
-            if plan.copy_audio:
-                vp.pills.append((COPY, f"Audio copy {_ch_name(plan.audio_channels_out)}"))
-            else:
-                vp.pills.append((AUDIO, f"AAC {plan.audio_kbps:.0f}k {_ch_name(plan.audio_channels_out)}"))
+            vp.pills.append((AUDIO, f"AAC {plan.audio_kbps:.0f}k {_ch_name(plan.audio_channels_out)}"))
         vp.pills.append((INFO, f"≈ {plan.projected_gib:.2f} GiB" if plan.projected_gib >= 1
                          else f"≈ {plan.projected_gib * 1024:.0f} MiB"))
         vp.detail = [r for r in plan.reasons if not r.startswith("WARNING")]
         for r in plan.reasons:
             if r.startswith("WARNING"):
                 warnings.append((ERROR, r.replace("WARNING: ", "")))
-        if not plan.copy_video and s.v_kbps and not s.v_kbps_estimated and \
+        if s.v_kbps and not s.v_kbps_estimated and \
                 v["video_bitrate_kbps"] > s.v_kbps * 1.1 and (plan.width * plan.height) >= s.width * s.height:
             warnings.append((WARN, f"{vp.label}: encoding at {int(v['video_bitrate_kbps'])}k but the source is only "
                                    f"~{s.v_kbps:.0f}k, so the file grows with no quality gain"))
@@ -224,8 +215,6 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
         vol = float(o.get("volume_db", 0))
         if vol:
             audio.append((ENCODE, f"Volume {vol:+g} dB"))
-        if (drc > 1 or vol) and s.a_codec == "aac":
-            audio.append((INFO, "DRC/volume forces audio re-encode"))
 
     # ---- subtitles
     subs: list[tuple[str, str]] = []
@@ -258,17 +247,11 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
         warnings.append((WARN, f"Variable frame rate source → converted to {_fps(s.fps)} fps CFR"))
     if a.meta_error:
         warnings.append((WARN, f"Metadata: {a.meta_error}"))
-    for key, label in (("bunny_storage_zone", "storage zone"), ("bunny_storage_password", "storage password"),
-                       ("bunny_cdn_hostname", "CDN hostname")):
-        if not settings.get(key):
-            warnings.append((ERROR, f"Bunny.net {label} not set (Settings → Bunny.net)"))
-            break
 
     summary = []
     for vp in vps:
         if vp.plan:
-            summary.append((COPY if vp.plan.copy_video else ENCODE,
-                            f"{vp.label} {'copy' if vp.plan.copy_video else 'encode'}"))
+            summary.append((ENCODE, f"{vp.label} {vp.plan.video_kbps:.0f}k"))
     n_sub = sum(1 for st in a.subtitles if st["kind"] != "unsupported")
     if n_sub:
         summary.append((SUB, f"{n_sub} sub{'s' if n_sub > 1 else ''}"))

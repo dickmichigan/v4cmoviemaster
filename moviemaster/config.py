@@ -34,33 +34,30 @@ TEMPLATE_PATH = app_data_dir() / "manifest_template.json"
 # ---------------------------------------------------------------------------
 # Encoding presets. Each preset produces exactly two versions of the movie.
 # Output rules are fixed: .mp4, H.264 (8-bit 4:2:0, constant frame rate), AAC.
-#
-# max_total_kbps is the copy threshold. If the source video and/or audio already
-# follow the rules, they are copied rather than re-encoded, but only while the
-# projected average bitrate (video + audio) stays at or below this value.
-#   1080p: 3200k video + 192k audio = 3392 kbps ~= 2.84 GiB per 2 h (two-pass target)
-#          threshold 3800 kbps ~= 3.19 GiB per 2 h (about 12% headroom)
+# Every source is re-encoded (never stream-copied), so results are consistent.
+#   1080p: 3200k video + 192k audio = 3392 kbps ~= 2.84 GiB per 2 h (two-pass)
 #   720p:  1600k video + 128k audio = 1728 kbps ~= 1.45 GiB per 2 h
-#          threshold 1950 kbps ~= 1.63 GiB per 2 h (about 13% headroom)
 # ---------------------------------------------------------------------------
-def _version(label, w, h, vk, ak, limit, encoder="libx264"):
+REMOVED_VERSION_KEYS = ("allow_copy", "max_total_kbps")   # stream-copy feature, removed
+
+
+def _version(label, w, h, vk, ak, encoder="libx264"):
     return {
         "label": label, "suffix": label,
         "max_width": w, "max_height": h,
         "encoder": encoder, "x264_preset": "medium", "two_pass": True,
         "video_bitrate_kbps": vk, "audio_bitrate_kbps": ak, "audio_channels": 2,
-        "allow_copy": True, "max_total_kbps": limit,
         "extra_video_args": "",
     }
 
 
 DEFAULT_PRESETS = [
     {"name": "1080p + 720p - x264 two-pass (CPU)",
-     "versions": [_version("1080p", 1920, 1080, 3200, 192, 3800),
-                  _version("720p", 1280, 720, 1600, 128, 1950)]},
+     "versions": [_version("1080p", 1920, 1080, 3200, 192),
+                  _version("720p", 1280, 720, 1600, 128)]},
     {"name": "1080p + 720p - NVENC two-pass (NVIDIA GPU)",
-     "versions": [_version("1080p", 1920, 1080, 3200, 192, 3800, "h264_nvenc"),
-                  _version("720p", 1280, 720, 1600, 128, 1950, "h264_nvenc")]},
+     "versions": [_version("1080p", 1920, 1080, 3200, 192, "h264_nvenc"),
+                  _version("720p", 1280, 720, 1600, 128, "h264_nvenc")]},
 ]
 
 # Bunny storage regions -> storage API hostname.
@@ -128,8 +125,9 @@ def load_settings() -> dict:
         settings["presets"] = copy.deepcopy(DEFAULT_PRESETS)
         settings["active_preset"] = DEFAULT_PRESETS[0]["name"]
     else:
-        for p in presets:   # fill in any keys added in later versions
-            p["versions"] = [{**DEFAULT_PRESETS[0]["versions"][min(i, 1)], **v}
+        for p in presets:   # fill in keys added in later versions, drop removed ones
+            p["versions"] = [{k: val for k, val in {**DEFAULT_PRESETS[0]["versions"][min(i, 1)], **v}.items()
+                              if k not in REMOVED_VERSION_KEYS}
                              for i, v in enumerate(p["versions"][:2])]
     return settings
 

@@ -3,15 +3,8 @@
 Every output is an .mp4 with H.264 video (8-bit 4:2:0, square pixels, constant
 frame rate) and AAC audio.
 
-A stream that already follows these rules is copied untouched instead of
-re-encoded, as long as the projected file stays under the version's size
-threshold (expressed as an average total bitrate, so it scales with runtime).
-The plans are tried in this order, and the first one under the threshold wins:
-
-    copy video + copy audio
-    copy video + encode audio
-    encode video + copy audio
-    encode video + encode audio      (always allowed)
+Both streams are always re-encoded, even when the source already matches, so
+every output is produced the same way and behaves predictably.
 """
 
 from __future__ import annotations
@@ -26,9 +19,6 @@ from .ffmpeg_tools import _NO_WINDOW
 
 STANDARD_FPS = [Fraction(24000, 1001), Fraction(24), Fraction(25), Fraction(30000, 1001), Fraction(30),
                 Fraction(48), Fraction(50), Fraction(60000, 1001), Fraction(60)]
-COPYABLE_PIX_FMTS = {"yuv420p", "yuvj420p"}
-BAD_H264_PROFILES = {"high 10", "high 4:2:2", "high 4:4:4 predictive", "high 10 intra",
-                     "high 4:2:2 intra", "high 4:4:4 intra", "cavlc 4:4:4"}
 HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
 # Rough bitrates used when a file doesn't report a stream's bitrate (kbps).
 FALLBACK_AUDIO_KBPS = {"aac": 96, "ac3": 448, "eac3": 640, "dts": 1509, "truehd": 3500, "flac": 900,
@@ -55,7 +45,6 @@ class Source:
     vfr: bool = False
     vfr_detail: str = ""
     median_fps: Optional[float] = None
-    ts_jitter: bool = False      # CFR but timestamps rounded by the container (e.g. MKV milliseconds)
     interlaced: bool = False
     hdr: bool = False
     v_kbps: float = 0
@@ -130,8 +119,7 @@ def detect_vfr(ffprobe: str, path: str, duration: float) -> tuple[bool, str, boo
     frac = odd / len(deltas)
     jitter = max(abs(x - d) for x in deltas) > 0.0002
     return (frac > 0.02,
-            f"{frac:.1%} of {len(deltas)} frame intervals deviate from {d * 1000:.2f} ms"
-            + (", timestamps jitter (will be snapped to an exact frame grid)" if jitter and frac <= 0.02 else ""),
+            f"{frac:.1%} of {len(deltas)} frame intervals deviate from {d * 1000:.2f} ms",
             jitter, 1 / d)
 
 
@@ -164,7 +152,7 @@ def analyze(ffprobe: str, path: str, info: dict, duration: float, preferred_lang
         src.avg_fps = avg
         src.interlaced = video.get("field_order", "progressive") in ("tt", "bb", "tb", "bt")
         src.hdr = video.get("color_transfer", "") in HDR_TRANSFERS
-        src.vfr, src.vfr_detail, src.ts_jitter, src.median_fps = detect_vfr(ffprobe, path, duration)
+        src.vfr, src.vfr_detail, _jitter, src.median_fps = detect_vfr(ffprobe, path, duration)
         if r and avg and abs(float(r) - float(avg)) / float(avg) > 0.01:
             src.notes.append(f"container frame rates disagree (r={float(r):.3f}, avg={float(avg):.3f})")
         if src.vfr:
@@ -234,15 +222,13 @@ def describe_source(s: Source) -> str:
 # ============================================================================ planning
 @dataclass
 class Plan:
-    copy_video: bool
-    copy_audio: bool
     width: int
     height: int
     projected_kbps: float
     projected_gib: float
     reasons: list[str]
     filters: list[str]
-    video_kbps: float = 0          # copied stream's bitrate, or the encode target
+    video_kbps: float = 0
     audio_channels_out: int = 0
     audio_kbps: float = 0
     audio_filters: list[str] = field(default_factory=list)
@@ -256,28 +242,6 @@ def _target_size(src: Source, max_w: int, max_h: int) -> tuple[int, int, bool]:
     w = max(2, int(round(disp_w * scale / 2)) * 2)
     h = max(2, int(round(disp_h * scale / 2)) * 2)
     return w, h, (w, h) != (src.width, src.height)
-
-
-def video_copy_blockers(src: Source, v: dict) -> list[str]:
-    max_w, max_h = int(v.get("max_width", 1920)), int(v.get("max_height", 1080))
-    b = []
-    if src.v_codec != "h264":
-        b.append(f"codec is {src.v_codec}, not H.264")
-    if src.pix_fmt not in COPYABLE_PIX_FMTS:
-        b.append(f"pixel format {src.pix_fmt} (needs 8-bit 4:2:0)")
-    if src.v_profile in BAD_H264_PROFILES:
-        b.append(f"profile {src.v_profile} doesn't play in browsers")
-    if src.vfr:
-        b.append("variable frame rate")
-    if src.interlaced:
-        b.append("interlaced")
-    if src.sar != 1:
-        b.append("non-square pixels")
-    if src.width > max_w or src.height > max_h:
-        b.append(f"{src.width}x{src.height} is larger than {max_w}x{max_h}")
-    if src.hdr:
-        b.append("HDR")
-    return b
 
 
 CHANNEL_CHOICES = {0: "Source (up to 5.1)", 1: "Mono", 2: "Stereo", 6: "5.1 surround"}
@@ -314,75 +278,33 @@ def audio_filters(v: dict) -> list[str]:
     return out
 
 
-def audio_copy_blockers(src: Source, v: dict) -> list[str]:
-    b = []
-    if src.a_codec != "aac":
-        b.append(f"codec is {src.a_codec}, not AAC")
-    want = int(v.get("audio_channels", 2))
-    if src.a_channels > (6 if want == 0 else want):
-        b.append(f"{src.a_channels} channels → {CHANNEL_CHOICES.get(want, want)}")
-    if audio_filters(v):
-        b.append("volume boost / DRC needs re-encoding")
-    return b
-
-
 def plan_version(src: Source, v: dict, has_zscale: bool = True) -> Plan:
+    """Everything is re-encoded: H.264 video at the target bitrate, AAC audio."""
     if src.v_index is None:
         raise ValueError("The file has no video stream.")
     out_ch = output_channels(src, v) if src.a_index is not None else 0
     target_v = float(v.get("video_bitrate_kbps", 3200))
     target_a = output_audio_kbps(v, out_ch) if src.a_index is not None else 0
-    limit = float(v.get("max_total_kbps", 0)) or float("inf")
-    allow = bool(v.get("allow_copy", True))
-
-    vb = video_copy_blockers(src, v)
-    ab = audio_copy_blockers(src, v) if src.a_index is not None else ["no audio"]
-    reasons = []
-    if not allow:
-        reasons.append("stream copy disabled for this version")
-
-    candidates = []
-    for cv in (True, False):
-        for ca in (True, False):
-            if (cv and (vb or not allow)) or (ca and (ab or not allow)):
-                continue
-            total = (src.v_kbps if cv else target_v) + (src.a_kbps if ca else target_a)
-            candidates.append((cv, ca, total))
-    chosen = None
-    for cv, ca, total in candidates:
-        if total <= limit or (not cv and not ca):
-            chosen = (cv, ca, total)
-            break
-        reasons.append(f"rejected {'copy' if cv else 'encode'} video + {'copy' if ca else 'encode'} audio: "
-                       f"{total:.0f} kbps > {limit:.0f} kbps threshold")
-    cv, ca, total = chosen  # type: ignore[misc]
-    if vb and allow:
-        reasons.insert(0, "video must be re-encoded: " + "; ".join(vb))
-    if ab and allow and src.a_index is not None:
-        reasons.insert(0, "audio must be re-encoded: " + "; ".join(ab))
+    total = target_v + target_a
+    reasons: list[str] = []
 
     w, h, scaled = _target_size(src, int(v.get("max_width", 1920)), int(v.get("max_height", 1080)))
     filters = []
-    if not cv:
-        if src.interlaced:
-            filters.append("bwdif=mode=send_frame")
-        if src.hdr:
-            if has_zscale:
-                filters.append("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
-                               "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
-            else:
-                reasons.append("WARNING: HDR source but this ffmpeg has no zscale filter; colors will look washed out")
-        if scaled or src.sar != 1:
-            filters.append(f"scale={w}:{h}:flags=lanczos")
-        filters.append("setsar=1")
-        filters.append("format=yuv420p")
-    else:
-        w, h = src.width, src.height
-    return Plan(cv, ca, w, h, total, kbps_to_gib(total, src.duration), reasons, filters,
-                video_kbps=src.v_kbps if cv else target_v,
-                audio_channels_out=(src.a_channels if ca else out_ch),
-                audio_kbps=(src.a_kbps if ca else target_a),
-                audio_filters=[] if ca else audio_filters(v))
+    if src.interlaced:
+        filters.append("bwdif=mode=send_frame")
+    if src.hdr:
+        if has_zscale:
+            filters.append("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+                           "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
+        else:
+            reasons.append("WARNING: HDR source but this ffmpeg has no zscale filter; colors will look washed out")
+    if scaled or src.sar != 1:
+        filters.append(f"scale={w}:{h}:flags=lanczos")
+    filters.append("setsar=1")
+    filters.append("format=yuv420p")
+    return Plan(w, h, total, kbps_to_gib(total, src.duration), reasons, filters,
+                video_kbps=target_v, audio_channels_out=out_ch, audio_kbps=target_a,
+                audio_filters=audio_filters(v) if src.a_index is not None else [])
 
 
 def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, plan: Plan,
@@ -393,37 +315,27 @@ def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, p
         maps += ["-map", f"0:{src.a_index}"]
     common_out = ["-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]
 
-    if plan.copy_video:
-        vargs = ["-c:v", "copy", "-tag:v", "avc1"]
-        if src.ts_jitter:
-            # MKV stores times in whole milliseconds, so a copied 23.976 fps stream would carry
-            # 41/42 ms frame gaps into the MP4. Snap every timestamp to the exact frame grid.
-            f = f"({src.fps})"
-            vargs += ["-bsf:v", f"setts=time_base=1/{f}:pts=round(PTS*TB*{f}):dts=round(DTS*TB*{f}):duration=1"]
+    br = int(v.get("video_bitrate_kbps", 3200))
+    vargs = []
+    if plan.filters:
+        vargs += ["-vf", ",".join(plan.filters)]
+    vargs += ["-fps_mode", "cfr", "-r", str(src.fps)]
+    if v.get("encoder", "libx264") == "h264_nvenc":
+        vargs += ["-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
+                  "-b:v", f"{br}k", "-maxrate", f"{br * 2}k", "-bufsize", f"{br * 2}k",
+                  "-profile:v", "high"]
+        if v.get("two_pass", True):
+            vargs += ["-multipass", "fullres"]
     else:
-        br = int(v.get("video_bitrate_kbps", 3200))
-        vargs = []
-        if plan.filters:
-            vargs += ["-vf", ",".join(plan.filters)]
-        vargs += ["-fps_mode", "cfr", "-r", str(src.fps)]
-        if v.get("encoder", "libx264") == "h264_nvenc":
-            vargs += ["-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
-                      "-b:v", f"{br}k", "-maxrate", f"{br * 2}k", "-bufsize", f"{br * 2}k",
-                      "-profile:v", "high"]
-            if v.get("two_pass", True):
-                vargs += ["-multipass", "fullres"]
-        else:
-            vargs += ["-c:v", "libx264", "-preset", v.get("x264_preset", "medium"),
-                      "-b:v", f"{br}k", "-profile:v", "high"]
-        extra = (v.get("extra_video_args") or "").strip()
-        if extra:
-            from .ffmpeg_tools import split_args
-            vargs += split_args(extra)
+        vargs += ["-c:v", "libx264", "-preset", v.get("x264_preset", "medium"),
+                  "-b:v", f"{br}k", "-profile:v", "high"]
+    extra = (v.get("extra_video_args") or "").strip()
+    if extra:
+        from .ffmpeg_tools import split_args
+        vargs += split_args(extra)
 
     if src.a_index is None:
         aargs = ["-an"]
-    elif plan.copy_audio:
-        aargs = ["-c:a", "copy"]
     else:
         aargs = []
         if plan.audio_filters:
@@ -431,16 +343,13 @@ def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, p
         aargs += ["-c:a", "aac", "-b:a", f"{int(plan.audio_kbps)}k", "-ac", str(plan.audio_channels_out)]
 
     tail = ["-movflags", "+faststart", "-f", "mp4", dst]
-    two_pass_x264 = (not plan.copy_video and v.get("two_pass", True)
-                     and v.get("encoder", "libx264") == "libx264")
-    if two_pass_x264:
+    if v.get("two_pass", True) and v.get("encoder", "libx264") == "libx264":
         p1 = [ffmpeg, "-i", src_path, "-map", f"0:{src.v_index}", *vargs,
               "-pass", "1", "-passlogfile", passlog, "-an", "-sn", "-dn", "-f", "null", os.devnull]
         p2 = [ffmpeg, "-i", src_path, *maps, *vargs, "-pass", "2", "-passlogfile", passlog,
               *aargs, *common_out, *tail]
         return [(p1, 0.45, "pass 1/2"), (p2, 0.55, "pass 2/2")]
-    return [([ffmpeg, "-i", src_path, *maps, *vargs, *aargs, *common_out, *tail], 1.0,
-             "remux" if plan.copy_video else "encode")]
+    return [([ffmpeg, "-i", src_path, *maps, *vargs, *aargs, *common_out, *tail], 1.0, "encode")]
 
 
 def ffmpeg_has_filter(ffmpeg: str, name: str) -> bool:

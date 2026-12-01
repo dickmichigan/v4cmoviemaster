@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
@@ -28,6 +28,7 @@ from . import ffmpeg_tools as ff
 from . import theme
 from .config import get_preset, load_settings, save_settings
 from .pipeline import Job, Reporter, process
+from .library_view import LibraryPage
 from .settings_dialog import SettingsDialog
 from .theme import Pill, PillRow, pill_row
 
@@ -39,7 +40,7 @@ ANALYZING, READY, BAD, RUNNING, DONE, FAILED, CANCELLED = (
     "analyzing", "ready", "bad", "running", "done", "failed", "cancelled")
 EDITABLE = {READY, FAILED, CANCELLED}
 STATE_PILL = {ANALYZING: ("info", "Analyzing"), READY: ("neutral", "Ready"), BAD: ("error", "Can't read"),
-              RUNNING: ("accent", "Working"), DONE: ("copy", "Done"), FAILED: ("error", "Failed"),
+              RUNNING: ("accent", "Working"), DONE: ("copy", "Encoded"), FAILED: ("error", "Failed"),
               CANCELLED: ("warn", "Cancelled")}
 
 
@@ -385,7 +386,7 @@ class PreviewPanel(QWidget):
             if meta.get("source") == "filename":
                 self.h_pills_lay.addWidget(Pill("Title from filename", "warn"))
         if job.result:
-            self.h_pills_lay.addWidget(Pill("Manifest uploaded", "copy", job.result["manifest_url"]))
+            self.h_pills_lay.addWidget(Pill("In library", "copy", job.result["folder"]))
         self.h_pills._sync(self.h_pills.width())
 
         _clear_layout(self.dyn)
@@ -535,9 +536,19 @@ class MainWindow(QMainWindow):
         brand = _label("V4C Movie Master", "Brand")
         tl.addWidget(brand)
         tl.addWidget(_label(f"v{__version__}", "Faint"))
-        tl.addSpacing(16)
+        tl.addSpacing(18)
+        self.nav_encode = QPushButton("Encode")
+        self.nav_library = QPushButton("Library")
+        for i, b in enumerate((self.nav_encode, self.nav_library)):
+            b.setObjectName("Nav")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, i=i: self.show_page(i))
+            tl.addWidget(b)
+        self.nav_encode.setChecked(True)
+        tl.addSpacing(18)
         self.tool_pills = QWidget()
         self.tool_pills.setStyleSheet("background: transparent;")
+        self.tool_pills.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.tool_pills_lay = QHBoxLayout(self.tool_pills)
         self.tool_pills_lay.setContentsMargins(0, 0, 0, 0)
         self.tool_pills_lay.setSpacing(6)
@@ -545,7 +556,7 @@ class MainWindow(QMainWindow):
         tl.addStretch(1)
         tl.addWidget(_label("New files use", "Muted"))
         self.preset_combo = QComboBox()
-        self.preset_combo.setMinimumWidth(300)
+        self.preset_combo.setMinimumWidth(240)
         self.preset_combo.currentTextChanged.connect(self._default_preset_changed)
         tl.addWidget(self.preset_combo)
         settings_btn = QPushButton("Settings")
@@ -561,7 +572,12 @@ class MainWindow(QMainWindow):
         wl = QHBoxLayout(wrap)
         wl.setContentsMargins(12, 12, 12, 12)
         wl.addWidget(split)
-        root.addWidget(wrap, 1)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(wrap)
+        self.library = LibraryPage(self)
+        self.library.count_changed.connect(self._library_count)
+        self.pages.addWidget(self.library)
+        root.addWidget(self.pages, 1)
 
         # left: queue
         left = QFrame()
@@ -674,8 +690,20 @@ class MainWindow(QMainWindow):
         self._reload_presets()
         self._update_tool_pills()
         self._update_counts()
+        self._library_count(sum(1 for p in self.library.packages if not p.upload))
         self.log_app("Ready. Drop movie files anywhere on the window.")
         QTimer.singleShot(400, self._first_run_ffmpeg_check)
+
+    # ------------------------------------------------------------------ pages
+    def show_page(self, i: int):
+        self.pages.setCurrentIndex(i)
+        self.nav_encode.setChecked(i == 0)
+        self.nav_library.setChecked(i == 1)
+
+    def _library_count(self, not_uploaded: int):
+        self.nav_library.setText(f"Library  ·  {not_uploaded}" if not_uploaded else "Library")
+        self.nav_library.setToolTip(f"{not_uploaded} encoded movie(s) waiting to be uploaded"
+                                    if not_uploaded else "Encoded movies and the server")
 
     # ------------------------------------------------------------------ ffmpeg
     def _ffmpeg_ok(self) -> bool:
@@ -834,6 +862,7 @@ class MainWindow(QMainWindow):
             self.add_files(paths)
 
     def add_files(self, paths: list[str]):
+        self.show_page(0)
         existing = {j.path for j in self.jobs if j.state not in (DONE, FAILED, CANCELLED)}
         added = []
         for p in paths:
@@ -971,7 +1000,9 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, job: Job, result: dict):
         job.state, job.status, job.progress, job.result = DONE, "Done", 1.0, result
-        self.log_job(job, f"✔ {result['title']} ({result['year']}) → {result['manifest_url']}")
+        self.log_job(job, f"✔ {result['title']} ({result['year']}) encoded → {result['folder']}. "
+                          f"Upload it from the Library tab.")
+        self.library.reload_local()
         self._refresh_job(job)
 
     def _on_failed(self, job: Job, err: str):
@@ -1027,11 +1058,6 @@ class MainWindow(QMainWindow):
         else:
             QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
-    def copy_url(self):
-        jobs = [j for j in self._selected_jobs() if j.result]
-        if jobs:
-            QGuiApplication.clipboard().setText("\n".join(j.result["manifest_url"] for j in jobs))
-
     # ------------------------------------------------------------------ settings
     def open_settings(self):
         dlg = SettingsDialog(self.settings, self)
@@ -1040,6 +1066,7 @@ class MainWindow(QMainWindow):
             save_settings(self.settings)
             self._reload_presets()
             self._update_tool_pills()
+            self.library.reload_local()          # the output folder may have changed
             names = {p["name"] for p in self.settings["presets"]}
             for j in self.jobs:
                 if j.state in EDITABLE | {ANALYZING, BAD}:
@@ -1055,11 +1082,15 @@ class MainWindow(QMainWindow):
             self.log_app("Settings saved.")
 
     def closeEvent(self, e):
-        if self.thread is not None:
-            if QMessageBox.question(self, APP_NAME, "A job is running. Stop it and quit?") != \
-                    QMessageBox.StandardButton.Yes:
+        busy = [what for what, on in (("an encode", self.thread is not None),
+                                      ("an upload", self.library._uploading())) if on]
+        if busy:
+            if QMessageBox.question(self, APP_NAME, f"{' and '.join(busy).capitalize()} is running. "
+                                    "Stop and quit?") != QMessageBox.StandardButton.Yes:
                 e.ignore()
                 return
+            self.library.stop_uploads()
+        if self.thread is not None:
             self.stop()
             self.thread.quit()
             self.thread.wait(5000)
