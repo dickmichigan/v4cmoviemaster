@@ -100,7 +100,7 @@ JSON, passwords and keys included, so keep them private.
 | Tab | What to fill in |
 |---|---|
 | **General** | ffmpeg/ffprobe paths (blank = auto-detect), local output folder, auto-start, subtitle options |
-| **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. The active preset is chosen on the main window. |
+| **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. New movies use the preset you last picked in a movie's preview. |
 | **OMDb** | OMDb API key (free at omdbapi.com). Without one, the title and year come from the file name. |
 | **OpenSubtitles** | API key (opensubtitles.com → profile → API consumers), plus your username and password (optional, but without a login the daily download allowance is tiny). *Download automatically* fetches the best match when a movie has no subtitles at all, in the languages listed (default `eng`). |
 | **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
@@ -144,7 +144,7 @@ recordings) aren't supported.
 
 ## Using it
 
-Switch between the two pages with **Encode** and **Library** in the top bar. The Library button shows
+Switch between the two pages with **Encode** and **Library** in the top bar. The status pills next to them (ffmpeg, Subtitle OCR, Bunny.net, OMDb, OpenSubtitles) open the matching Settings tab when clicked. The Library button shows
 how many encoded movies are waiting to be uploaded.
 
 ### Encode

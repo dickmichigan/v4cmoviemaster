@@ -182,10 +182,14 @@ class SettingsDialog(QDialog):
         self._current_preset = -1
 
         tabs = QTabWidget()
+        self.tabs = tabs
         tabs.setObjectName("Cards")
         tabs.addTab(self._general_tab(), "General")
         tabs.addTab(self._presets_tab(), "Encoding presets")
-        self.resize(1000, 820)
+        from PySide6.QtWidgets import QApplication
+        scr = (parent.screen() if parent is not None else None) or QApplication.primaryScreen()
+        av = scr.availableGeometry() if scr else None
+        self.resize(min(1000, av.width() - 40) if av else 1000, min(760, av.height() - 80) if av else 720)
         tabs.addTab(self._metadata_tab(), "OMDb")
         tabs.addTab(self._opensubs_tab(), "OpenSubtitles")
         tabs.addTab(self._bunny_tab(), "Bunny.net")
@@ -197,6 +201,12 @@ class SettingsDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.addWidget(tabs)
         lay.addWidget(buttons)
+
+    def show_tab(self, name: str):
+        for i in range(self.tabs.count()):
+            if self.tabs.tabText(i) == name:
+                self.tabs.setCurrentIndex(i)
+                return
 
     # ------------------------------------------------------------------ General
     def _general_tab(self) -> QWidget:

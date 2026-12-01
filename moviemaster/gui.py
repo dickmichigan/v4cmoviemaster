@@ -352,19 +352,35 @@ class PreviewPanel(QWidget):
                                 "per-stream edits of bitrate, channels, volume and DRC")
         self.all_btn.clicked.connect(lambda: self.job and self.apply_all.emit(self.job))
         btns.addStretch(1)
-        btns.addWidget(self.reset_btn)
-        btns.addWidget(self.all_btn)
+        for b in (self.reset_btn, self.all_btn):
+            b.setMinimumWidth(b.sizeHint().width())      # never clipped in a narrow window
+            btns.addWidget(b)
         g.addLayout(btns, r, 4, 1, 2)
         g.setColumnStretch(1, 1)
         g.setColumnStretch(3, 1)
         g.setColumnStretch(5, 1)
         self.adjust_card = card
-        zone = QWidget()
+        self._adj_grid, self._adj_btns, self._btns_wide = g, btns, True
+        self._wide_min = g.minimumSize().width() + 2
+        zone = _ResizeWatch(self._place_adjust_buttons)
         zl = QVBoxLayout(zone)
         zl.setContentsMargins(16, 8, 16, 14)
         zl.addWidget(card)
         pl.addWidget(zone)
         self.body.addStretch(1)
+
+    def _place_adjust_buttons(self, zone_width: int):
+        """Reset / Apply sit beside the audio row, or on a row of their own when that's too narrow."""
+        wide = zone_width - 32 - 30 >= self._wide_min      # zone and card margins
+        if wide == self._btns_wide:
+            return
+        self._btns_wide = wide
+        g = self._adj_grid
+        g.removeItem(self._adj_btns)
+        if wide:
+            g.addLayout(self._adj_btns, 2, 4, 1, 2)
+        else:
+            g.addLayout(self._adj_btns, 3, 0, 1, 6)
 
     # ------------------------------------------------------------ binding
     def show_job(self, job: Job | None):
@@ -538,6 +554,7 @@ class PreviewPanel(QWidget):
         if self._loading or self.job is None or not name:
             return
         self.job.preset_name = name
+        self.win._default_preset_changed(name)      # new files use the preset picked last
         fresh = an.default_overrides(self.win.settings, name)
         # keep the audio tweaks, take the new preset's bitrates
         if self.job.overrides:
@@ -567,6 +584,18 @@ class PreviewPanel(QWidget):
 
 
 # ============================================================================ main window
+class _ResizeWatch(QWidget):
+    """A plain container that reports its width whenever it's resized."""
+
+    def __init__(self, on_width):
+        super().__init__()
+        self._on_width = on_width
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._on_width(self.width())
+
+
 class DropOverlay(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
@@ -586,8 +615,8 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
-        self.resize(1320, 820)
-        self.setMinimumSize(980, 600)
+        self.setMinimumSize(1100, 560)
+        self._fit_to_screen()
         self.settings = load_settings()
         self.jobs: list[Job] = []
         self._lock = threading.Lock()
@@ -611,6 +640,8 @@ class MainWindow(QMainWindow):
         # ---- top bar
         top = QFrame()
         top.setObjectName("TopBar")
+        self.top_bar = top
+        self._compact_pills = False
         tl = QHBoxLayout(top)
         tl.setContentsMargins(16, 8, 10, 8)
         tl.setSpacing(10)
@@ -649,15 +680,8 @@ class MainWindow(QMainWindow):
         self.tool_pills_lay.setSpacing(6)
         tl.addWidget(self.tool_pills)
         tl.addStretch(1)
-        tl.addWidget(_label("New files use", "Muted"))
-        self.preset_combo = QComboBox()
-        self.preset_combo.setMinimumWidth(150)
-        self.preset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.preset_combo.setMinimumContentsLength(14)
-        self.preset_combo.currentTextChanged.connect(self._default_preset_changed)
-        tl.addWidget(self.preset_combo)
         settings_btn = QPushButton("Settings")
-        settings_btn.clicked.connect(self.open_settings)
+        settings_btn.clicked.connect(lambda: self.open_settings())
         tl.addWidget(settings_btn)
         root.addWidget(top)
 
@@ -929,6 +953,7 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        self._fit_top_bar()
         if self.overlay.isVisible():
             self.overlay.setGeometry(self.centralWidget().rect().adjusted(8, 8, -8, -8))
 
@@ -947,12 +972,43 @@ class MainWindow(QMainWindow):
             for ln in lines:
                 self.log_view.appendPlainText(ln)
 
+    SHORT_NAMES = {"Subtitle OCR": "OCR", "Bunny.net": "Bunny", "OpenSubtitles": "OpenSubs"}
+
+    def _fit_top_bar(self):
+        """Short pill names when the window is too narrow for the full ones."""
+        if not hasattr(self, "top_bar"):
+            return
+        want = self._full_bar_width() > self.centralWidget().width() - 24
+        if want != self._compact_pills:
+            self._compact_pills = want
+            self._update_tool_pills()
+
+    def _full_bar_width(self) -> int:
+        """Width the top bar needs with the full pill names."""
+        w = self.top_bar.layout().sizeHint().width()
+        if self._compact_pills:
+            for p in self.tool_pills.findChildren(Pill):
+                full = next((k for k, v in self.SHORT_NAMES.items() if v == p.text()), None)
+                if full:
+                    w += Pill(full).sizeHint().width() - p.sizeHint().width()
+        return w
+
+    def _tool_pill(self, text: str, kind: str, tip: str, tab: str) -> Pill:
+        """A status pill in the top bar; clicking it opens that part of Settings."""
+        full = text
+        if self._compact_pills:
+            text = self.SHORT_NAMES.get(text, text)
+        p = Pill(text, kind, (f"{full}: " if text != full else "") + f"{tip}\nClick to open Settings → {tab}",
+                 clickable=True)
+        p.clicked.connect(lambda tab=tab: QTimer.singleShot(0, lambda: self.open_settings(tab)))
+        return p
+
     def _update_tool_pills(self):
         _clear_layout(self.tool_pills_lay)
         s = self.settings
         ok_ff = ff.find_tool("ffmpeg", s.get("ffmpeg_path", "")) and ff.find_tool("ffprobe", s.get("ffprobe_path", ""))
-        self.tool_pills_lay.addWidget(Pill("ffmpeg", "copy" if ok_ff else "error",
-                                           ok_ff or "ffmpeg not found"))
+        self.tool_pills_lay.addWidget(self._tool_pill("ffmpeg", "copy" if ok_ff else "error",
+                                                      ok_ff or "ffmpeg not found", "General"))
         if not ok_ff:
             get = QPushButton("Download ffmpeg")
             get.setObjectName("Primary")
@@ -961,12 +1017,12 @@ class MainWindow(QMainWindow):
             get.clicked.connect(self.download_ffmpeg)
             self.tool_pills_lay.addWidget(get)
         ocr = bs.find_tesseract(s.get("tesseract_path", ""))
-        self.tool_pills_lay.addWidget(Pill(
+        self.tool_pills_lay.addWidget(self._tool_pill(
             "Subtitle OCR", "copy" if ocr else "warn",
             f"Tesseract OCR found ({ocr}): picture-based subtitles (Blu-ray PGS, DVD VobSub) can be "
             f"turned into text .vtt files" if ocr else
             "Tesseract OCR not found: picture-based subtitles (Blu-ray PGS, DVD VobSub) will be skipped. "
-            "Text subtitles still work. Click Install OCR to set it up."))
+            "Text subtitles still work. Click Install OCR to set it up.", "General"))
         if not ocr:
             get = QPushButton("Install OCR")
             get.setFixedHeight(22)
@@ -975,27 +1031,38 @@ class MainWindow(QMainWindow):
             get.clicked.connect(self.install_ocr)
             self.tool_pills_lay.addWidget(get)
         bunny = all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname"))
-        self.tool_pills_lay.addWidget(Pill("Bunny.net", "copy" if bunny else "error",
-                                           s.get("bunny_cdn_hostname") or "Not configured - see Settings"))
+        self.tool_pills_lay.addWidget(self._tool_pill("Bunny.net", "copy" if bunny else "error",
+                                                      s.get("bunny_cdn_hostname") or "Not configured", "Bunny.net"))
         key = s.get("omdb_api_key", "").strip()
-        self.tool_pills_lay.addWidget(Pill("OMDb", "copy" if key else "warn",
-                                           "Movie metadata from OMDb (IMDb data)" if key else
-                                           "No OMDb API key: titles come from file names (Settings → OMDb)"))
+        self.tool_pills_lay.addWidget(self._tool_pill("OMDb", "copy" if key else "warn",
+                                                      "Movie metadata from OMDb (IMDb data)" if key else
+                                                      "No OMDb API key: titles come from file names", "OMDb"))
         os_ok = bool(s.get("opensubtitles_api_key", "").strip())
-        self.tool_pills_lay.addWidget(Pill("OpenSubtitles", "copy" if os_ok else "warn",
-                                           ("Missing subtitles are downloaded from OpenSubtitles"
-                                            if s.get("opensubtitles_auto", True) else
-                                            "OpenSubtitles ready: + Add subtitle stream → Download")
-                                           if os_ok else "No OpenSubtitles API key (Settings → OpenSubtitles)"))
+        self.tool_pills_lay.addWidget(self._tool_pill("OpenSubtitles", "copy" if os_ok else "warn",
+                                                      ("Missing subtitles are downloaded from OpenSubtitles"
+                                                       if s.get("opensubtitles_auto", True) else
+                                                       "OpenSubtitles ready: + Add subtitle stream → Download")
+                                                      if os_ok else "No OpenSubtitles API key", "OpenSubtitles"))
         # The pills never get squeezed: the preset drop-down gives up width instead.
         self.tool_pills.setMinimumWidth(self.tool_pills_lay.sizeHint().width())
 
+    def _fit_to_screen(self):
+        """Open at 1320x820 at most, but never bigger than the desktop's free area (taskbar excluded)."""
+        scr = self.screen() or QApplication.primaryScreen()
+        if scr is None:
+            self.resize(1280, 760)
+            return
+        av = scr.availableGeometry()
+        # leave room for the title bar (~32 px) and a little breathing space
+        w = max(self.minimumWidth(), min(1320, av.width() - 40))
+        h = max(self.minimumHeight(), min(820, av.height() - 72))
+        self.resize(min(w, av.width()), min(h, av.height() - 32))
+        self.move(av.x() + max(0, (av.width() - self.width()) // 2),
+                  av.y() + max(0, (av.height() - self.height() - 32) // 2))
+
     def _reload_presets(self):
-        self.preset_combo.blockSignals(True)
-        self.preset_combo.clear()
-        self.preset_combo.addItems([p["name"] for p in self.settings["presets"]])
-        self.preset_combo.setCurrentText(self.settings.get("active_preset", ""))
-        self.preset_combo.blockSignals(False)
+        if self.settings.get("active_preset") not in {p["name"] for p in self.settings["presets"]}:
+            self.settings["active_preset"] = self.settings["presets"][0]["name"]
 
     def _default_preset_changed(self, name: str):
         if name:
@@ -1055,7 +1122,7 @@ class MainWindow(QMainWindow):
         for p in paths:
             if p in existing:
                 continue
-            job = Job(p, self.preset_combo.currentText())
+            job = Job(p, self.settings.get("active_preset") or self.settings["presets"][0]["name"])
             job.state = ANALYZING
             job.status = "Analyzing"
             job.overrides = an.default_overrides(self.settings, job.preset_name)
@@ -1287,8 +1354,10 @@ class MainWindow(QMainWindow):
         """Something outside the Settings dialog (e.g. a Library login switch) changed settings."""
         self._update_tool_pills()
 
-    def open_settings(self):
+    def open_settings(self, tab: str | None = None):
         dlg = SettingsDialog(self.settings, self)
+        if tab:
+            dlg.show_tab(tab)
         if dlg.exec():
             bunny_keys = ("bunny_storage_zone", "bunny_storage_password", "bunny_region",
                           "bunny_cdn_hostname", "bunny_base_path")
