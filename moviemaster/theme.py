@@ -1031,8 +1031,8 @@ class BottomFade(QWidget):
 
 # ---------------------------------------------------------------- "idle" dimming
 # How far an out-of-focus area fades: 0 = unchanged, 1 = fully grey / fully transparent.
-DIM_DESATURATE = 0.50
-DIM_FADE = 0.60          # 0.60 = drawn at 40% opacity, which also darkens it into the background
+DIM_DESATURATE = 0.35
+DIM_FADE = 0.45          # 0.45 = drawn at 55% opacity, which also darkens it into the background
 
 
 class DimEffect(QGraphicsEffect):
