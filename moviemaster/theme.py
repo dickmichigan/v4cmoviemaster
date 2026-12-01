@@ -86,7 +86,7 @@ QPushButton#Nav {{ background: transparent; border: 1px solid transparent; color
                    padding: 6px 16px; font-weight: 600; border-radius: {RADIUS}px; }}
 QPushButton#Nav:hover {{ color: {TEXT}; background: {INPUT}; }}
 QPushButton#Nav:checked {{ color: {ACCENT_HI}; background: {CARD}; border-color: #4d3d31; }}
-QPushButton#AddCard {{ background: transparent; border: 1px dashed {BORDER_HI}; border-radius: {RADIUS_CARD}px;
+QPushButton#AddCard {{ background: transparent; border: 2px dashed {BORDER_HI}; border-radius: {RADIUS_CARD}px;
                        color: {MUTED}; font-weight: 600; text-align: center; }}
 QPushButton#AddCard:hover {{ border-color: {ACCENT}; color: {ACCENT_HI}; background: rgba(200,146,95,0.06); }}
 QPushButton#AddCard:disabled {{ color: {FAINT}; border-color: {BORDER}; }}
@@ -135,7 +135,9 @@ QListWidget#Plain::item {{ background: transparent; border: 1px solid transparen
 QListWidget#Plain::item:hover {{ background: {INPUT_HI}; }}
 QListWidget#Plain::item:selected {{ background: {SELECT}; border-color: {SELECT_BORDER}; color: {TEXT}; }}
 /* Card lists: each row widget paints its own whole card (so state colours fill it edge to edge). */
-QListWidget#CardList {{ padding: 2px 0px; }}   /* cards line up with the panel's headings and buttons */
+/* An inset, rounded box holding the cards (same look as the preview box), with even padding. */
+QListWidget#CardList {{ background: {BG}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; padding: 8px; }}
+QListWidget#CardList QWidget#qt_scrollarea_viewport {{ background: transparent; }}
 QListWidget#CardList::item, QListWidget#CardList::item:hover, QListWidget#CardList::item:selected {{
     background: transparent; border: none; margin: 0; padding: 0; }}
 
@@ -155,9 +157,7 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QTabWidget::pane {{ border: none; background: transparent; }}
 /* The Preview/Log area: an inset, bordered "window" with even margins inside its panel. */
 QTabWidget#Inner::pane {{ background: {BG}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; padding: 2px; top: 0px; }}
-QTabWidget#Inner QComboBox {{ padding-left: 10px; }}
-QAbstractSpinBox {{ padding-top: 3px; padding-bottom: 3px; }}
-QPlainTextEdit#Log {{ border: none; background: transparent; }}
+QTabWidget#Inner QPlainTextEdit#Log {{ border: none; background: transparent; }}
 QTabWidget#Cards::pane {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS_PANEL}px; padding: 12px; }}
 QTabWidget#Cards > QStackedWidget, QTabWidget#Cards > QStackedWidget > QWidget {{ background: {PANEL}; }}
 QTabBar {{ qproperty-drawBase: 0; background: transparent; }}

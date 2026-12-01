@@ -66,7 +66,7 @@ def _open_folder(path: str | Path):
 
 def _empty_state(title: str, text: str) -> QFrame:
     f = QFrame()
-    f.setStyleSheet(f"QFrame {{ border: 1px dashed {theme.BORDER_HI}; border-radius: {theme.RADIUS_CARD}px;"
+    f.setStyleSheet(f"QFrame {{ border: 2px dashed {theme.BORDER_HI}; border-radius: {theme.RADIUS_CARD}px;"
                     f" background: {theme.PANEL_HI}; }} QLabel {{ border: none; }}")
     lay = QVBoxLayout(f)
     lay.addStretch(1)

@@ -533,7 +533,7 @@ class DropOverlay(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        self.setStyleSheet(f"DropOverlay {{ background: rgba(23,17,14,0.82); border: 2px dashed {theme.ACCENT};"
+        self.setStyleSheet(f"DropOverlay {{ background: rgba(23,17,14,0.82); border: 3px dashed {theme.ACCENT};"
                            f" border-radius: {theme.RADIUS_PANEL}px; }}")
         lay = QVBoxLayout(self)
         lb = QLabel("Drop to add to the queue")
@@ -639,7 +639,7 @@ class MainWindow(QMainWindow):
 
         self.queue_stack = QStackedWidget()
         empty = QFrame()
-        empty.setStyleSheet(f"QFrame {{ border: 1px dashed {theme.BORDER_HI}; border-radius: {theme.RADIUS_CARD}px;"
+        empty.setStyleSheet(f"QFrame {{ border: 2px dashed {theme.BORDER_HI}; border-radius: {theme.RADIUS_CARD}px;"
                             f" background: {theme.PANEL_HI}; }} QLabel {{ border: none; }}")
         el = QVBoxLayout(empty)
         el.addStretch(1)
