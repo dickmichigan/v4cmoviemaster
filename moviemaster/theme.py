@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPalette, QPen, QPolygonF
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QHBoxLayout, QLabel, QLayout, QLineEdit,
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
                                QSizePolicy, QWidget)
 
 # ---------------------------------------------------------------- palette
@@ -273,16 +273,17 @@ class Pill(QLabel):
         self.setFixedHeight(h)
         # An edited setting (changed for this stream only) gets a thicker, brighter outline.
         bw = 3 if edited else 2
-        border_a = 0.95 if edited else 0.42
-        css = (f"QLabel {{ color: {fg}; background: rgba({r},{g},{b},{0.22 if edited else 0.15});"
-               f" border: {bw}px solid rgba({r},{g},{b},{border_a});"
-               f" border-radius: {h // 2}px; padding: 0 {7 if small else 9}px; font-size: {8 if small else 9}pt;"
-               f" font-weight: 600; }}")
+        # The fill and outline are painted in paintEvent as one smooth antialiased shape. (A QSS
+        # border with a translucent colour and a radius is drawn side by side and corner by corner;
+        # the overlaps doubled the alpha and showed as dots around the edge.) QSS only lays out the
+        # text: a transparent border of the same width keeps the padding identical.
+        self._bw, self._rgb, self._edited = bw, (r, g, b), edited
+        self._hover = False
+        self.setStyleSheet(f"QLabel {{ color: {fg}; background: transparent; border: {bw}px solid transparent;"
+                           f" padding: 0 {7 if small else 9}px; font-size: {8 if small else 9}pt; font-weight: 600; }}")
         if clickable:
-            css += (f" QLabel:hover {{ background: rgba({r},{g},{b},0.30);"
-                    f" border: {bw}px solid rgba({r},{g},{b},0.95); }}")
             self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setStyleSheet(css)
+            self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self._clickable = clickable
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         tip = tooltip
@@ -291,6 +292,33 @@ class Pill(QLabel):
                                                   if edited else "Click to change for this stream only")
         if tip:
             self.setToolTip(tip)
+
+    def enterEvent(self, e):
+        if self._clickable:
+            self._hover = True
+            self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        if self._hover:
+            self._hover = False
+            self.update()
+        super().leaveEvent(e)
+
+    def paintEvent(self, e):
+        r, g, b = self._rgb
+        fill_a = 0.30 if self._hover else (0.22 if self._edited else 0.15)
+        line_a = 0.95 if (self._hover or self._edited) else 0.42
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        half = self._bw / 2
+        rect = QRectF(self.rect()).adjusted(half, half, -half, -half)
+        rad = rect.height() / 2
+        p.setPen(QPen(QColor(r, g, b, round(line_a * 255)), self._bw))
+        p.setBrush(QColor(r, g, b, round(fill_a * 255)))
+        p.drawRoundedRect(rect, rad, rad)
+        p.end()
+        super().paintEvent(e)
 
     # Open editors on *release*: opening a popup during the press left Windows' implicit mouse grab
     # on this pill, and once the preview rebuilt, the window stopped receiving clicks.
@@ -851,8 +879,8 @@ class TabBadge(QWidget):
         s = float(self.width())
         c = QPointF(s / 2, s / 2)
         outer = s / 2 - 0.5
-        ring = max(2.0, s / 11)
-        inner = outer - ring - 1.5           # the busy circle, inside the throbber
+        ring = max(1.5, s / 13)
+        inner = outer - ring - 1.0           # the busy circle, inside the throbber
         if self.state == "busy":
             # throbber around the circle
             track = QColor(ACCENT)
@@ -866,20 +894,18 @@ class TabBadge(QWidget):
             # the circle, filling clockwise from 12 o'clock with the overall progress
             ir = QRectF(c.x() - inner, c.y() - inner, inner * 2, inner * 2)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(ACCENT_DIM))
+            p.setBrush(QColor("#8c6c4f"))       # still to do: muted caramel, light enough for the cut-out number
             p.drawEllipse(ir)
             if self.progress > 0:
-                p.setBrush(QColor(ACCENT))
+                p.setBrush(QColor(ACCENT_HI))
                 p.drawPie(ir, 90 * 16, int(-self.progress * 360 * 16))
             # the number of files left
             f = QFont(self.font())
-            f.setBold(True)
-            f.setPixelSize(max(8, int(inner * (1.05 if self.remaining < 10 else 0.85))))
+            f.setWeight(QFont.Weight.Black)
+            f.setPixelSize(max(9, round(inner * (1.55 if self.remaining < 10 else 1.1))))
             p.setFont(f)
             text_rect = QRectF(ir.adjusted(-1, 0, 1, 0))
-            p.setPen(QColor(0, 0, 0, 120))
-            p.drawText(text_rect.translated(0, 0.8), Qt.AlignmentFlag.AlignCenter, str(self.remaining))
-            p.setPen(QColor(TEXT))
+            p.setPen(QColor(PANEL))              # "negative space": the number in the bar's dark colour
             p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, str(self.remaining))
             return
         if self.state not in ("done", "error"):
@@ -910,3 +936,49 @@ class TabBadge(QWidget):
             p.drawPolyline(QPolygonF([QPointF(c.x() - s * 0.2 * k, c.y() + s * 0.01 * k),
                                       QPointF(c.x() - s * 0.06 * k, c.y() + s * 0.15 * k),
                                       QPointF(c.x() + s * 0.21 * k, c.y() - s * 0.14 * k)]))
+
+
+class NavButton(QPushButton):
+    """A top-bar tab button that can hold TabBadges inside it, at its right edge."""
+
+    GAP = 4
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.setObjectName("Nav")
+        self.setCheckable(True)
+        self._badges: list[TabBadge] = []
+        self._pad = 16
+
+    def add_badge(self, badge: "TabBadge"):
+        badge.setParent(self)
+        badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)   # clicks go to the tab
+        badge.installEventFilter(self)
+        self._badges.append(badge)
+        self._relayout()
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+            QTimer.singleShot(0, self._relayout)
+        return False
+
+    def _relayout(self):
+        shown = [b for b in self._badges if not b.isHidden()]
+        need = (sum(b.width() for b in shown) + self.GAP * (len(shown) - 1) + 8) if shown else 0
+        pad = 16 + max(0, need - 4)
+        if pad != self._pad:
+            self._pad = pad
+            self.setStyleSheet(f"QPushButton#Nav {{ padding-right: {pad}px; }}")
+            self.updateGeometry()
+        self._place()
+
+    def _place(self):
+        x = self.width() - 9
+        for b in reversed([b for b in self._badges if not b.isHidden()]):
+            x -= b.width()
+            b.move(x, (self.height() - b.height()) // 2)
+            x -= self.GAP
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place()

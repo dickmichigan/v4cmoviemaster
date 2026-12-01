@@ -649,22 +649,17 @@ class MainWindow(QMainWindow):
         tl.addWidget(brand)
         tl.addWidget(_label(f"v{__version__}", "Faint"))
         tl.addSpacing(18)
-        self.nav_encode = QPushButton("Encode")
-        self.nav_library = QPushButton("Library")
+        self.nav_encode = theme.NavButton("Encode")
+        self.nav_library = theme.NavButton("Library")
         # Each tab gets an (error) badge and a status badge: queue progress while busy, ✔ when done.
         self.badges: list[tuple[theme.TabBadge, theme.TabBadge]] = []
         self._badge_timers: list[QTimer] = []
         for i, b in enumerate((self.nav_encode, self.nav_library)):
-            b.setObjectName("Nav")
-            b.setCheckable(True)
             b.clicked.connect(lambda _=False, i=i: self.show_page(i))
             tl.addWidget(b)
-            err, st = theme.TabBadge(24, "error"), theme.TabBadge(24)
-            for x in (err, st):
-                x.setCursor(Qt.CursorShape.PointingHandCursor)
-                x.mousePressEvent = lambda _e, i=i: self.show_page(i)
-            tl.addWidget(err)
-            tl.addWidget(st)
+            err, st = theme.TabBadge(20, "error"), theme.TabBadge(20)
+            b.add_badge(err)            # inside the tab button, red ! left of the status circle
+            b.add_badge(st)
             self.badges.append((err, st))
             tm = QTimer(self)
             tm.setSingleShot(True)
