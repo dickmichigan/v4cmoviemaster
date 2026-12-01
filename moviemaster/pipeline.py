@@ -108,7 +108,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     slug = md.slugify(f"{meta['title']} {meta['year'] or ''}")
     names = {"title": md.safe_name(meta["title"]), "year": meta["year"] or "", "slug": slug,
              "imdb_id": meta["imdb_id"] or "", "tmdb_id": meta["tmdb_id"] or ""}
-    folder_name = md.safe_name(lib.fmt_names(settings.get("folder_template", "{title} ({year})"), names))
+    folder_name = md.safe_name(lib.fmt_names(settings.get("folder_template", "{slug}"), names))
     work = Path(settings.get("output_dir") or src.parent) / folder_name
     work.mkdir(parents=True, exist_ok=True)
     # Re-encoding: drop the old package.json first, so a cancelled or failed run never

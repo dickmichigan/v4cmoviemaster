@@ -101,7 +101,7 @@ JSON, passwords and keys included, so keep them private.
 | **General** | ffmpeg/ffprobe paths (blank = auto-detect), local output folder, auto-start, subtitle options |
 | **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. The active preset is chosen on the main window. |
 | **Metadata** | Provider plus API key. TMDb: free at themoviedb.org → Settings → API (a v3 key or a v4 token both work). OMDb: free at omdbapi.com. |
-| **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder and the movie folder name. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
+| **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
 | **JSON manifest** | The manifest template (see below). *Validate / preview* renders it with sample values. |
 
 Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifest template is stored in
@@ -288,7 +288,7 @@ file-naming settings. Any string can contain `{{token}}` placeholders:
 
 File names are fixed and share one base name: `Title Year_1080p.mp4`, `Title Year_eng.vtt` (forced/SDH
 tracks get `_forced` / `_sdh`) and `Title Year.json`. A missing year is tidied up, e.g.
-`Uncle Buck_1080p.mp4`. Only the movie *folder* name is a setting (Settings → Bunny.net).
+`Uncle Buck_1080p.mp4`. Each movie's folder is named after its slug, e.g. `uncle-buck-1989`. None of these names are settings.
 
 ## Notes and limitations
 

@@ -533,23 +533,21 @@ class SettingsDialog(QDialog):
     def _bunny_tab(self) -> QWidget:
         w = QWidget()
         f = QFormLayout(w)
+        self.cdn = QLineEdit(self.s.get("bunny_cdn_hostname", ""))
+        self.cdn.setPlaceholderText("yourzone.b-cdn.net  (pull zone linked to this storage zone)")
+        f.addRow("CDN hostname:", _hinted(self.cdn, 'The Pull Zone linked to this storage zone, without https://, e.g. v4cup.b-cdn.net or a custom hostname like cdn.example.com.'))
+        self.region = QComboBox()
+        self.region.addItems(list(BUNNY_REGIONS))
+        self.region.setCurrentText(self.s.get("bunny_region", next(iter(BUNNY_REGIONS))))
+        f.addRow("Primary region:", _hinted(self.region, "The zone's main region (shown on its overview page). It sets the upload host, e.g. Falkenstein → storage.bunnycdn.com, New York → ny.storage.bunnycdn.com."))
         self.zone = QLineEdit(self.s.get("bunny_storage_zone", ""))
         f.addRow("Storage zone name:", _hinted(self.zone, "The name in bunny.net → Storage → your zone, e.g. v4cup. Not the pull zone's name."))
         self.zone_pw = QLineEdit(self.s.get("bunny_storage_password", ""))
         self.zone_pw.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
         self.zone_pw.setPlaceholderText("Storage zone → FTP & API Access → Password")
         f.addRow("Storage password:", _hinted(self.zone_pw, "Storage zone → FTP & API Access → Password, e.g. 5a3f0c2e-91d4-…-b7e1. Not your account API key. The read-only password can't upload."))
-        self.region = QComboBox()
-        self.region.addItems(list(BUNNY_REGIONS))
-        self.region.setCurrentText(self.s.get("bunny_region", next(iter(BUNNY_REGIONS))))
-        f.addRow("Primary region:", _hinted(self.region, "The zone's main region (shown on its overview page). It sets the upload host, e.g. Falkenstein → storage.bunnycdn.com, New York → ny.storage.bunnycdn.com."))
-        self.cdn = QLineEdit(self.s.get("bunny_cdn_hostname", ""))
-        self.cdn.setPlaceholderText("yourzone.b-cdn.net  (pull zone linked to this storage zone)")
-        f.addRow("CDN hostname:", _hinted(self.cdn, 'The Pull Zone linked to this storage zone, without https://, e.g. v4cup.b-cdn.net or a custom hostname like cdn.example.com.'))
         self.base_path = QLineEdit(self.s.get("bunny_base_path", "movies"))
-        f.addRow("Base folder in zone:", _hinted(self.base_path, 'Folder inside the zone that holds the movie folders, no leading slash, e.g. store/movies/_m4c. Leave empty for the zone root. Library → Browse… can pick it.'))
-        self.folder_tpl = QLineEdit(self.s.get("folder_template", "{title} ({year})"))
-        f.addRow("Movie folder name:", _hinted(self.folder_tpl, 'One folder per movie, e.g. {slug} → uncle-buck-1989, or {title} ({year}) → Uncle Buck (1989). Files inside are always named like the movie: Uncle Buck 1989_1080p.mp4, Uncle Buck 1989_eng.vtt and Uncle Buck 1989.json.'))
+        f.addRow("Base folder in zone:", _hinted(self.base_path, 'Folder inside the zone that holds the movie folders, no leading slash, e.g. store/movies/_m4c. Leave empty for the zone root. Library → Browse… can pick it. Each movie gets its own folder named like uncle-buck-1989, holding Uncle Buck 1989_1080p.mp4, Uncle Buck 1989_eng.vtt and Uncle Buck 1989.json.'))
         test = QPushButton("Test connection")
         test.clicked.connect(self._test_bunny)
         f.addRow("", test)
@@ -650,7 +648,6 @@ class SettingsDialog(QDialog):
             "bunny_region": self.region.currentText(),
             "bunny_cdn_hostname": self.cdn.text().strip(),
             "bunny_base_path": self.base_path.text().strip().strip("/"),
-            "folder_template": self.folder_tpl.text().strip() or "{title} ({year})",
         })
         if s.get("active_preset") not in {p["name"] for p in self.presets}:
             s["active_preset"] = self.presets[0]["name"]

@@ -104,7 +104,7 @@ DEFAULT_SETTINGS = {
     "bunny_region": "Falkenstein (DE) - default",
     "bunny_cdn_hostname": "",          # e.g. myzone.b-cdn.net or cdn.example.com
     "bunny_base_path": "movies",       # folder inside the storage zone
-    "folder_template": "{slug}",          # e.g. "{title} ({year})" for Plex-style names
+    "folder_template": "{slug}",          # -> "uncle-buck-1989" (fixed, not a setting)
     "file_template": "{title} {year}_{suffix}",       # -> "Uncle Buck 1989_1080p.mp4"
     "subtitle_template": "{title} {year}_{lang}",     # -> "Uncle Buck 1989_eng.vtt"
     "manifest_filename": "{title} {year}.json",       # -> "Uncle Buck 1989.json" (same base as the videos)
@@ -112,7 +112,7 @@ DEFAULT_SETTINGS = {
 
 
 # Not user-editable any more: videos, subtitles and the JSON always follow these patterns.
-FIXED_NAMING = ("file_template", "subtitle_template", "manifest_filename")
+FIXED_NAMING = ("folder_template", "file_template", "subtitle_template", "manifest_filename")
 
 
 def load_settings() -> dict:
