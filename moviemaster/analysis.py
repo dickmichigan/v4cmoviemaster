@@ -49,17 +49,132 @@ def default_overrides(settings: dict, preset_name: str) -> dict:
     }
 
 
-def effective_versions(settings: dict, preset_name: str, overrides: dict | None) -> list[dict]:
-    """The preset's two versions with the per-job tweaks applied."""
-    versions = copy.deepcopy(get_preset(settings, preset_name)["versions"][:2])
+# ============================================================================ streams
+# A job's output streams are stored on the job and edited from the preview:
+#
+#   job.video_streams = [{"preset_index": 0, "edits": {...}},           # a preset version
+#                        {"custom": {...version dict...}, "edits": {...}}]  # an added one
+#   job.sub_streams   = [{"key": "e3", "edits": {...}},                 # track from analysis
+#                        {"key": "x:C:/subs/movie.srt", "file": {...}, "edits": {...}}]
+#
+# None means "the defaults": every preset version / every usable subtitle track.
+# Edits are per stream and never touch the preset; the bottom "defaults" zone (job.overrides)
+# still applies to every stream except where a stream overrides the same setting.
+
+VIDEO_FIELDS = ("max_height", "video_bitrate_kbps", "encoder", "x264_preset", "two_pass",
+                "audio_bitrate_kbps", "audio_channels", "drc", "volume_db")
+RESOLUTIONS = [2160, 1440, 1080, 720, 576, 480, 360]
+CUSTOM_BITRATES = {2160: (12000, 256), 1440: (6000, 192), 1080: (3200, 192), 720: (1600, 128),
+                   576: (1200, 128), 480: (900, 128), 360: (600, 96)}
+
+
+def _even(x: float) -> int:
+    return max(2, int(round(x / 2)) * 2)
+
+
+def default_video_streams(settings: dict, preset_name: str) -> list[dict]:
+    return [{"preset_index": i, "edits": {}}
+            for i in range(len(get_preset(settings, preset_name)["versions"][:2]))]
+
+
+def custom_video_stream(settings: dict, preset_name: str, height: int) -> dict:
+    """A new output version at ``height`` (added from the preview's + card)."""
+    base = copy.deepcopy(get_preset(settings, preset_name)["versions"][0])
+    vk, ak = CUSTOM_BITRATES.get(height, (int(height * 3), 128))
+    base.update(label=f"{height}p", suffix=f"{height}p", max_height=height, max_width=_even(height * 16 / 9),
+                video_bitrate_kbps=vk, audio_bitrate_kbps=ak)
+    return {"custom": base, "edits": {}}
+
+
+def resolve_video_streams(settings: dict, preset_name: str, overrides: dict | None,
+                          streams: list[dict] | None) -> list[dict]:
+    """Effective version dicts for a job: preset/custom base -> job defaults -> stream edits.
+
+    Each dict also carries "_edits" (set of edited keys) and "_stream" (index in ``streams``).
+    """
+    preset = get_preset(settings, preset_name)["versions"][:2]
     o = overrides or default_overrides(settings, preset_name)
-    for i, v in enumerate(versions):
-        if i < len(o.get("video_kbps", [])) and o["video_kbps"][i]:
-            v["video_bitrate_kbps"] = int(o["video_kbps"][i])
+    streams = default_video_streams(settings, preset_name) if streams is None else streams
+    out = []
+    for n, st in enumerate(streams):
+        if "preset_index" in st:
+            i = st["preset_index"]
+            if i >= len(preset):
+                continue
+            v = copy.deepcopy(preset[i])
+            kb = o.get("video_kbps", [])
+            if i < len(kb) and kb[i]:
+                v["video_bitrate_kbps"] = int(kb[i])
+        else:
+            v = copy.deepcopy(st.get("custom", {}))
         v["audio_channels"] = int(o.get("audio_channels", v.get("audio_channels", 2)))
         v["volume_db"] = float(o.get("volume_db", 0))
         v["drc"] = float(o.get("drc", 0))
-    return versions
+        edits = st.get("edits", {})
+        v.update(edits)
+        if "max_height" in edits:
+            h = int(edits["max_height"])
+            v["max_width"] = _even(h * 16 / 9)
+            v["label"] = v["suffix"] = f"{h}p"
+        v["_edits"] = set(edits)
+        v["_stream"] = n
+        out.append(v)
+    return out
+
+
+def effective_versions(settings: dict, preset_name: str, overrides: dict | None,
+                       streams: list[dict] | None = None) -> list[dict]:
+    return resolve_video_streams(settings, preset_name, overrides, streams)
+
+
+SUB_FIELDS = ("language", "forced", "main")
+
+
+def sub_key(st: dict) -> str:
+    return f"e{st['index']}" if st.get("source") == "embedded" else f"f:{st.get('path')}"
+
+
+def default_sub_streams(a: "Analysis") -> list[dict]:
+    return [{"key": sub_key(st), "edits": {}} for st in a.subtitles if st["kind"] != "unsupported"]
+
+
+def file_sub_stream(path: str) -> dict:
+    """A subtitle file the user added from the preview's + card."""
+    p = Path(path)
+    info = {"language": "und", "forced": False, "sdh": False}
+    for part in [x.lower() for x in p.stem.split(".")[1:]]:
+        if part in ff.LANG_NAMES:
+            info["language"] = part
+        elif part == "forced":
+            info["forced"] = True
+        elif part in ("sdh", "cc", "hi"):
+            info["sdh"] = True
+    ext = p.suffix.lower().lstrip(".")
+    bitmap = ext in ("sup", "idx")
+    return {"key": f"x:{path}", "edits": {}, "file": {
+        **info, "path": str(p), "source": "added", "index": None, "codec": ext, "default": False,
+        "kind": "ocr" if bitmap else "text", "bitmap": bitmap,
+        "label": ff.LANG_NAMES.get(info["language"], "Unknown") if info["language"] != "und" else p.name}}
+
+
+def resolve_sub_streams(a: "Analysis", streams: list[dict] | None) -> list[dict]:
+    """Subtitle tracks the job will produce, with edits applied ("_edits", "_stream" added)."""
+    by_key = {sub_key(st): st for st in a.subtitles}
+    streams = default_sub_streams(a) if streams is None else streams
+    out = []
+    for n, st in enumerate(streams):
+        base = st.get("file") or by_key.get(st.get("key", ""))
+        if not base:
+            continue
+        sub = dict(base)
+        edits = st.get("edits", {})
+        sub.update(edits)
+        if "language" in edits:
+            sub["label"] = ff.LANG_NAMES.get(sub["language"], sub["language"].upper())
+        sub["_edits"] = set(edits)
+        sub["_stream"] = n
+        out.append(sub)
+    return out
 
 
 def lookup_metadata(settings: dict, title: str, year, imdb=None) -> tuple[dict, Optional[str]]:
@@ -104,11 +219,31 @@ def analyze_file(path: str, settings: dict, title: str, year, imdb=None) -> Anal
 
 # ============================================================================ preview
 @dataclass
+class PillSpec:
+    kind: str
+    text: str
+    field: Optional[str] = None      # editable setting this pill controls (None = info only)
+    edited: bool = False
+    tip: str = ""
+
+
+@dataclass
 class VersionPreview:
+    index: int                       # position in job.video_streams
     label: str
     plan: Optional[enc.Plan]
-    pills: list[tuple[str, str]] = field(default_factory=list)
+    pills: list[PillSpec] = field(default_factory=list)
     detail: list[str] = field(default_factory=list)
+    custom: bool = False
+    version: dict = field(default_factory=dict)
+
+
+@dataclass
+class SubPreview:
+    index: int                       # position in job.sub_streams
+    title: str
+    pills: list[PillSpec] = field(default_factory=list)
+    sub: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -116,9 +251,10 @@ class Preview:
     source: list[tuple[str, str]]
     versions: list[VersionPreview]
     audio: list[tuple[str, str]]
-    subtitles: list[tuple[str, str]]
+    subtitles: list[SubPreview]
+    unused_subs: list[dict]          # source tracks not currently in the output (for the + card)
     warnings: list[tuple[str, str]]
-    summary: list[tuple[str, str]]       # a few compact pills for the queue list
+    summary: list[tuple[str, str]]   # a few compact pills for the queue list
 
 
 def _fps(f) -> str:
@@ -126,7 +262,16 @@ def _fps(f) -> str:
     return f"{v:.3f}".rstrip("0").rstrip(".") if abs(v - round(v)) > 0.001 else f"{round(v)}"
 
 
-def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict | None) -> Preview:
+def sub_format(st: dict) -> str:
+    c = str(st.get("codec", ""))
+    if st.get("kind") == "ocr":
+        return "PGS" if "pgs" in c or c == "sup" else "VobSub"
+    return {"subrip": "SRT", "srt": "SRT", "ass": "ASS", "ssa": "SSA", "mov_text": "MP4 text",
+            "webvtt": "VTT", "vtt": "VTT"}.get(c, c.upper() or "text")
+
+
+def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict | None,
+                  video_streams: list[dict] | None = None, sub_streams: list[dict] | None = None) -> Preview:
     s = a.source
     warnings: list[tuple[str, str]] = []
 
@@ -150,11 +295,13 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
         src_pills.append((AUDIO, f"{s.a_codec.upper()} {_ch_name(s.a_channels)} ~{s.a_kbps:.0f}k"
                                  + (f" · {s.a_lang}" if s.a_lang else "")))
 
-    # ---- versions
-    versions = effective_versions(settings, preset_name, overrides)
+    # ---- video streams
+    versions = resolve_video_streams(settings, preset_name, overrides, video_streams)
     vps = []
     for v in versions:
-        vp = VersionPreview(v.get("label", "?"), None)
+        ed = v["_edits"]
+        vp = VersionPreview(v["_stream"], v.get("label", "?"), None, version=v,
+                            custom="custom" in ((video_streams or [{}])[v["_stream"]] if video_streams else {}))
         try:
             plan = enc.plan_version(s, v, a.has_zscale)
         except ValueError as e:
@@ -162,21 +309,34 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
             vps.append(vp)
             continue
         vp.plan = plan
+
+        def pill(kind, text, fld=None, keys=(), tip=""):
+            vp.pills.append(PillSpec(kind, text, fld, any(k in ed for k in (keys or (fld,))), tip))
+
+        scaled = (plan.width, plan.height) != (s.width, s.height)
+        pill(ENCODE if scaled else NEUTRAL, f"{plan.width}×{plan.height}", "max_height",
+             tip=f"Fits inside {v.get('max_width')}×{v.get('max_height')}")
+        pill(ENCODE, f"{int(v['video_bitrate_kbps'])}k video", "video_bitrate_kbps")
         enc_name = "NVENC" if v.get("encoder") == "h264_nvenc" else "x264"
-        vp.pills.append((ENCODE, f"H.264 {enc_name}{' 2-pass' if v.get('two_pass', True) else ''}"))
-        vp.pills.append((ENCODE if (plan.width, plan.height) != (s.width, s.height) else NEUTRAL,
-                         f"{plan.width}×{plan.height}"))
-        vp.pills.append((ENCODE, f"{int(v['video_bitrate_kbps'])}k"))
-        vp.pills.append((ENCODE if s.vfr else NEUTRAL, f"{_fps(s.fps)} fps CFR"))
+        pill(ENCODE, f"H.264 {enc_name}{' 2-pass' if v.get('two_pass', True) else ''}", "encoder",
+             keys=("encoder", "x264_preset", "two_pass"),
+             tip=f"x264 preset: {v.get('x264_preset', 'medium')}" if enc_name == "x264" else "")
+        pill(ENCODE if s.vfr else NEUTRAL, f"{_fps(s.fps)} fps CFR")
         for f in plan.filters:
             if f.startswith("bwdif"):
-                vp.pills.append((ENCODE, "Deinterlace"))
+                pill(ENCODE, "Deinterlace")
             elif f.startswith("zscale"):
-                vp.pills.append((ENCODE, "HDR → SDR"))
+                pill(ENCODE, "HDR → SDR")
         if s.a_index is not None:
-            vp.pills.append((AUDIO, f"AAC {plan.audio_kbps:.0f}k {_ch_name(plan.audio_channels_out)}"))
-        vp.pills.append((INFO, f"≈ {plan.projected_gib:.2f} GiB" if plan.projected_gib >= 1
-                         else f"≈ {plan.projected_gib * 1024:.0f} MiB"))
+            pill(AUDIO, f"AAC {plan.audio_kbps:.0f}k", "audio_bitrate_kbps")
+            pill(AUDIO, _ch_name(plan.audio_channels_out).capitalize(), "audio_channels",
+                 tip="Never upmixed" if plan.audio_channels_out < int(v.get("audio_channels") or 6) else "")
+            drc = float(v.get("drc", 0))
+            pill(ENCODE if drc > 1 else NEUTRAL, f"DRC {drc:g}:1" if drc > 1 else "DRC off", "drc")
+            vol = float(v.get("volume_db", 0))
+            pill(ENCODE if vol else NEUTRAL, f"Vol {vol:+g} dB", "volume_db")
+        pill(INFO, f"≈ {plan.projected_gib:.2f} GiB" if plan.projected_gib >= 1
+             else f"≈ {plan.projected_gib * 1024:.0f} MiB")
         vp.detail = [r for r in plan.reasons if not r.startswith("WARNING")]
         for r in plan.reasons:
             if r.startswith("WARNING"):
@@ -190,57 +350,74 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
             warnings.append((INFO, f"{vp.label}: source is smaller than {v.get('max_width')}×{v.get('max_height')}, "
                                    f"kept at {s.width}×{s.height} (no upscaling)"))
         vps.append(vp)
-    if len(vps) == 2 and vps[0].plan and vps[1].plan and \
-            (vps[0].plan.width, vps[0].plan.height) == (vps[1].plan.width, vps[1].plan.height):
-        warnings.append((WARN, "Both versions come out at the same resolution"))
+    if not vps:
+        warnings.append((ERROR, "No video streams: add one before encoding"))
+    sizes = [(vp.plan.width, vp.plan.height) for vp in vps if vp.plan]
+    if len(sizes) != len(set(sizes)):
+        warnings.append((WARN, "Two video streams come out at the same resolution"))
 
-    # ---- audio
+    # ---- audio (source track; per-stream audio settings live on the video cards)
     audio: list[tuple[str, str]] = []
-    o = overrides or default_overrides(settings, preset_name)
     if s.a_index is None:
         warnings.append((WARN, "No audio track"))
     else:
         others = [st for st in a.info.get("streams", []) if st.get("codec_type") == "audio"
                   and st["index"] != s.a_index]
         audio.append((AUDIO, f"Track #{s.a_index}{' · ' + s.a_lang if s.a_lang else ''}"))
+        audio.append((NEUTRAL, f"{s.a_codec.upper()} {_ch_name(s.a_channels)}"))
         if others:
             audio.append((INFO, f"{len(others)} other track{'s' if len(others) > 1 else ''} dropped"))
-        out_ch = enc.output_channels(s, versions[0])
-        if out_ch < s.a_channels:
-            audio.append((ENCODE, f"Downmix {_ch_name(s.a_channels)} → {_ch_name(out_ch)}"))
-        if int(o.get("audio_channels", 2)) > s.a_channels and int(o.get("audio_channels", 2)) != 0:
-            audio.append((INFO, f"Source is {_ch_name(s.a_channels)} (no upmix)"))
-        drc = float(o.get("drc", 0))
-        audio.append((ENCODE, f"DRC {drc:g}:1") if drc > 1 else (NEUTRAL, "DRC off"))
-        vol = float(o.get("volume_db", 0))
-        if vol:
-            audio.append((ENCODE, f"Volume {vol:+g} dB"))
 
-    # ---- subtitles
-    subs: list[tuple[str, str]] = []
-    for st in a.subtitles:
-        name = f"{st.get('label') or st['language']}{' (forced)' if st.get('forced') else ''}"
-        where = "" if st["source"] == "embedded" else " · file"
-        if st["kind"] == "text":
-            subs.append((SUB, f"{name} · {st.get('codec', 'text')} → VTT{where}"))
-        elif st["kind"] == "ocr":
-            fmt = "PGS" if "pgs" in st.get("codec", "") or st.get("codec") == "sup" else "VobSub"
-            if not settings.get("ocr_picture_subtitles", True):
-                subs.append((WARN, f"{name} · {fmt} skipped (OCR off)"))
-            elif not a.tesseract:
-                subs.append((WARN, f"{name} · {fmt} skipped"))
-            else:
-                lang = bs.TESS_LANG.get(st["language"], st["language"])
-                subs.append((SUB, f"{name} · {fmt} → OCR → VTT{where}"))
-                if lang not in a.tesseract_langs:
-                    warnings.append((WARN, f"OCR language '{lang}' not installed. {name} will be read as English"))
+    # ---- subtitle streams
+    subs_out = resolve_sub_streams(a, sub_streams)
+    if subs_out and not any(st.get("main") is True for st in subs_out):
+        from .library import order_subtitles
+        auto = order_subtitles(subs_out, settings.get("preferred_audio_language") or "eng")[0]
+        if auto.get("main") is not False:
+            auto["main"] = True          # shown as main, but not an edit (no dashed outline)
+    used = {sub_key(st) for st in subs_out if st.get("source") != "added"}
+    unused = [st for st in a.subtitles if st["kind"] != "unsupported" and sub_key(st) not in used]
+    sps = []
+    for st in subs_out:
+        ed = st["_edits"]
+        lang_name = ff.LANG_NAMES.get(str(st.get("language", "")).lower(), "Unknown language")
+        where = {"embedded": f"track #{st.get('index')}", "sidecar": "file next to movie",
+                 "added": "added file"}.get(st.get("source"), "")
+        sp = SubPreview(st["_stream"], f"{lang_name}" + (f"  ·  {st.get('title')}" if st.get("title") else ""),
+                        sub=st)
+        sp.pills.append(PillSpec(SUB, lang_name, "language", "language" in ed,
+                                 f"Language code: {st.get('language')}"))
+        sp.pills.append(PillSpec(WARN if st.get("forced") else NEUTRAL,
+                                 "Forced only" if st.get("forced") else "Full", "forced", "forced" in ed,
+                                 "Forced = only the lines for foreign dialogue/signs"))
+        if st.get("main"):
+            sp.pills.append(PillSpec("accent", "Main track", "main", "main" in ed,
+                                     "Listed first (subtitle_1) and marked default in the manifest"))
         else:
-            subs.append((WARN, f"{name} · {st.get('codec')} unsupported"))
-    if any(st["kind"] == "ocr" for st in a.subtitles) and not a.tesseract and \
+            sp.pills.append(PillSpec(NEUTRAL, "Extra track", "main", "main" in ed,
+                                     "Click to make this the main (default) track"))
+        fmt = sub_format(st)
+        if st["kind"] == "ocr":
+            if not settings.get("ocr_picture_subtitles", True):
+                sp.pills.append(PillSpec(WARN, f"{fmt} · OCR is off, will be skipped"))
+            elif not a.tesseract:
+                sp.pills.append(PillSpec(WARN, f"{fmt} · needs Tesseract, will be skipped"))
+            else:
+                sp.pills.append(PillSpec(INFO, f"{fmt} → OCR → VTT"))
+                lang = bs.TESS_LANG.get(st["language"], st["language"])
+                if lang not in a.tesseract_langs:
+                    warnings.append((WARN, f"OCR language '{lang}' not installed. {lang_name} will be read "
+                                           f"as English"))
+        else:
+            sp.pills.append(PillSpec(INFO, f"{fmt} → VTT"))
+        sp.pills.append(PillSpec(NEUTRAL, where, tip=str(st.get("path", ""))))
+        sps.append(sp)
+    if any(st["kind"] == "ocr" for st in subs_out) and not a.tesseract and \
             settings.get("ocr_picture_subtitles", True):
-        warnings.append((WARN, "Picture subtitles found but Tesseract OCR isn't installed"))
-    if not a.subtitles:
-        subs.append((NEUTRAL, "No subtitles"))
+        warnings.append((WARN, "Picture subtitles selected but Tesseract OCR isn't installed"))
+    for st in a.subtitles:
+        if st["kind"] == "unsupported":
+            warnings.append((INFO, f"Subtitle track #{st.get('index')} ({st.get('codec')}) can't be converted"))
 
     # ---- global
     if s.vfr:
@@ -251,15 +428,15 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
     summary = []
     for vp in vps:
         if vp.plan:
-            summary.append((ENCODE, f"{vp.label} {vp.plan.video_kbps:.0f}k"))
-    n_sub = sum(1 for st in a.subtitles if st["kind"] != "unsupported")
-    if n_sub:
-        summary.append((SUB, f"{n_sub} sub{'s' if n_sub > 1 else ''}"))
+            edited = bool(vp.version.get("_edits"))
+            summary.append((ENCODE, f"{vp.label} {vp.plan.video_kbps:.0f}k" + (" *" if edited else "")))
+    if sps:
+        summary.append((SUB, f"{len(sps)} sub{'s' if len(sps) > 1 else ''}"))
     n_warn = sum(1 for k, _ in warnings if k in (WARN, ERROR))
     if n_warn:
         summary.append((ERROR if any(k == ERROR for k, _ in warnings) else WARN,
                         f"{n_warn} warning{'s' if n_warn > 1 else ''}"))
-    return Preview(src_pills, vps, audio, subs, warnings, summary)
+    return Preview(src_pills, vps, audio, sps, unused, warnings, summary)
 
 
 def _ch_name(n: int) -> str:

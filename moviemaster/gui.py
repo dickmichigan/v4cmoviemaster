@@ -30,6 +30,7 @@ from .config import get_preset, load_settings, save_settings
 from .pipeline import Job, Reporter, encode_segments, process
 from .library_view import LibraryPage
 from .settings_dialog import SettingsDialog
+from .streams_view import StreamsController
 from .theme import Pill, PillRow, SegmentedProgress, Spinner, pill_row
 
 VIDEO_EXTS = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".ts", ".m2ts", ".mts", ".webm",
@@ -123,7 +124,7 @@ class Worker(QObject):
 
 # ============================================================================ queue item
 class JobItem(QWidget):
-    ROW_HEIGHT = 104
+    ROW_HEIGHT = 114
 
     def __init__(self, job: Job):
         super().__init__()
@@ -155,10 +156,17 @@ class JobItem(QWidget):
         sp = self.bar.sizePolicy()
         sp.setRetainSizeWhenHidden(True)        # constant row height whether or not the bar shows
         self.bar.setSizePolicy(sp)
-        lay.addWidget(self.bar)
+        bar_box = QHBoxLayout()
+        bar_box.setContentsMargins(2, 6, 2, 2)  # breathing room around the progress bar
+        bar_box.addWidget(self.bar)
+        lay.addLayout(bar_box)
         self._summary_key = None
         self.setFixedHeight(self.ROW_HEIGHT)
         self.refresh()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        theme.paint_done_tint(self, self.job.state == DONE)
 
     def refresh(self, summary=None, segments=None):
         j = self.job
@@ -182,6 +190,7 @@ class JobItem(QWidget):
                 self.pills_lay.addWidget(Pill(t, k, small=True))
             self.pills_lay.addStretch(1)
         self.spinner.set_running(j.state in (ANALYZING, RUNNING))
+        self.update()                            # green wash when finished
         self.bar.setVisible(j.state in (RUNNING, DONE, FAILED, CANCELLED) and j.progress > 0)
         self.bar.set_progress(j.progress, failed=j.state in (FAILED, CANCELLED))
 
@@ -215,7 +224,11 @@ class PreviewPanel(QWidget):
         el.addStretch(2)
         self.stack.addWidget(empty)
 
-        # content
+        # content: scrolling preview on top, static "defaults" zone below it
+        page = QWidget()
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -224,7 +237,9 @@ class PreviewPanel(QWidget):
         self.body.setContentsMargins(12, 4, 12, 14)
         self.body.setSpacing(10)
         scroll.setWidget(body)
-        self.stack.addWidget(scroll)
+        pl.addWidget(scroll, 1)
+        self.stack.addWidget(page)
+        self.streams = StreamsController(self)
 
         # header
         self.h_title = _label(name="H1", wrap=True)
@@ -264,13 +279,17 @@ class PreviewPanel(QWidget):
         self.dyn.setSpacing(10)
         self.body.addLayout(self.dyn)
 
-        # adjustments card
+        # defaults zone (static, below the scrolling preview)
         card = QFrame()
-        card.setObjectName("Card")
+        card.setObjectName("SubCard")
         outer_adj = QVBoxLayout(card)
         outer_adj.setContentsMargins(14, 11, 14, 14)
         outer_adj.setSpacing(10)
-        outer_adj.addWidget(_label("ADJUSTMENTS", "Section"))
+        adj_head = QHBoxLayout()
+        adj_head.addWidget(_label("DEFAULTS FOR EVERY STREAM", "Section"))
+        adj_head.addStretch(1)
+        adj_head.addWidget(_label("Stream edits (dashed) override these", "Faint"))
+        outer_adj.addLayout(adj_head)
         g = QGridLayout()
         outer_adj.addLayout(g)
         g.setContentsMargins(0, 0, 0, 0)
@@ -304,22 +323,20 @@ class PreviewPanel(QWidget):
                             "1 dB of output, with automatic make-up gain. Quiet dialogue comes up and loud\n"
                             "effects come down. 0 = off. Default 6.")
         self.drc.valueChanged.connect(self._edited)
-        r = 0
-        g.addWidget(_label("Preset", "Muted"), r, 0)
-        g.addWidget(self.preset, r, 1, 1, 3)
-        r += 1
-        g.addWidget(self.vb_lbl[0], r, 0)
-        g.addWidget(self.vb[0], r, 1)
-        g.addWidget(self.vb_lbl[1], r, 2)
-        g.addWidget(self.vb[1], r, 3)
-        r += 1
-        g.addWidget(_label("Audio channels", "Muted"), r, 0)
-        g.addWidget(self.channels, r, 1)
-        g.addWidget(_label("Volume boost", "Muted"), r, 2)
-        g.addWidget(self.volume, r, 3)
-        r += 1
-        g.addWidget(_label("DRC ratio", "Muted"), r, 0)
-        g.addWidget(self.drc, r, 1)
+        # compact 3-row grid: preset | video bitrates | audio, with the buttons beside the audio row
+        g.addWidget(_label("Preset", "Muted"), 0, 0)
+        g.addWidget(self.preset, 0, 1, 1, 5)
+        g.addWidget(self.vb_lbl[0], 1, 0)
+        g.addWidget(self.vb[0], 1, 1)
+        g.addWidget(self.vb_lbl[1], 1, 2)
+        g.addWidget(self.vb[1], 1, 3)
+        g.addWidget(_label("Channels", "Muted"), 1, 4)
+        g.addWidget(self.channels, 1, 5)
+        g.addWidget(_label("DRC ratio", "Muted"), 2, 0)
+        g.addWidget(self.drc, 2, 1)
+        g.addWidget(_label("Volume", "Muted"), 2, 2)
+        g.addWidget(self.volume, 2, 3)
+        r = 2
         btns = QHBoxLayout()
         self.reset_btn = QPushButton("Reset")
         self.reset_btn.setObjectName("Flat")
@@ -329,11 +346,16 @@ class PreviewPanel(QWidget):
         btns.addStretch(1)
         btns.addWidget(self.reset_btn)
         btns.addWidget(self.all_btn)
-        g.addLayout(btns, r, 2, 1, 2)
+        g.addLayout(btns, r, 4, 1, 2)
         g.setColumnStretch(1, 1)
         g.setColumnStretch(3, 1)
+        g.setColumnStretch(5, 1)
         self.adjust_card = card
-        self.body.addWidget(card)
+        zone = QWidget()
+        zl = QVBoxLayout(zone)
+        zl.setContentsMargins(12, 8, 12, 12)
+        zl.addWidget(card)
+        pl.addWidget(zone)
         self.body.addStretch(1)
 
     # ------------------------------------------------------------ binding
@@ -420,30 +442,15 @@ class PreviewPanel(QWidget):
                 cl.addLayout(row)
             return
         try:
-            pv = an.build_preview(a, s, job.preset_name, job.overrides)
+            pv = an.build_preview(a, s, job.preset_name, job.overrides, job.video_streams, job.sub_streams)
         except Exception as e:  # never let a preview bug take the window down
             self._section("PROBLEM", [("error", f"Preview failed: {e}")])
             return
-        self._section("SOURCE", pv.source, grey=True)
-        outs = QHBoxLayout()
-        outs.setSpacing(10)
-        for vp in pv.versions:
-            right = f"{vp.plan.projected_kbps:.0f} kbps avg" if vp.plan else ""
-            card, cl = self._card(f"OUTPUT · {vp.label}", right=right, add=False)
-            cl.addWidget(pill_row(vp.pills))
-            for d in vp.detail:
-                cl.addWidget(_label("· " + d, "Faint", wrap=True))
-            cl.addStretch(1)
-            outs.addWidget(card, 1)
-        self.dyn.addLayout(outs)
-        mid = QHBoxLayout()
-        mid.setSpacing(10)
-        for title, pills in (("AUDIO", pv.audio), ("SUBTITLES", pv.subtitles)):
-            card, cl = self._card(title, grey=True, add=False)
-            cl.addWidget(pill_row(pills))
-            cl.addStretch(1)
-            mid.addWidget(card, 1)
-        self.dyn.addLayout(mid)
+        self._section("SOURCE", pv.source + [("audio", f"Audio: {t}") for k, t in pv.audio[:1]] +
+                      pv.audio[2:], grey=True)
+        self.dyn.addSpacing(4)
+        self.streams.build(self.dyn, pv, editable)
+        self.dyn.addSpacing(4)
         if pv.warnings:
             n = sum(1 for k, _ in pv.warnings if k in ("warn", "error"))
             card, cl = self._card("WARNINGS", right=f"{n} to check" if n else "notes only")
@@ -500,6 +507,9 @@ class PreviewPanel(QWidget):
         if self.job.overrides:
             fresh.update({k: self.job.overrides[k] for k in ("audio_channels", "volume_db", "drc")})
         self.job.overrides = fresh
+        if self.job.video_streams is not None:     # keep added streams; preset ones follow the new preset
+            customs = [st for st in self.job.video_streams if "custom" in st]
+            self.job.video_streams = (an.default_video_streams(self.win.settings, name) + customs) if customs else None
         self._load_overrides(fresh)
         self.changed.emit(self.job)
 
@@ -876,13 +886,15 @@ class MainWindow(QMainWindow):
         if job.analysis is None:
             return []
         try:
-            return an.build_preview(job.analysis, self.settings, job.preset_name, job.overrides).summary
+            return an.build_preview(job.analysis, self.settings, job.preset_name, job.overrides,
+                                    job.video_streams, job.sub_streams).summary
         except Exception:
             return [("error", "preview error")]
 
     def _segments_for(self, job: Job):
         try:
-            return encode_segments(an.effective_versions(self.settings, job.preset_name, job.overrides))
+            return encode_segments(an.resolve_video_streams(self.settings, job.preset_name, job.overrides,
+                                                            job.video_streams))
         except Exception:
             return None
 

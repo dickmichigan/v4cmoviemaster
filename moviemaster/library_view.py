@@ -91,7 +91,7 @@ def upload_segments(pkg: lib.Package) -> list[tuple[str, float]]:
 
 # ============================================================================ list rows
 class _Row(QWidget):
-    HEIGHT = 104
+    HEIGHT = 114
 
     def __init__(self):
         super().__init__()
@@ -124,9 +124,19 @@ class _Row(QWidget):
         sp.setRetainSizeWhenHidden(True)
         self.bar.setSizePolicy(sp)
         self.bar.hide()
-        lay.addWidget(self.bar)
+        bar_box = QHBoxLayout()
+        bar_box.setContentsMargins(2, 6, 2, 2)  # breathing room around the progress bar
+        bar_box.addWidget(self.bar)
+        lay.addLayout(bar_box)
+        self.done = False
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        theme.paint_done_tint(self, self.done)
 
     def set_state(self, text: str, kind: str, tip: str = ""):
+        self.done = kind == "copy"            # "Uploaded" / "Live": finished, so tint green
+        self.update()
         _clear(self.state)
         self.state.addWidget(Pill(text, kind, tip, small=True))
 

@@ -5,8 +5,8 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPalette, QPen, QPolygonF
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QLabel, QLayout, QSizePolicy, QWidget
 
 # ---------------------------------------------------------------- palette
@@ -45,9 +45,11 @@ PILLS = {
     "accent":  ("#e7b88a", (200, 146, 95)),
 }
 
-RADIUS = 6       # buttons, inputs, small surfaces
-RADIUS_CARD = 8  # cards and list rows
-RADIUS_PANEL = 11  # the big panels
+RADIUS = 5       # buttons, inputs, small surfaces
+RADIUS_CARD = 7  # cards and list rows
+RADIUS_PANEL = 9  # the big panels
+GREEN = "#86c274"          # completed work
+GREEN_TINT = (134, 194, 116)
 
 QSS = f"""
 * {{ outline: 0; }}
@@ -83,6 +85,15 @@ QPushButton#Nav {{ background: transparent; border: 1px solid transparent; color
                    padding: 6px 16px; font-weight: 600; border-radius: {RADIUS}px; }}
 QPushButton#Nav:hover {{ color: {TEXT}; background: {INPUT}; }}
 QPushButton#Nav:checked {{ color: {ACCENT_HI}; background: {CARD}; border-color: #4d3d31; }}
+QPushButton#AddCard {{ background: transparent; border: 1px dashed {BORDER_HI}; border-radius: {RADIUS_CARD}px;
+                       color: {MUTED}; font-weight: 600; text-align: center; }}
+QPushButton#AddCard:hover {{ border-color: {ACCENT}; color: {ACCENT_HI}; background: rgba(200,146,95,0.06); }}
+QPushButton#AddCard:disabled {{ color: {FAINT}; border-color: {BORDER}; }}
+QPushButton#Remove {{ background: transparent; border: 1px solid transparent; color: {FAINT};
+                      padding: 0; min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px;
+                      border-radius: 11px; font-size: 12pt; }}
+QPushButton#Remove:hover {{ color: #f2908a; background: rgba(230,96,90,0.15); }}
+QFrame#Editor {{ background: {CARD_HI}; border: 1px solid {SELECT_BORDER}; border-radius: {RADIUS_CARD}px; }}
 QPushButton#Flat {{ background: transparent; border: 1px solid transparent; color: {MUTED}; padding: 4px 10px; }}
 QPushButton#Flat:hover {{ color: {TEXT}; background: {INPUT}; border-color: {BORDER_HI}; }}
 
@@ -193,20 +204,45 @@ def apply(app: QApplication) -> None:
 
 
 class Pill(QLabel):
-    """Small rounded tag. ``kind`` is a key of PILLS."""
+    """Small rounded tag. ``kind`` is a key of PILLS.
 
-    def __init__(self, text: str, kind: str = "neutral", tooltip: str = "", small: bool = False):
+    ``clickable`` pills show a hover state and emit ``clicked``; ``edited`` pills (a setting
+    changed just for this stream) get a dashed outline.
+    """
+    clicked = Signal()
+
+    def __init__(self, text: str, kind: str = "neutral", tooltip: str = "", small: bool = False,
+                 clickable: bool = False, edited: bool = False):
         super().__init__(text)
         fg, (r, g, b) = PILLS.get(kind, PILLS["neutral"])
         h = 18 if small else 22
         self.setFixedHeight(h)
-        self.setStyleSheet(
-            f"QLabel {{ color: {fg}; background: rgba({r},{g},{b},0.15); border: 1px solid rgba({r},{g},{b},0.38);"
-            f" border-radius: {h // 2}px; padding: 0 {7 if small else 9}px; font-size: {8 if small else 9}pt;"
-            f" font-weight: 600; }}")
+        style = "dashed" if edited else "solid"
+        border_a = 0.85 if edited else 0.38
+        css = (f"QLabel {{ color: {fg}; background: rgba({r},{g},{b},0.15);"
+               f" border: 1px {style} rgba({r},{g},{b},{border_a});"
+               f" border-radius: {h // 2}px; padding: 0 {7 if small else 9}px; font-size: {8 if small else 9}pt;"
+               f" font-weight: 600; }}")
+        if clickable:
+            css += (f" QLabel:hover {{ background: rgba({r},{g},{b},0.30);"
+                    f" border: 1px {style} rgba({r},{g},{b},0.95); }}")
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet(css)
+        self._clickable = clickable
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        if tooltip:
-            self.setToolTip(tooltip)
+        tip = tooltip
+        if clickable:
+            tip = (tip + "\n" if tip else "") + ("Edited for this stream. Click to change or reset."
+                                                  if edited else "Click to change for this stream only")
+        if tip:
+            self.setToolTip(tip)
+
+    def mousePressEvent(self, e):
+        if self._clickable and e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+            e.accept()
+            return
+        super().mousePressEvent(e)
 
 
 class FlowLayout(QLayout):
@@ -320,10 +356,12 @@ def pill_row(pills: list[tuple[str, str]], small: bool = False) -> QWidget:
 class SegmentedProgress(QWidget):
     """A thick progress bar split into task segments (e.g. 1080p pass 1 | pass 2 | 720p … | subs).
 
-    ``set_segments([(label, weight), …])`` defines the tasks. ``set_progress(p)`` takes the
-    overall 0..1 progress; each segment fills in turn, the active one gets a brighter edge,
-    and hovering shows which task is which.
+    ``set_segments([(label, weight), …])`` defines the tasks; ``set_progress(p)`` takes the overall
+    0..1 progress. Finished segments turn green, the active one fills in caramel with a pulsing
+    gradient sweeping across it, and hovering shows which task is which.
     """
+
+    GAP = 6
 
     def __init__(self, height: int = 10, parent: QWidget | None = None):
         super().__init__(parent)
@@ -333,6 +371,10 @@ class SegmentedProgress(QWidget):
         self._segs: list[tuple[str, float, float]] = [("", 0.0, 1.0)]
         self._p = 0.0
         self._failed = False
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self._tick)
         self.setMouseTracking(True)
 
     def set_segments(self, segments: list[tuple[str, float]]):
@@ -342,6 +384,8 @@ class SegmentedProgress(QWidget):
             start = acc / total
             acc += max(w, 0.0)
             out.append((label, start, acc / total))
+        if out:                                   # float sums can land a hair above/below 1.0
+            out[-1] = (out[-1][0], out[-1][1], 1.0)
         self._segs = out or [("", 0.0, 1.0)]
         self.update()
 
@@ -353,6 +397,29 @@ class SegmentedProgress(QWidget):
             label = self.current_label()
             if label:
                 self.setToolTip(f"{label} · {p * 100:.0f}% overall")
+        self._update_timer()
+
+    def _active(self) -> bool:
+        return 0.0 < self._p < 1.0 and not self._failed and self.isVisible()
+
+    def _update_timer(self):
+        if self._active():
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._update_timer()
+
+    def hideEvent(self, e):
+        self._timer.stop()
+        super().hideEvent(e)
+
+    def _tick(self):
+        self._phase = (self._phase + 0.022) % 1.0
+        self.update()
 
     def current_label(self) -> str:
         for label, a, b in self._segs:
@@ -361,30 +428,48 @@ class SegmentedProgress(QWidget):
         return ""
 
     def paintEvent(self, _e):
+        import math
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        gap = 3 if len(self._segs) > 1 else 0
+        gap = self.GAP if len(self._segs) > 1 else 0
         r = h / 2
-        usable = w - gap * (len(self._segs) - 1)
+        usable = max(1.0, w - gap * (len(self._segs) - 1))
+        # Every segment gets at least a short pill (tiny steps like "Analyze" would otherwise be dots);
+        # the space for that comes proportionally out of the bigger segments.
+        min_w = min(h * 2.2, usable / max(1, len(self._segs)))
+        raw = [usable * (b - a) for _l, a, b in self._segs]
+        small = sum(min_w for x_ in raw if x_ < min_w)
+        big = sum(x_ for x_ in raw if x_ >= min_w) or 1.0
+        scale = max(0.0, (usable - small) / big)
+        widths = [min_w if x_ < min_w else x_ * scale for x_ in raw]
         x = 0.0
-        fill = QColor(PILLS["error"][0] if self._failed else ACCENT)
-        done_col = QColor(fill)
-        done_col.setAlpha(235)
-        for i, (_label, a, b) in enumerate(self._segs):
-            sw = max(2.0, usable * (b - a))
-            rect = QRectF(x, 0, sw, h)
-            p.setPen(Qt.PenStyle.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
+        for (_label, a, b), sw in zip(self._segs, widths):
             p.setBrush(QColor(TRACK))
-            p.drawRoundedRect(rect, r, r)
+            p.drawRoundedRect(QRectF(x, 0, sw, h), r, r)
             if self._p > a:
-                frac = 1.0 if self._p >= b else (self._p - a) / max(b - a, 1e-9)
-                fw = max(h if frac > 0 else 0, sw * frac)      # keep the rounded cap visible
-                p.setBrush(done_col if frac >= 1.0 else fill)
-                p.drawRoundedRect(QRectF(x, 0, min(fw, sw), h), r, r)
-                if 0 < frac < 1.0:                              # active segment: bright leading edge
-                    p.setBrush(QColor(ACCENT_HI))
-                    p.drawRoundedRect(QRectF(x + min(fw, sw) - min(h, fw), 0, min(h, fw), h), r, r)
+                frac = 1.0 if (self._p >= b or self._p >= 0.9999) else (self._p - a) / max(b - a, 1e-9)
+                fw = min(sw, max(h, sw * frac))                 # keep the rounded cap visible
+                rect = QRectF(x, 0, fw, h)
+                if self._failed:
+                    p.setBrush(QColor(PILLS["error"][0]))
+                elif frac >= 1.0:
+                    p.setBrush(QColor(GREEN))                   # finished task
+                else:
+                    # active task: caramel with a soft highlight sweeping across, gently pulsing
+                    pulse = 0.5 + 0.5 * math.sin(self._phase * 2 * math.pi * 2)
+                    grad = QLinearGradient(rect.left(), 0, rect.left() + max(fw, 1), 0)
+                    base = QColor(ACCENT)
+                    hi = QColor(ACCENT_HI).lighter(int(110 + 18 * pulse))
+                    c = self._phase
+                    grad.setColorAt(0.0, base)
+                    grad.setColorAt(max(0.0, c - 0.18), base)
+                    grad.setColorAt(c, hi)
+                    grad.setColorAt(min(1.0, c + 0.18), base)
+                    grad.setColorAt(1.0, base)
+                    p.setBrush(grad)
+                p.drawRoundedRect(rect, r, r)
             x += sw + gap
         p.end()
 
@@ -440,3 +525,17 @@ class Spinner(QWidget):
         p.setPen(QPen(self._color, pw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawArc(rect, -self._angle * 16, 100 * 16)
         p.end()
+
+
+def paint_done_tint(widget: QWidget, on: bool):
+    """Soft green wash over a finished row (drawn inside the row card's rounded border)."""
+    if not on:
+        return
+    p = QPainter(widget)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    r, g, b = GREEN_TINT
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(r, g, b, 26))
+    # match the list row's card: QSS draws it with a 3px/2px item margin and a 1px border
+    p.drawRoundedRect(QRectF(widget.rect()).adjusted(3, 4, -3, -4), RADIUS_CARD - 1, RADIUS_CARD - 1)
+    p.end()

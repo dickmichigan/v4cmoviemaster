@@ -160,17 +160,21 @@ def _subtitle_name(s: dict) -> str:
 
 
 def order_subtitles(subs: list[dict], preferred_lang: str = "eng") -> list[dict]:
-    """Main track first: full (not forced/SDH) subtitles in the preferred language, the
-    file's default track, then the rest in their original order."""
+    """Main track first: the one picked in the preview if any, else full (not forced/SDH)
+    subtitles in the preferred language, the file's default track, then the rest."""
     pref = {preferred_lang.lower()} if preferred_lang else set()
     for group in ({"en", "eng"}, {"es", "spa"}, {"fr", "fre", "fra"}, {"de", "ger", "deu"}):
         if pref & group:
             pref |= group
     if not pref:
         pref = {"en", "eng"}
-    return [s for _i, s in sorted(enumerate(subs), key=lambda t: (
-        bool(t[1].get("forced")), str(t[1].get("language", "")).lower() not in pref,
-        bool(t[1].get("sdh")), not t[1].get("default"), t[0]))]
+    def rank(t):
+        i, st = t
+        main = st.get("main")
+        return (0 if main is True else (2 if main is False else 1),   # chosen in the preview wins
+                bool(st.get("forced")), str(st.get("language", "")).lower() not in pref,
+                bool(st.get("sdh")), not st.get("default"), i)
+    return [st for _i, st in sorted(enumerate(subs), key=rank)]
 
 
 def manifest_values(pkg: Package, bunny: BunnyStorage, remote: str, mname: str,

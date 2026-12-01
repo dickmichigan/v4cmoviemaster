@@ -14,7 +14,7 @@ from . import encoding as enc
 from . import ffmpeg_tools as ff
 from . import library as lib
 from . import metadata as md
-from .analysis import analyze_file, effective_versions, lookup_metadata
+from .analysis import analyze_file, lookup_metadata, resolve_sub_streams, resolve_video_streams
 
 
 class Job:
@@ -36,6 +36,8 @@ class Job:
         self.analysis = None                    # analysis.Analysis, filled in the background
         self.analysis_error: str | None = None
         self.log: list[str] = []
+        self.video_streams: list[dict] | None = None   # per-job output streams (None = preset defaults)
+        self.sub_streams: list[dict] | None = None
 
 
 class Reporter:
@@ -68,7 +70,9 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         raise ff.FFmpegError("ffmpeg/ffprobe not found. Put ffmpeg.exe and ffprobe.exe next to the app, "
                              "add them to PATH, or set their paths in Settings.")
     src = Path(job.path)
-    versions = effective_versions(settings, job.preset_name, job.overrides)
+    versions = resolve_video_streams(settings, job.preset_name, job.overrides, job.video_streams)
+    if not versions:
+        raise ValueError("This movie has no video streams. Add one in the preview before encoding.")
 
 
     def overall(base: float, span: float):
@@ -117,14 +121,22 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
             f"volume {float(o.get('volume_db', 0)):+g} dB, DRC "
             f"{str(versions[0]['drc']) + ':1' if versions[0]['drc'] > 1 else 'off'}")
 
-    # 3. Encode the two versions -----------------------------------------
+    # 3. Encode the video streams ---------------------------------------
     outputs = []
+    used_files: set[str] = set()
     for i, v in enumerate(versions):
         if cancel.is_set():
             raise ff.Cancelled()
         fname = md.safe_name(lib.fmt_names(settings.get("file_template", "{slug}-{suffix}"),
                                            {**names, "suffix": v.get("suffix") or v.get("label") or f"v{i + 1}",
                                             "label": v.get("label", "")}))
+        base_name, k = fname, 2
+        while fname.lower() in used_files:          # two streams with the same label
+            fname, k = f"{base_name}_{k}", k + 1
+        used_files.add(fname.lower())
+        if v.get("_edits"):
+            rep.log(f"{v.get('label')}: stream edits: " +
+                    ", ".join(f"{key}={v[key]}" for key in sorted(v["_edits"])))
         dst = work / f"{fname}.mp4"
         plan = enc.plan_version(srcinfo, v, has_zscale)
         rep.log(f"{v.get('label')}: encode -> {dst.name} {plan.width}x{plan.height} "
@@ -204,19 +216,21 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         rep.log(f"  {n} cues written. OCR text can contain errors, so spot-check {dst.name}.")
         return True
 
-    if settings.get("extract_subtitles", True):
-        streams = ff.subtitle_streams(info)
-        if not streams:
-            rep.log("No embedded subtitle streams.")
-        for s in streams:
-            if cancel.is_set():
-                raise ff.Cancelled()
-            what = f"Subtitle #{s['index']} ({s['codec']})"
-            if not s["text_based"]:
-                if s["codec"] in bs.SUPPORTED_CODECS:
-                    ocr(str(src), s["index"], s, video_start, what)
-                else:
-                    rep.log(f"Skipping {what} ({s['label']}): this picture format isn't supported for OCR.")
+    selected = resolve_sub_streams(a, job.sub_streams)
+    if not selected:
+        rep.log("No subtitle streams selected.")
+    for s in selected:
+        if cancel.is_set():
+            raise ff.Cancelled()
+        s = {**s, "label": s.get("label") or ff.LANG_NAMES.get(s.get("language", ""), "Unknown"),
+             "sdh": bool(s.get("sdh")), "forced": bool(s.get("forced"))}
+        if s.get("source") == "embedded":
+            what = f"Subtitle #{s['index']} ({s.get('codec')})"
+            if s["kind"] == "ocr":
+                ocr(str(src), s["index"], s, video_start, what)
+                continue
+            if s["kind"] != "text":
+                rep.log(f"Skipping {what} ({s['label']}): this picture format isn't supported for OCR.")
                 continue
             dst = sub_name(s["language"], s["forced"], s["sdh"])
             try:
@@ -225,12 +239,9 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
                 rep.log(f"{what} ({s['label']}) -> {dst.name}")
             except ff.FFmpegError as e:
                 rep.log(f"WARNING: subtitle #{s['index']} failed: {e}")
-    if settings.get("include_sidecar_subtitles", True):
-        for s in ff.find_sidecar_subtitles(src):
-            if cancel.is_set():
-                raise ff.Cancelled()
-            what = f"Sidecar {Path(s['path']).name}"
-            if s.get("bitmap"):
+        else:
+            what = f"{'Added' if s.get('source') == 'added' else 'Sidecar'} {Path(s['path']).name}"
+            if s["kind"] == "ocr":
                 ocr(s["path"], None, s, 0.0, what)
                 continue
             dst = sub_name(s["language"], s["forced"], s["sdh"])
@@ -239,7 +250,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
                 subs.append({**s, "path": dst})
                 rep.log(f"{what} -> {dst.name}")
             except ff.FFmpegError as e:
-                rep.log(f"WARNING: sidecar subtitle {s['path']} failed: {e}")
+                rep.log(f"WARNING: subtitle file {s['path']} failed: {e}")
 
     # 5. Package --------------------------------------------------------
     job.status = "Packaging"
@@ -259,7 +270,10 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
                 for o in outputs],
         subtitles=[{"language": s["language"], "label": s.get("label", ""), "filename": s["path"].name,
                     "default": bool(s.get("default")), "forced": bool(s.get("forced")),
-                    "sdh": bool(s.get("sdh")), "origin": s.get("codec", "")} for s in subs],
+                    "sdh": bool(s.get("sdh")), "origin": s.get("codec", ""),
+                    **({"main": s["main"]} if "main" in s.get("_edits", ()) else {})} for s in subs],
+        streams={"video_edits": [sorted(v.get("_edits", ())) for v in versions],
+                 "subtitle_edits": [sorted(s.get("_edits", ())) for s in subs]},
     )
     lib.write_package(work, data)
     rep.log(f"Package ready: {work} ({len(outputs)} videos, {len(subs)} subtitles). "

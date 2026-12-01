@@ -158,11 +158,26 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   * every subtitle track and how it becomes VTT (direct or OCR)
   * **warnings**, e.g. variable frame rate, the source being smaller than the target, both versions
     coming out the same size, an OCR language not installed, or a metadata match failing
-* **Adjustments** (per movie). Change the preset, each version's video bitrate, the audio channel
-  layout (*Stereo*, *Mono*, *5.1*, or *Source up to 5.1*; it never upmixes), **volume boost** (dB) and
-  **DRC** (on by default, ratio **6:1**). The preview updates instantly. *Apply to all queued* copies
-  the adjustments to every other waiting movie. If the title match is wrong, fix *Search title / Year*
-  and press *Look up*.
+* **Video and subtitle streams** (per movie). The preview lists every output stream as its own card,
+  one under another:
+  * **Video streams** start as the preset's versions (e.g. 1080p and 720p). Remove one with **×**, or
+    use the dashed **＋ Add video stream** card to bring back a preset version or add a new
+    2160p…360p stream.
+  * **Subtitle streams** start as every usable track (embedded, or files next to the movie). Remove
+    one with **×**, or use **＋ Add subtitle stream** to add an unused track or any `.srt/.ass/.vtt/.sup/.idx`
+    file.
+  * The dashed add card is always there, even after every stream is removed.
+  * **Click a pill to edit that setting for that stream only**. On video streams that's resolution,
+    video bitrate, encoder/preset/two-pass, AAC bitrate, channels, DRC and volume. On subtitle streams
+    it's language, forced, and main track. Edited pills get a **dashed outline**. The editor's *Reset
+    to default* removes the edit, and choosing the default value again does the same.
+    *Reset streams* restores the preset's streams and all tracks.
+  * The **main** subtitle track is listed first (`subtitle_1`) and marked default in the manifest.
+* **Defaults for every stream** (the fixed zone below the preview). Set the preset, each preset
+  version's video bitrate, audio channels, **volume boost** and **DRC** (on by default, ratio
+  **6:1**). These apply to every stream except where a stream has its own (dashed) edit.
+  *Apply to all queued* copies them to every other waiting movie. Stream edits stay per movie. If the
+  title match is wrong, fix *Search title / Year* and press *Look up*.
 * **Start queue** encodes every *Ready* movie one after another. Files dropped while it runs are picked
   up too. **Stop** cancels the current job and halts the queue. **Retry failed** puts failed or
   cancelled jobs back to *Ready*.
