@@ -117,7 +117,20 @@ class ThemeTab(QWidget):
         r = 0
         for group, rows in theme.PALETTE_GROUPS:
             sec = _label(group.upper(), "Section")
-            grid.addWidget(sec, r, 0, 1, 3)
+            if group in theme.STATE_GROUPS:
+                # task states have their own Reset: back to the default colours, whatever the preset
+                head = QHBoxLayout()
+                head.setSpacing(8)
+                head.addWidget(sec)
+                rb = QPushButton("↺  Reset")
+                rb.setObjectName("Flat")
+                rb.setToolTip(f"Back to the default {group.lower()} colours")
+                rb.clicked.connect(lambda _=False, keys=[k for k, _ in rows]: self._reset_keys(keys))
+                head.addWidget(rb)
+                head.addStretch(1)
+                grid.addLayout(head, r, 0, 1, 4)
+            else:
+                grid.addWidget(sec, r, 0, 1, 3)
             r += 1
             for key, text in rows:
                 sw = _Swatch(lambda c, k=key: self._set(k, c))
@@ -192,7 +205,8 @@ class ThemeTab(QWidget):
         pl.addWidget(card)
         self.done_card = QFrame()
         self.failed_card = QFrame()
-        for f, text in ((self.done_card, "Encoded"), (self.failed_card, "Failed")):
+        self.running_card = QFrame()
+        for f, text in ((self.running_card, "Encoding"), (self.done_card, "Encoded"), (self.failed_card, "Failed")):
             fl = QHBoxLayout(f)
             fl.setContentsMargins(12, 8, 12, 8)
             fl.addWidget(_label(f"{text} card"))
@@ -241,7 +255,7 @@ class ThemeTab(QWidget):
         self.preview.setStyleSheet(theme.build_qss(p) +
                                    f"QFrame#ThemePreview {{ background: {p['bg']}; border: 1px solid {p['border']};"
                                    f" border-radius: {theme.RADIUS_PANEL}px; }}")
-        for f, key in ((self.done_card, "done"), (self.failed_card, "failed")):
+        for f, key in ((self.running_card, "running"), (self.done_card, "done"), (self.failed_card, "failed")):
             f.setStyleSheet(f"QFrame {{ background: {p[key + '_card']}; border: 1px solid "
                             f"{theme.mix(p[key + '_card'], p[key], 0.32)}; border-radius: {theme.RADIUS_CARD}px; }}"
                             f"QLabel {{ border: none; color: {p['text']}; }}")
@@ -273,6 +287,14 @@ class ThemeTab(QWidget):
         sw, hx = self._rows[key]
         sw.set_colour(self.pal[key])
         hx.setText(self.pal[key])
+        self._changed()
+
+    def _reset_keys(self, keys):
+        for k in keys:
+            self.pal[k] = theme.DEFAULT_PALETTE[k]
+            sw, hx = self._rows[k]
+            sw.set_colour(self.pal[k])
+            hx.setText(self.pal[k])
         self._changed()
 
     def _typed(self, key: str, edit: QLineEdit):

@@ -201,10 +201,12 @@ You can also drag movie files onto the `.exe` icon to queue them.
 * **Presets.** Five built-in schemes: **Coffee** (the default), **Midnight**, **Forest**, **Plum** and
   **Slate**. They're made from Coffee by changing each colour's hue and saturation while keeping its
   exact *luminance* (perceived brightness), so every light/dark relationship and all the contrast
-  are the same, only the colour changes. Green still means finished and red still means failed in
-  every scheme.
-* **Every colour is editable**, grouped as backgrounds, inputs and lines, text, accent, buttons
-  and status. Click a swatch to pick a colour or type a hex value. The preview on the right
+  are the same, only the colour changes. The task-state colours are shared by every scheme:
+  in progress is caramel orange-yellow (running cards, progress bars, throbbers, the tab badges),
+  finished is green and failed is red.
+* **Every colour is editable**, grouped as backgrounds, inputs and lines, text, accent, buttons,
+  and the three task states (*In progress*, *Finished*, *Failed*), which each have their own
+  **↺ Reset** back to the default colours. Click a swatch to pick a colour or type a hex value. The preview on the right
   updates as you go.
 * **Save as…** stores the colours as a named theme; **Import…** / **Export…** share them as a
   `.json` file; **Delete** removes a saved one; **Open folder** shows

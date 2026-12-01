@@ -3,7 +3,7 @@
 The built-in schemes are made from the default ("Coffee") palette by moving each colour's hue and
 saturation, then re-solving its lightness so its *luminance* (perceived brightness) is exactly what
 it was. Every light/dark relationship, and so all the contrast, carries over: only the colour
-changes. Status colours (finished green, failed red) keep their meaning and stay as they are.
+changes. Task-state colours (in progress, finished, failed) keep their meaning and stay as they are.
 
 Saved presets are JSON files in %APPDATA%\\V4CMovieMaster\\profiles\\theme\\, the same as saved logins,
 so they can be imported, exported and shared.
@@ -16,7 +16,7 @@ import colorsys
 from .theme import DEFAULT_PALETTE, PALETTE_KEYS
 
 ACCENT_KEYS = {"accent", "accent_hi", "accent_dim", "accent_text", "select", "select_border", "tab_border"}
-FIXED_KEYS = {"done", "done_card", "failed", "failed_card", "danger_text"}
+FIXED_KEYS = {"running", "running_card", "done", "done_card", "failed", "failed_card", "danger_text"}
 DEFAULT_NAME = "Coffee"
 
 

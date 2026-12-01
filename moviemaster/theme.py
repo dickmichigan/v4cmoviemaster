@@ -50,7 +50,9 @@ DEFAULT_PALETTE = {
     "button_pressed": "#2a2725",
     "button_border": "#4a413b",
     "button_border_hover": "#5e544d",
-    # status
+    # task states (the same in every built-in theme)
+    "running": "#c8925f",        # work in progress: the original caramel orange-yellow
+    "running_card": "#2f271e",   # a card that's processing
     "done": "#86c274",           # finished work
     "done_card": "#232c24",      # a finished card
     "failed": "#e0645a",         # failed work
@@ -71,10 +73,13 @@ PALETTE_GROUPS = [
                 ("select_border", "Selection outline"), ("tab_border", "Selected tab outline")]),
     ("Buttons", [("button", "Button"), ("button_hover", "Button (hover)"), ("button_pressed", "Button (pressed)"),
                  ("button_border", "Button outline"), ("button_border_hover", "Button outline (hover)")]),
-    ("Status", [("done", "Finished"), ("done_card", "Finished card"), ("failed", "Failed"),
-                ("failed_card", "Failed card"), ("danger_text", "Delete / remove text")]),
+    ("In progress", [("running", "Progress colour"), ("running_card", "Card")]),
+    ("Finished", [("done", "Finished colour"), ("done_card", "Card")]),
+    ("Failed", [("failed", "Failed colour"), ("failed_card", "Card")]),
+    ("Other", [("danger_text", "Delete / remove text")]),
 ]
 PALETTE_KEYS = [k for _, rows in PALETTE_GROUPS for k, _ in rows]
+STATE_GROUPS = ("In progress", "Finished", "Failed")     # Theme tab: each has its own Reset
 
 # pill kind -> (text colour, rgb for tinted background/border). "accent" and "neutral" follow the
 # palette (see set_palette); the others keep their meaning in every theme.
@@ -132,7 +137,9 @@ BG = PANEL = PANEL_HI = CARD = CARD_HI = CARD_BORDER = CARD_BORDER_HI = ""
 INPUT = INPUT_HI = BORDER = BORDER_HI = TRACK = TEXT = MUTED = FAINT = ""
 ACCENT = ACCENT_HI = ACCENT_DIM = ACCENT_TEXT = SELECT = SELECT_BORDER = TAB_BORDER = ""
 BUTTON = BUTTON_HOVER = BUTTON_PRESSED = BUTTON_BORDER = BUTTON_BORDER_HOVER = ""
-DONE = FAILED = DANGER_TEXT = GREEN = RED = BADGE_TODO = ""
+DONE = FAILED = DANGER_TEXT = GREEN = RED = BADGE_TODO = RUNNING = RUNNING_HI = RUNNING_DIM = ""
+RUNNING_CARD = ("", "", "", "")
+RUNNING_RGB = (0, 0, 0)
 LIST_CARD = LIST_CARD_HI = LIST_BORDER = LIST_BORDER_HI = ""
 GREEN_TINT = ACCENT_RGB = (0, 0, 0)
 DONE_CARD = FAILED_CARD = ("", "", "", "")
@@ -152,10 +159,14 @@ def set_palette(pal: dict | None = None) -> dict:
     g["ACCENT_RGB"] = _rgb(p["accent"])
     # finished / failed cards: the panel tinted with the status colour
     # finished / failed cards: (normal, hover, selected, outline), shaded from the card tint
-    for key, line in (("done", "DONE_CARD"), ("failed", "FAILED_CARD")):
+    g["RUNNING_HI"] = mix(p["running"], p["text"], 0.22)
+    g["RUNNING_DIM"] = mix(p["running"], p["panel"], 0.6)
+    g["RUNNING_RGB"] = _rgb(p["running"])
+    PILLS["running"] = (mix(g["RUNNING_HI"], p["text"], 0.15), _rgb(p["running"]))
+    for key, line in (("running", "RUNNING_CARD"), ("done", "DONE_CARD"), ("failed", "FAILED_CARD")):
         c, s = p[key + "_card"], p[key]
         g[line] = (c, mix(c, s, 0.05), mix(c, s, 0.09), mix(c, s, 0.32))
-    g["BADGE_TODO"] = mix(p["accent_dim"], p["accent"], 0.45)
+    g["BADGE_TODO"] = mix(g["RUNNING_DIM"], p["running"], 0.45)
     # List rows (queue, Library) in a neutral state are plain grey, so colour only ever means
     # something: selected (accent), finished (green), failed (red). Same brightness as the cards.
     g["LIST_CARD"], g["LIST_CARD_HI"] = grey(p["card"]), grey(p["card_hi"])
@@ -280,7 +291,7 @@ QListWidget#CardList::item, QListWidget#CardList::item:hover, QListWidget#CardLi
     background: transparent; border: none; margin: 0; padding: 0; }}
 
 QProgressBar {{ background: {TRACK}; border: none; border-radius: 4px; max-height: 8px; min-height: 8px; text-align: center; }}
-QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
+QProgressBar::chunk {{ background: {p["running"]}; border-radius: 4px; }}
 
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
@@ -693,8 +704,8 @@ class SegmentedProgress(QWidget):
                     # active task: caramel with a soft highlight sweeping across, gently pulsing
                     pulse = 0.5 + 0.5 * math.sin(self._phase * 2 * math.pi * 2)
                     grad = QLinearGradient(rect.left(), 0, rect.left() + max(fw, 1), 0)
-                    base = QColor(ACCENT)
-                    hi = QColor(ACCENT_HI).lighter(int(110 + 18 * pulse))
+                    base = QColor(RUNNING)
+                    hi = QColor(RUNNING_HI).lighter(int(110 + 18 * pulse))
                     c = self._phase
                     grad.setColorAt(0.0, base)
                     grad.setColorAt(max(0.0, c - 0.18), base)
@@ -710,12 +721,12 @@ class SegmentedProgress(QWidget):
 class Spinner(QWidget):
     """Small rotating arc ("throbber") for work without a measurable progress."""
 
-    def __init__(self, size: int = 16, parent: QWidget | None = None, color: str = ACCENT):
+    def __init__(self, size: int = 16, parent: QWidget | None = None, color: str | None = None):
         super().__init__(parent)
         self.setFixedSize(size, size)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._angle = 0
-        self._color = QColor(color)
+        self._fixed = color                  # None = the theme's in-progress colour
         self._timer = QTimer(self)
         self._timer.setInterval(16)
         self._timer.timeout.connect(self._tick)
@@ -751,11 +762,12 @@ class Spinner(QWidget):
         s = self.width()
         pw = max(2.0, s / 7)
         rect = QRectF(pw / 2 + 0.5, pw / 2 + 0.5, s - pw - 1, s - pw - 1)
-        track = QColor(self._color)
+        col = QColor(self._fixed or RUNNING)
+        track = QColor(col)
         track.setAlpha(55)
         p.setPen(QPen(track, pw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawEllipse(rect)
-        p.setPen(QPen(self._color, pw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setPen(QPen(col, pw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawArc(rect, -self._angle * 16, 100 * 16)
         p.end()
 
@@ -772,6 +784,7 @@ class CardRow(QWidget):
         self.selected = False
         self.done = False
         self.failed = False
+        self.running = False
         self._hover = False
 
     def set_selected(self, on: bool):
@@ -782,6 +795,11 @@ class CardRow(QWidget):
     def set_done(self, on: bool):
         if on != self.done:
             self.done = on
+            self.update()
+
+    def set_running(self, on: bool):
+        if on != self.running:
+            self.running = on
             self.update()
 
     def set_failed(self, on: bool):
@@ -802,10 +820,11 @@ class CardRow(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self.failed or self.done:
-            base, hover, sel, line = FAILED_CARD if self.failed else DONE_CARD
+        if self.failed or self.done or self.running:
+            base, hover, sel, line = FAILED_CARD if self.failed else DONE_CARD if self.done else RUNNING_CARD
             bg = sel if self.selected else (hover if self._hover else base)
-            border, bw = ((RED if self.failed else GREEN), 2) if self.selected else (line, 1)
+            edge = RED if self.failed else GREEN if self.done else RUNNING
+            border, bw = (edge, 2) if self.selected else (line, 1)
         elif self.selected:
             bg, border, bw = SELECT, SELECT_BORDER, 2
         else:
@@ -886,7 +905,7 @@ class ProgressBubble(QWidget):
         elif done:
             fg, (r, g, b) = GREEN, GREEN_TINT
         else:
-            fg, (r, g, b) = PILLS["accent"]
+            fg, (r, g, b) = PILLS["running"]
         self.bubble.setStyleSheet(
             f"QLabel {{ color: {fg}; background: rgba({r},{g},{b},0.16); border: 1px solid rgba({r},{g},{b},0.45);"
             f" border-radius: {self._bubble_h // 2}px; padding: 0 6px; font-size: 8pt; font-weight: 700; }}")
@@ -1027,13 +1046,13 @@ class TabBadge(QWidget):
         inner = outer - ring - 1.0           # the busy circle, inside the throbber
         if self.state == "busy":
             # throbber around the circle
-            track = QColor(ACCENT)
+            track = QColor(RUNNING)
             track.setAlpha(45)
             rr = outer - ring / 2
             rect = QRectF(c.x() - rr, c.y() - rr, rr * 2, rr * 2)
             p.setPen(QPen(track, ring))
             p.drawEllipse(rect)
-            p.setPen(QPen(QColor(ACCENT_HI), ring, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.setPen(QPen(QColor(RUNNING_HI), ring, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawArc(rect, int((90 - self._angle) * 16), int(-100 * 16))
             # the circle, filling clockwise from 12 o'clock with the overall progress
             ir = QRectF(c.x() - inner, c.y() - inner, inner * 2, inner * 2)
@@ -1041,7 +1060,7 @@ class TabBadge(QWidget):
             p.setBrush(QColor(BADGE_TODO))      # still to do: muted accent, light enough for the cut-out number
             p.drawEllipse(ir)
             if self.progress > 0:
-                p.setBrush(QColor(ACCENT_HI))
+                p.setBrush(QColor(RUNNING_HI))
                 p.drawPie(ir, 90 * 16, int(-self.progress * 360 * 16))
             # the number of files left
             f = QFont(self.font())
@@ -1064,7 +1083,7 @@ class TabBadge(QWidget):
         r = (inner + (outer - inner) * t) if not err else outer * (0.35 + 0.65 * t)
         col = QColor(RED if err else GREEN)
         if not err:                          # caramel -> green while growing
-            a, b = QColor(ACCENT), QColor(GREEN)
+            a, b = QColor(RUNNING), QColor(GREEN)
             col = QColor(int(a.red() + (b.red() - a.red()) * t), int(a.green() + (b.green() - a.green()) * t),
                          int(a.blue() + (b.blue() - a.blue()) * t))
         p.setPen(Qt.PenStyle.NoPen)

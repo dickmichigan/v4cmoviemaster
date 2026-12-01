@@ -41,7 +41,7 @@ ANALYZING, READY, BAD, RUNNING, DONE, FAILED, CANCELLED = (
     "analyzing", "ready", "bad", "running", "done", "failed", "cancelled")
 EDITABLE = {READY, FAILED, CANCELLED}
 STATE_PILL = {ANALYZING: ("info", "Analyzing"), READY: ("neutral", "Ready"), BAD: ("error", "Can't read"),
-              RUNNING: ("accent", "Working"), DONE: ("copy", "Encoded"), FAILED: ("error", "Failed"),
+              RUNNING: ("running", "Working"), DONE: ("copy", "Encoded"), FAILED: ("error", "Failed"),
               CANCELLED: ("warn", "Cancelled")}
 
 
@@ -193,6 +193,7 @@ class JobItem(CardRow):
         self.spinner.set_running(j.state in (ANALYZING, RUNNING))
         self.set_done(j.state == DONE)           # finished: the whole card turns green
         self.set_failed(j.state in (FAILED, BAD))  # failed (or unreadable): red
+        self.set_running(j.state == RUNNING)     # processing: the in-progress colour
         self.bar.setVisible(j.state in (RUNNING, DONE, FAILED, CANCELLED) and j.progress > 0)
         self.bar.set_progress(j.progress, failed=j.state in (FAILED, CANCELLED))
 

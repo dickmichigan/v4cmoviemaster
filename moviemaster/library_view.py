@@ -133,6 +133,7 @@ class _Row(CardRow):
     def set_state(self, text: str, kind: str, tip: str = ""):
         self.set_done(kind == "copy")          # "Uploaded" / "Live": finished, so the card turns green
         self.set_failed(kind == "error")       # "Upload failed" / "Files missing": red
+        self.set_running(kind == "running")    # uploading: the in-progress colour
         _clear(self.state)
         self.state.addWidget(Pill(text, kind, tip, small=True))
 
@@ -177,7 +178,7 @@ class PackageRow(_Row):
         if self.upload_progress is not None:
             self.bar.set_progress(self.upload_progress)
             step, frac = self.bar.segment_progress()
-            self.set_state(f"{step} · {frac * 100:.0f}%", "accent")
+            self.set_state(f"{step} · {frac * 100:.0f}%", "running")
             self.spinner.start()
             self.bar.show()
             self.bar.set_progress(self.upload_progress)
@@ -939,7 +940,7 @@ class LibraryPage(QWidget):
             row.bar.show()
             row.spinner.start()
             step, frac = row.bar.segment_progress()
-            row.set_state(f"{step} · {frac * 100:.0f}%" if step else f"Uploading {p * 100:.0f}%", "accent")
+            row.set_state(f"{step} · {frac * 100:.0f}%" if step else f"Uploading {p * 100:.0f}%", "running")
 
     def _on_uploaded(self, name: str, rec: dict):
         self.log(f"✔ {name} is live: {rec.get('manifest_url')}")
