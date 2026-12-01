@@ -6,7 +6,8 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPalette, QPen, QPolygonF
+from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
+                           QPolygonF, QRegion)
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
                                QSizePolicy, QWidget)
 
@@ -173,7 +174,6 @@ QGroupBox {{ border: 1px solid #3a322c; border-radius: {RADIUS_CARD}px; margin-t
 QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {MUTED}; }}
 QSplitter::handle {{ background: transparent; }}
 QMessageBox, QInputDialog, QProgressDialog {{ background: {PANEL}; }}
-QComboBoxPrivateContainer {{ background: transparent; border: none; }}
 QMenu {{ background: {CARD}; border: 1px solid {BORDER_HI}; padding: 4px; border-radius: {RADIUS}px; }}
 QMenu::item {{ padding: 5px 18px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {SELECT}; }}
@@ -215,17 +215,17 @@ class _InputPolisher(QObject):
         self.height = 0
 
     def eventFilter(self, obj, ev):
-        if ev.type() == QEvent.Type.Polish and isinstance(obj, QWidget) and obj.isWindow() \
-                and obj.windowType() in (Qt.WindowType.Popup, Qt.WindowType.ToolTip) \
-                and not obj.property("_v4c_rounded"):
-            # Menus, drop-downs, pill editors and tooltips are separate windows. Their rounded QSS
-            # border was drawn on a square, opaque window, so the dark window corners showed outside
-            # the curve (most visibly on Windows). A see-through, frameless window leaves only the
-            # rounded shape.
-            obj.setProperty("_v4c_rounded", True)
-            obj.setWindowFlags(obj.windowFlags() | Qt.WindowType.FramelessWindowHint
-                               | Qt.WindowType.NoDropShadowWindowHint)
-            obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        et = ev.type()
+        if et in (QEvent.Type.Show, QEvent.Type.Resize) and isinstance(obj, QWidget) and obj.isWindow() \
+                and obj.windowType() in (Qt.WindowType.Popup, Qt.WindowType.ToolTip):
+            # Menus, drop-downs, pill editors and tooltips are separate windows: their rounded QSS
+            # border was drawn on a square window, so its dark corners showed outside the curve.
+            # Clip the window itself to the rounded shape. (A see-through window would be smoother,
+            # but on Windows it can leave the popup with no background at all.)
+            r = RADIUS_CARD if obj.objectName() == "Editor" else RADIUS
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(obj.rect()), r, r)
+            obj.setMask(QRegion(path.toFillPolygon().toPolygon()))
         if ev.type() == QEvent.Type.Polish and isinstance(obj, QAbstractSpinBox):
             inner = obj.findChild(QLineEdit)
             if inner is not None:
