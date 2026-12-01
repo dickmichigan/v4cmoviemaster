@@ -51,16 +51,15 @@ W_PROBE, W_ENC, W_SUBS, W_PACK = 0.02, 0.90, 0.07, 0.01
 
 
 def encode_segments(versions: list[dict]) -> list[tuple[str, float]]:
-    """Progress-bar segments for one job, matching exactly how process() reports progress."""
-    segs = [("Analyze", W_PROBE)]
+    """Progress-bar segments for one job: one per video stream (both passes, with the short analysis
+    step folded into the first), then one for all subtitle streams plus packaging. The weights match
+    exactly how process() reports progress."""
     span = W_ENC / max(1, len(versions))
-    for v in versions:
-        label = v.get("label", "video")
-        if v.get("two_pass", True) and v.get("encoder", "libx264") == "libx264":
-            segs += [(f"{label} pass 1", span * 0.45), (f"{label} pass 2", span * 0.55)]
-        else:
-            segs.append((f"{label} encode", span))
-    return segs + [("Subtitles", W_SUBS), ("Package", W_PACK)]
+    segs = [(v.get("label", f"video {i + 1}"), span + (W_PROBE if i == 0 else 0.0))
+            for i, v in enumerate(versions)]
+    if not segs:
+        segs = [("Analyze", W_PROBE)]
+    return segs + [("Subtitles", W_SUBS + W_PACK)]
 
 
 def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) -> dict:

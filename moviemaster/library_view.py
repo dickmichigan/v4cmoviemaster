@@ -82,11 +82,14 @@ def _empty_state(title: str, text: str) -> QFrame:
 
 
 def upload_segments(pkg: lib.Package) -> list[tuple[str, float]]:
-    """One segment per uploaded file (sized by bytes) plus the manifest, matching upload_package()."""
+    """One segment per video file (sized by bytes), then one for all subtitles plus the manifest,
+    matching how upload_package() reports progress (files in order, manifest last)."""
+    vids = {v["filename"] for v in pkg.data.get("videos", [])}
     files = [(f.name, f.stat().st_size) for f in pkg.files() if f.is_file()]
     total = sum(sz for _, sz in files) or 1
-    segs = [(name, 0.98 * sz / total) for name, sz in files]
-    return segs + [("manifest", 0.02)]
+    segs = [(name, 0.98 * sz / total) for name, sz in files if name in vids]
+    subs = sum(sz for name, sz in files if name not in vids)
+    return segs + [("Subtitles & manifest", 0.98 * subs / total + 0.02)]
 
 
 # ============================================================================ list rows
