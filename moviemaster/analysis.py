@@ -227,7 +227,7 @@ def analyze_file(path: str, settings: dict, title: str, year, imdb=None) -> Anal
     if tesseract and any(st["kind"] == "ocr" for st in subs):
         from .tesseract_setup import can_add_languages
         a.tess_can_add = can_add_languages(tesseract)
-    if settings.get("metadata_provider", "tmdb") != "none":
+    if settings.get("omdb_api_key", "").strip():
         a.meta, a.meta_error = lookup_metadata(settings, title, year, imdb)
     else:
         a.meta = md.empty_metadata(title, year)

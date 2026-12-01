@@ -5,8 +5,8 @@ A Windows desktop app that works in two halves.
 **Encode** (drop movies in, review, start the queue). For each movie it will
 
 1. **Probe** the file with ffprobe and read the exact runtime.
-2. **Look up metadata** (title, year, IMDb/TMDb IDs, overview, genres, cast, poster…) from
-   **TMDb** (the source Plex's movie agent uses) or **OMDb** (IMDb data). It searches using the
+2. **Look up metadata** (title, year, IMDb ID, overview, genres, cast, poster…) from
+   **OMDb** (IMDb data). It searches using the
    title and year it parses from the filename (`The.Matrix.1999.1080p.BluRay.x264.mkv` → *The Matrix*, 1999).
 3. **Make two versions** (default: 1080p and 720p), following the [output rules](#output-rules):
    **.mp4, H.264, constant frame rate, AAC**. Every movie is fully re-encoded (video in two passes
@@ -90,8 +90,7 @@ You can also drag movie files onto the `.exe` icon to queue them.
 ## Saved logins (presets)
 
 On the **Bunny.net** and **Metadata** tabs in Settings, the *Saved logins* bar stores the fields as named
-preset files: storage zone, password, region, CDN hostname and folder, or the provider, TMDb/OMDb keys and
-language. Pick a preset to fill the fields in. Use *Save as…* to store the current fields, *Delete* to
+preset files: storage zone, password, region, CDN hostname and folder, or the OMDb API key. Pick a preset to fill the fields in. Use *Save as…* to store the current fields, *Delete* to
 remove one, *Import…* to add a preset file (e.g. copied from another PC), and *Open folder* to see the
 files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\bunny\` and `…\profiles\metadata\` as plain
 JSON, passwords and keys included, so keep them private.
@@ -102,7 +101,7 @@ JSON, passwords and keys included, so keep them private.
 |---|---|
 | **General** | ffmpeg/ffprobe paths (blank = auto-detect), local output folder, auto-start, subtitle options |
 | **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. The active preset is chosen on the main window. |
-| **Metadata** | Provider plus API key. TMDb: free at themoviedb.org → Settings → API (a v3 key or a v4 token both work). OMDb: free at omdbapi.com. |
+| **Metadata** | OMDb API key (free at omdbapi.com). Without one, the title and year come from the file name. |
 | **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
 
 Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifest template is stored in
@@ -161,6 +160,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   * every subtitle track and how it becomes VTT (direct or OCR)
   * **warnings**, e.g. variable frame rate, the source being smaller than the target, both versions
     coming out the same size, an OCR language not installed, or a metadata match failing
+    (click the *warning* pill on a queue card to jump to these; they pulse briefly)
 * **Video and subtitle streams** (per movie). The preview lists every output stream as its own card,
   one under another:
   * **Video streams** start as the preset's versions (e.g. 1080p and 720p). Remove one with **×**, or
@@ -216,7 +216,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
 * **On the server** (right) lists the movie folders in that folder: title (from its manifest),
   file and video/subtitle counts, size, and last change. The server is checked **only** when you
   press **Refresh** and after each package finishes uploading. *Copy manifest URL* / *Open manifest*
-  act on the selected movie. **Remove from server…** deletes the selected movie folders (every file in
+  act on the selected movie. The copy icon on each movie card copies its JSON link in one click. **Remove from server…** deletes the selected movie folders (every file in
   them) from the storage zone after a confirmation. The packages on this PC are kept and go back to
   *Ready to upload*.
 * *Show files* opens a package's folder. *Delete…* removes packages from this PC only, never from
@@ -228,7 +228,7 @@ Everything about a movie lives in its folder in the output directory:
 
 ```
 <output folder>/the-matrix-1999/
-    package.json                  ← title, year, IMDb/TMDb IDs, overview, genres, cast, poster,
+    package.json                  ← title, year, IMDb ID, overview, genres, cast, poster,
                                     runtime, source file, preset + adjustments, each video's size /
                                     resolution / bitrate, subtitle list, and upload status + URLs
     The Matrix 1999_1080p.mp4
@@ -324,7 +324,7 @@ moviemaster/ffmpeg_tools.py ffmpeg/ffprobe wrappers (progress, cancel, subtitles
 moviemaster/ffmpeg_setup.py downloads/installs the Windows ffmpeg build (build, CI and in-app)
 build.py                    PyInstaller build + bundled ffmpeg + zip (build.bat and CI call it)
 .github/workflows/          Windows build on GitHub Actions
-moviemaster/metadata.py     filename parsing, TMDb, OMDb
+moviemaster/metadata.py     filename parsing, OMDb lookup
 moviemaster/bunny.py        bunny.net storage uploads + public URLs
 moviemaster/manifest.py     JSON template rendering
 moviemaster/config.py       defaults, presets, settings persistence

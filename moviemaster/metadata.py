@@ -1,9 +1,6 @@
-"""Movie metadata lookup.
+"""Movie metadata lookup via the OMDb API (IMDb data). Free key: https://www.omdbapi.com/apikey.aspx
 
-* ``tmdb`` - The Movie Database. This is the source Plex's own movie agent
-  uses, and it also returns the IMDb ID. Free API key: themoviedb.org -> Settings -> API.
-* ``omdb`` - OMDb API, which serves IMDb data. Free key: omdbapi.com/apikey.aspx
-* ``none`` - only use what can be parsed from the filename.
+Without a key, the title and year parsed from the filename are used.
 """
 
 from __future__ import annotations
@@ -14,7 +11,6 @@ from pathlib import Path
 import requests
 
 TIMEOUT = 20
-TMDB_IMG = "https://image.tmdb.org/t/p/original"
 
 # Words that typically start the "junk" part of a release filename.
 _JUNK = re.compile(
@@ -67,72 +63,6 @@ class MetadataError(RuntimeError):
     pass
 
 
-# --------------------------------------------------------------------------- TMDb
-def _tmdb_request(key: str, path: str, params: dict) -> dict:
-    headers = {"Accept": "application/json"}
-    params = dict(params)
-    if key.startswith("eyJ") or len(key) > 60:   # v4 read-access token (JWT)
-        headers["Authorization"] = f"Bearer {key}"
-    else:
-        params["api_key"] = key
-    r = requests.get(f"https://api.themoviedb.org/3{path}", params=params, headers=headers, timeout=TIMEOUT)
-    if r.status_code == 401:
-        raise MetadataError("TMDb rejected the API key (401).")
-    r.raise_for_status()
-    return r.json()
-
-
-def tmdb_lookup(key: str, title: str, year, imdb_id=None, language="en-US") -> dict:
-    movie_id = None
-    if imdb_id:
-        found = _tmdb_request(key, f"/find/{imdb_id}", {"external_source": "imdb_id"})
-        if found.get("movie_results"):
-            movie_id = found["movie_results"][0]["id"]
-    if movie_id is None:
-        params = {"query": title, "language": language, "include_adult": "false"}
-        if year:
-            params["year"] = year
-        res = _tmdb_request(key, "/search/movie", params).get("results", [])
-        if not res and year:  # year in filename is sometimes off by one
-            params.pop("year")
-            params["primary_release_year"] = ""
-            res = _tmdb_request(key, "/search/movie", {k: v for k, v in params.items() if v}).get("results", [])
-        if not res:
-            raise MetadataError(f'No TMDb match for "{title}" ({year or "any year"}).')
-        movie_id = res[0]["id"]
-
-    d = _tmdb_request(key, f"/movie/{movie_id}",
-                      {"language": language, "append_to_response": "credits,release_dates,external_ids"})
-    country = language.split("-")[-1] if "-" in language else "US"
-    cert = ""
-    for rel in d.get("release_dates", {}).get("results", []):
-        if rel.get("iso_3166_1") == country:
-            for x in rel.get("release_dates", []):
-                if x.get("certification"):
-                    cert = x["certification"]
-                    break
-    crew = d.get("credits", {}).get("crew", [])
-    rd = d.get("release_date") or ""
-    return {
-        "title": d.get("title") or title,
-        "original_title": d.get("original_title") or d.get("title") or title,
-        "year": int(rd[:4]) if rd[:4].isdigit() else year,
-        "imdb_id": d.get("imdb_id") or d.get("external_ids", {}).get("imdb_id"),
-        "tmdb_id": d.get("id"),
-        "overview": d.get("overview") or "",
-        "tagline": d.get("tagline") or "",
-        "genres": [g["name"] for g in d.get("genres", [])],
-        "rating": d.get("vote_average"),
-        "content_rating": cert,
-        "release_date": rd,
-        "director": ", ".join(c["name"] for c in crew if c.get("job") == "Director"),
-        "cast": [c["name"] for c in d.get("credits", {}).get("cast", [])[:10]],
-        "poster_url": TMDB_IMG + d["poster_path"] if d.get("poster_path") else "",
-        "backdrop_url": TMDB_IMG + d["backdrop_path"] if d.get("backdrop_path") else "",
-        "source": "tmdb",
-    }
-
-
 # --------------------------------------------------------------------------- OMDb
 def omdb_lookup(key: str, title: str, year, imdb_id=None) -> dict:
     params = {"apikey": key, "plot": "full", "type": "movie"}
@@ -179,18 +109,10 @@ def omdb_lookup(key: str, title: str, year, imdb_id=None) -> dict:
 
 
 def lookup(settings: dict, title: str, year, imdb_id=None) -> dict:
-    provider = settings.get("metadata_provider", "tmdb")
-    if provider == "tmdb":
-        key = settings.get("tmdb_api_key", "").strip()
-        if not key:
-            raise MetadataError("No TMDb API key set (Settings -> Metadata).")
-        return tmdb_lookup(key, title, year, imdb_id, settings.get("metadata_language", "en-US"))
-    if provider == "omdb":
-        key = settings.get("omdb_api_key", "").strip()
-        if not key:
-            raise MetadataError("No OMDb API key set (Settings -> Metadata).")
-        return omdb_lookup(key, title, year, imdb_id)
-    return empty_metadata(title, year)
+    key = settings.get("omdb_api_key", "").strip()
+    if not key:
+        raise MetadataError("No OMDb API key set (Settings → Metadata), so the title comes from the filename.")
+    return omdb_lookup(key, title, year, imdb_id)
 
 
 def slugify(text: str) -> str:

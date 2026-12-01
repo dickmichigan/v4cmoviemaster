@@ -95,6 +95,9 @@ QPushButton#Remove {{ background: transparent; border: 1px solid transparent; co
                       padding: 0; min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px;
                       border-radius: 11px; font-size: 12pt; }}
 QPushButton#Remove:hover {{ color: #f2908a; background: rgba(230,96,90,0.15); }}
+QPushButton#IconBtn {{ background: transparent; border: 1px solid transparent; padding: 0;
+                       min-width: 24px; max-width: 24px; min-height: 22px; max-height: 22px; border-radius: {RADIUS}px; }}
+QPushButton#IconBtn:hover {{ background: rgba(200,146,95,0.16); border-color: rgba(200,146,95,0.5); }}
 QFrame#Editor {{ background: {CARD_HI}; border: 1px solid {SELECT_BORDER}; border-radius: {RADIUS_CARD}px; }}
 QPushButton#Flat {{ background: transparent; border: 1px solid transparent; color: {MUTED}; padding: 4px 10px; }}
 QPushButton#Flat:hover {{ color: {TEXT}; background: {INPUT}; border-color: {BORDER_HI}; }}
@@ -257,8 +260,8 @@ class Pill(QLabel):
         h = 18 if small else 22
         self.setFixedHeight(h)
         # An edited setting (changed for this stream only) gets a thicker, brighter outline.
-        bw = 2 if edited else 1
-        border_a = 0.95 if edited else 0.38
+        bw = 3 if edited else 2
+        border_a = 0.95 if edited else 0.42
         css = (f"QLabel {{ color: {fg}; background: rgba({r},{g},{b},{0.22 if edited else 0.15});"
                f" border: {bw}px solid rgba({r},{g},{b},{border_a});"
                f" border-radius: {h // 2}px; padding: 0 {7 if small else 9}px; font-size: {8 if small else 9}pt;"
@@ -717,3 +720,48 @@ class ProgressBubble(QWidget):
 
     def segment_progress(self):
         return self.bar.segment_progress()
+
+
+def pulse(widget: QWidget, rgb=(240, 140, 60), times: int = 3, ms: int = 520):
+    """Draw attention to a card: its outline and background glow ``times`` times, then go back to normal.
+    Works on QFrame cards styled by object name (Card / SubCard)."""
+    from PySide6.QtCore import QVariantAnimation, QEasingCurve
+    name = widget.objectName() or "Card"
+    r, g, b = rgb
+    old = getattr(widget, "_pulse_anim", None)
+    if old is not None:
+        old.stop()
+    anim = QVariantAnimation(widget)
+    anim.setStartValue(0.0)
+    anim.setEndValue(float(times))
+    anim.setDuration(ms * times)
+    anim.setEasingCurve(QEasingCurve.Type.Linear)
+
+    def step(v):
+        import math
+        a = abs(math.sin(math.pi * float(v)))          # 0 -> 1 -> 0 for each pulse
+        widget.setStyleSheet(
+            f"QFrame#{name} {{ background: rgba({r},{g},{b},{0.06 + 0.12 * a:.3f}); "
+            f"border: 2px solid rgba({r},{g},{b},{0.25 + 0.75 * a:.3f}); border-radius: {RADIUS_CARD}px; }}")
+
+    anim.valueChanged.connect(step)
+    anim.finished.connect(lambda: widget.setStyleSheet(""))
+    widget._pulse_anim = anim
+    anim.start()
+
+
+def copy_icon(color: str = MUTED):
+    """Two overlapping rounded sheets: the usual "copy" symbol (drawn, so no icon files are needed)."""
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(30, 30)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor(color), 2.6)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(QRectF(4, 9, 14, 16), 3, 3)
+    p.setBrush(QColor(CARD))
+    p.drawRoundedRect(QRectF(11, 4, 14, 16), 3, 3)
+    p.end()
+    return QIcon(px)

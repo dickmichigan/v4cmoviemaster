@@ -563,24 +563,11 @@ class SettingsDialog(QDialog):
         f = QFormLayout(w)
         f.setContentsMargins(*TAB_MARGINS)
         f.setVerticalSpacing(10)
-        self.provider = QComboBox()
-        for key, text in (("tmdb", "TMDb - The Movie Database (Plex's source, includes IMDb IDs)"),
-                          ("omdb", "OMDb - IMDb data"),
-                          ("none", "None - title/year from the filename only")):
-            self.provider.addItem(text, key)
-        self.provider.setCurrentIndex(max(0, self.provider.findData(self.s.get("metadata_provider", "tmdb"))))
-        f.addRow("Provider:", _hinted(self.provider, "TMDb is what Plex uses and also gives IMDb IDs. OMDb serves IMDb's own data."))
-        self.tmdb_key = QLineEdit(self.s.get("tmdb_api_key", ""))
-        self.tmdb_key.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
-        self.tmdb_key.setPlaceholderText("v3 API key or v4 read access token")
-        f.addRow("TMDb API key:", _hinted(self.tmdb_key, 'themoviedb.org → Settings → API. Paste the API Key (32 characters, e.g. 3f1c9a…e07b) or the longer API Read Access Token (starts with eyJ…). Either works.'))
         self.omdb_key = QLineEdit(self.s.get("omdb_api_key", ""))
         self.omdb_key.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
-        f.addRow("OMDb API key:", _hinted(self.omdb_key, 'The 8-character key omdbapi.com emails you, e.g. a1b2c3d4. Only needed when the provider is OMDb.'))
-        self.lang = QLineEdit(self.s.get("metadata_language", "en-US"))
-        f.addRow("Language (TMDb):", _hinted(self.lang, 'Language for titles and overviews, e.g. en-US, en-GB, de-DE, fr-FR.'))
-        links = QLabel('Free keys: <a href="https://www.themoviedb.org/settings/api">themoviedb.org/settings/api</a>'
-                       ' · <a href="https://www.omdbapi.com/apikey.aspx">omdbapi.com/apikey.aspx</a>')
+        self.omdb_key.setPlaceholderText("e.g. a1b2c3d4")
+        f.addRow("OMDb API key:", _hinted(self.omdb_key, "The 8-character key omdbapi.com emails you, e.g. a1b2c3d4. Movie titles, years, IMDb IDs, plot, genres, cast and posters come from OMDb (IMDb data). Without a key, the title and year come from the file name."))
+        links = QLabel('Get a free key: <a href="https://www.omdbapi.com/apikey.aspx">omdbapi.com/apikey.aspx</a>')
         links.setOpenExternalLinks(True)
         f.addRow("", links)
         test = QPushButton("Test lookup…")
@@ -591,16 +578,10 @@ class SettingsDialog(QDialog):
         return w
 
     def _meta_values(self) -> dict:
-        return {"metadata_provider": self.provider.currentData(), "tmdb_api_key": self.tmdb_key.text().strip(),
-                "omdb_api_key": self.omdb_key.text().strip(),
-                "metadata_language": self.lang.text().strip() or "en-US"}
+        return {"omdb_api_key": self.omdb_key.text().strip()}
 
     def _set_meta_values(self, v: dict):
-        if "metadata_provider" in v:
-            self.provider.setCurrentIndex(max(0, self.provider.findData(v["metadata_provider"])))
-        self.tmdb_key.setText(v.get("tmdb_api_key", ""))
         self.omdb_key.setText(v.get("omdb_api_key", ""))
-        self.lang.setText(v.get("metadata_language", "en-US") or "en-US")
 
     def _test_metadata(self):
         from . import metadata as md
@@ -681,10 +662,7 @@ class SettingsDialog(QDialog):
             "tesseract_path": self.tesseract.text().strip(),
             "preferred_audio_language": self.audio_lang.text().strip(),
             "presets": copy.deepcopy(self.presets),
-            "metadata_provider": self.provider.currentData(),
-            "tmdb_api_key": self.tmdb_key.text().strip(),
             "omdb_api_key": self.omdb_key.text().strip(),
-            "metadata_language": self.lang.text().strip() or "en-US",
             "bunny_storage_zone": self.zone.text().strip(),
             "bunny_storage_password": self.zone_pw.text().strip(),
             "bunny_region": self.region.currentText(),

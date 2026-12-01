@@ -24,7 +24,7 @@ from .config import app_data_dir
 KINDS = {
     "bunny": ("Bunny.net", ["bunny_storage_zone", "bunny_storage_password", "bunny_region",
                             "bunny_cdn_hostname", "bunny_base_path"]),
-    "metadata": ("TMDb / OMDb", ["metadata_provider", "tmdb_api_key", "omdb_api_key", "metadata_language"]),
+    "metadata": ("OMDb", ["omdb_api_key"]),
 }
 
 

@@ -204,6 +204,7 @@ def stream_card(title: str, right: str, pills: list[an.PillSpec], grey: bool, ed
     if on_reset and editable:
         rs = QPushButton("↺")
         rs.setObjectName("Remove")
+        rs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         rs.setEnabled(has_edits)
         rs.setToolTip("Reset this stream to the current defaults (undo every edit on it)" if has_edits
                       else "No edits on this stream")
@@ -212,6 +213,7 @@ def stream_card(title: str, right: str, pills: list[an.PillSpec], grey: bool, ed
     if on_remove and editable:
         x = QPushButton("×")
         x.setObjectName("Remove")
+        x.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         x.setToolTip("Remove this stream from the output")
         x.clicked.connect(on_remove)
         head.addWidget(x)
@@ -234,6 +236,7 @@ def add_card(text: str, enabled: bool, on_click: Callable[[QPushButton], None],
              match: QWidget | None) -> QPushButton:
     b = QPushButton(f"＋  {text}")
     b.setObjectName("AddCard")
+    b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     b.setEnabled(enabled)
     b.setFixedHeight(ADD_CARD_DEFAULT_HEIGHT)
@@ -283,6 +286,7 @@ class StreamsController:
             reset = QPushButton("Reset streams")
             reset.setObjectName("Flat")
             reset.setToolTip("Back to the preset's video streams and all subtitle tracks, without edits")
+            reset.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             reset.clicked.connect(self._reset_streams)
             head.addWidget(reset)
         layout.addLayout(head)

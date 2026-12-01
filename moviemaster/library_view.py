@@ -108,6 +108,7 @@ class _Row(CardRow):
         top.addWidget(self.title, 1)
         self.spinner = Spinner(14)
         top.addWidget(self.spinner)
+        self.top_lay = top
         self.state = QHBoxLayout()
         top.addLayout(self.state)
         lay.addLayout(top)
@@ -217,6 +218,16 @@ class ServerRow(_Row):
         if vtt:
             pills.append(("sub", f"{vtt} sub{'s' if vtt > 1 else ''}"))
         self.set_pills(pills)
+        if e.manifest_url:
+            cp = QPushButton()
+            cp.setObjectName("IconBtn")
+            cp.setIcon(theme.copy_icon())
+            cp.setIconSize(QSize(15, 15))
+            cp.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            cp.setCursor(Qt.CursorShape.PointingHandCursor)
+            cp.setToolTip(f"Copy the JSON link\n{e.manifest_url}")
+            cp.clicked.connect(lambda _=False, b=cp: self._copy(b))
+            self.top_lay.insertWidget(2, cp)
         if e.error:
             self.set_state("Error", "error", e.error)
         elif e.manifest is None:
@@ -225,6 +236,12 @@ class ServerRow(_Row):
             self.set_state("In library", "accent", "This movie's package is in the local library")
         else:
             self.set_state("Live", "copy", e.manifest_url)
+
+
+    def _copy(self, button: QPushButton):
+        QGuiApplication.clipboard().setText(self.entry.manifest_url)
+        from PySide6.QtWidgets import QToolTip
+        QToolTip.showText(button.mapToGlobal(button.rect().bottomLeft()), "JSON link copied", button)
 
 
 class ServerState:
@@ -684,6 +701,7 @@ class LibraryPage(QWidget):
         selected = {p.name for p in self._selected_packages()}
         self.packages = lib.scan(self._settings().get("output_dir", ""))
         progress = {name: row.upload_progress for name, (_i, row) in self._rows.items()}
+        keep = self.local_list.verticalScrollBar().value()
         self.local_list.clear()
         self._rows.clear()
         state = self._server_state()
@@ -699,6 +717,7 @@ class LibraryPage(QWidget):
             if p.name in selected:
                 item.setSelected(True)
         self.local_list._sync_cards()
+        self.local_list.verticalScrollBar().setValue(keep)
         n = len(self.packages)
         total = sum(p.size_bytes() for p in self.packages)
         self.local_count.setText(f"{n} movie{'s' if n != 1 else ''} · {_size(total)}" if n else "")
@@ -884,6 +903,7 @@ class LibraryPage(QWidget):
             return
         local = {p.name for p in self.packages}
         sel = self._selected_server()
+        keep = self.server_list.verticalScrollBar().value()
         self.server_list.clear()
         for e in self.server:
             item = QListWidgetItem()
@@ -893,6 +913,7 @@ class LibraryPage(QWidget):
             if sel and sel.folder == e.folder:
                 item.setSelected(True)
         self.server_list._sync_cards()
+        self.server_list.verticalScrollBar().setValue(keep)
         n = len(self.server)
         total = sum(e.size_bytes for e in self.server)
         self.server_count.setText(f"{n} movie{'s' if n != 1 else ''} · {_size(total)}" if n else "")

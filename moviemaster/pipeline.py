@@ -102,7 +102,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         rep.log(f"WARNING: metadata lookup failed, using filename: {a.meta_error}")
     else:
         rep.log(f"Metadata ({meta['source']}): {meta['title']} ({meta['year']}) "
-                f"imdb={meta['imdb_id']} tmdb={meta['tmdb_id']}")
+                f"imdb={meta['imdb_id']}")
 
     slug = md.slugify(f"{meta['title']} {meta['year'] or ''}")
     names = {"title": md.safe_name(meta["title"]), "year": meta["year"] or "", "slug": slug,

@@ -124,6 +124,7 @@ class Worker(QObject):
 # ============================================================================ queue item
 class JobItem(CardRow):
     ROW_HEIGHT = 114
+    warnings_clicked = Signal(object)      # job
 
     def __init__(self, job: Job):
         super().__init__()
@@ -181,7 +182,13 @@ class JobItem(CardRow):
             self._summary_key = summary
             _clear_layout(self.pills_lay)
             for k, t in summary:
-                self.pills_lay.addWidget(Pill(t, k, small=True))
+                if "warning" in t:             # jump to the warnings in the preview
+                    wp = Pill(t, k, small=True, clickable=True, tooltip="Show the warnings")
+                    wp.setToolTip("Click to show these warnings in the preview")
+                    wp.clicked.connect(lambda j=self.job: self.warnings_clicked.emit(j))
+                    self.pills_lay.addWidget(wp)
+                else:
+                    self.pills_lay.addWidget(Pill(t, k, small=True))
             self.pills_lay.addStretch(1)
         self.spinner.set_running(j.state in (ANALYZING, RUNNING))
         self.set_done(j.state == DONE)           # finished: the whole card turns green
@@ -232,6 +239,10 @@ class PreviewPanel(QWidget):
         self.body.setSpacing(10)
         scroll.setWidget(body)
         pl.addWidget(scroll, 1)
+        self.scroll = scroll
+        self.warn_card = None
+        self._shown_job = None
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)   # safe place to park focus during rebuilds
         self.stack.addWidget(page)
         self.streams = StreamsController(self)
 
@@ -414,8 +425,6 @@ class PreviewPanel(QWidget):
         if meta:
             if meta.get("imdb_id"):
                 self.h_pills_lay.addWidget(Pill(meta["imdb_id"], "accent", "IMDb ID"))
-            if meta.get("tmdb_id"):
-                self.h_pills_lay.addWidget(Pill(f"TMDb {meta['tmdb_id']}", "accent"))
             for gname in (meta.get("genres") or [])[:3]:
                 self.h_pills_lay.addWidget(Pill(gname, "neutral"))
             if meta.get("source") == "filename":
@@ -424,6 +433,25 @@ class PreviewPanel(QWidget):
             self.h_pills_lay.addWidget(Pill("In library", "copy", job.result["folder"]))
         self.h_pills._sync(self.h_pills.width())
 
+        # Keep the scroll position when the same movie is re-rendered (edits, added/removed streams).
+        # Focus is parked on the panel first: if a button that's about to be deleted kept focus, Qt
+        # would move focus to the next control and scroll the view to it (the "jumps to the bottom" bug).
+        same = self._shown_job is job
+        self._shown_job = job
+        sb = self.scroll.verticalScrollBar()
+        pos = sb.value() if same else 0
+        fw = QApplication.focusWidget()
+        if fw is not None and self.scroll.isAncestorOf(fw):
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.warn_card = None
+        try:
+            return self._build(job, a, s, editable)
+        finally:
+            sb.setValue(pos)
+            for delay in (0, 30):       # again once the new cards have been laid out
+                QTimer.singleShot(delay, lambda p=pos, sb=sb: sb.setValue(p))
+
+    def _build(self, job, a, s, editable):
         _clear_layout(self.dyn)
         if job.state == ANALYZING or a is None:
             if job.state == BAD or job.analysis_error:
@@ -451,6 +479,7 @@ class PreviewPanel(QWidget):
         if pv.warnings:
             n = sum(1 for k, _ in pv.warnings if k in ("warn", "error"))
             card, cl = self._card("WARNINGS", right=f"{n} to check" if n else "notes only")
+            self.warn_card = card
             cl.setSpacing(7)
             for kind, text in pv.warnings:
                 row = QHBoxLayout()
@@ -460,6 +489,16 @@ class PreviewPanel(QWidget):
                 row.addWidget(_label(text, wrap=True), 1)
                 cl.addLayout(row)
         return pv
+
+    def scroll_to_warnings(self):
+        """Bring the warnings card into view and pulse it."""
+        def go():
+            card = self.warn_card
+            if card is None:
+                return
+            self.scroll.ensureWidgetVisible(card, 0, 24)
+            theme.pulse(card)
+        QTimer.singleShot(60, go)       # after the preview has been rebuilt and laid out
 
     def _card(self, title: str, right: str = "", grey: bool = False, add: bool = True):
         """A self-contained card with its title inside. Grey (neutral) and brown cards alternate
@@ -878,11 +917,10 @@ class MainWindow(QMainWindow):
         bunny = all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname"))
         self.tool_pills_lay.addWidget(Pill("Bunny.net", "copy" if bunny else "error",
                                            s.get("bunny_cdn_hostname") or "Not configured - see Settings"))
-        prov = s.get("metadata_provider", "tmdb")
-        key = s.get(f"{prov}_api_key") if prov in ("tmdb", "omdb") else True
-        self.tool_pills_lay.addWidget(Pill(prov.upper() if prov != "none" else "No metadata",
-                                           "copy" if key else "warn",
-                                           "Metadata provider" if key else "No API key - titles come from filenames"))
+        key = s.get("omdb_api_key", "").strip()
+        self.tool_pills_lay.addWidget(Pill("OMDb", "copy" if key else "warn",
+                                           "Movie metadata from OMDb (IMDb data)" if key else
+                                           "No OMDb API key: titles come from file names (Settings → Metadata)"))
 
     def _reload_presets(self):
         self.preset_combo.blockSignals(True)
@@ -956,6 +994,7 @@ class MainWindow(QMainWindow):
             with self._lock:
                 self.jobs.append(job)
             w = JobItem(job)
+            w.warnings_clicked.connect(self._show_warnings)
             item = QListWidgetItem()
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
             self.list.addItem(item)
@@ -1032,6 +1071,16 @@ class MainWindow(QMainWindow):
                 self._refresh_job(j, preview=j is src_job)
         self.log_app(f"Applied the defaults to this movie and {n} other queued movie(s); "
                      f"per-stream bitrate/channel/volume/DRC edits were replaced.")
+
+    def _show_warnings(self, job: Job):
+        """Warning pill on a queue card: select that movie and point at its warnings."""
+        if job not in self.jobs:
+            return
+        row = self.jobs.index(job)
+        if self.list.currentRow() != row:
+            self.list.setCurrentRow(row)
+        self.tabs.setCurrentIndex(0)
+        self.preview.scroll_to_warnings()
 
     def _selection_changed(self, row: int):
         job = self.jobs[row] if 0 <= row < len(self.jobs) else None

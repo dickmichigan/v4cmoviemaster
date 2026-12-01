@@ -86,10 +86,7 @@ DEFAULT_SETTINGS = {
     "active_preset": DEFAULT_PRESETS[0]["name"],
     "presets": DEFAULT_PRESETS,
     # metadata
-    "metadata_provider": "tmdb",   # "tmdb" (what Plex uses), "omdb" (IMDb data) or "none"
-    "tmdb_api_key": "",            # v3 API key or v4 read-access token
     "omdb_api_key": "",
-    "metadata_language": "en-US",
     # subtitles
     "extract_subtitles": True,
     "include_sidecar_subtitles": True,   # .srt/.ass/.vtt/.sup/.idx files next to the movie
@@ -137,6 +134,9 @@ def load_settings() -> dict:
                     if int(v.get("audio_channels", 2)) == 2:
                         v["audio_channels"] = 0
         settings["_migrated_audio_source"] = True
+    # Metadata comes from OMDb only (TMDb support was removed).
+    for k in ("metadata_provider", "tmdb_api_key", "metadata_language"):
+        settings.pop(k, None)
     presets = settings.get("presets") or []
     # Presets from v1 (free-form ffmpeg args) don't fit the new output rules: replace them.
     if not presets or any("video_bitrate_kbps" not in v for p in presets for v in p.get("versions", [])):
