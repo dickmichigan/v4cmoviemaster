@@ -426,6 +426,11 @@ class StreamsController:
         if not menu.isEmpty():
             menu.addSeparator()
         menu.addAction("From a subtitle file…", lambda: self._add_sub_file(button))
+        from . import opensubs
+        act = menu.addAction("Download from OpenSubtitles…", lambda: self._add_sub_download(button))
+        if not opensubs.configured(self.settings):
+            act.setEnabled(False)
+            act.setText("Download from OpenSubtitles…  (add an API key in Settings → OpenSubtitles)")
         menu.exec(button.mapToGlobal(QPoint(16, button.height() // 2)))
 
     def _add_sub_file(self, parent: QWidget):
@@ -433,6 +438,20 @@ class StreamsController:
                                               "Subtitles (*.srt *.ass *.ssa *.vtt *.sup *.idx);;All files (*)")
         if path:
             self._add_sub(an.file_sub_stream(path))
+
+    def _add_sub_download(self, parent: QWidget):
+        from .subs_dialog import OpenSubsDialog
+        job = self.job
+        meta = (job.analysis.meta if job.analysis else None) or {}
+        s = self.settings
+        langs = [x.strip() for x in (s.get("opensubtitles_languages") or "eng").split(",") if x.strip()]
+        have = {ff.norm_lang(st.get("language")) for st in an.resolve_sub_streams(job.analysis, job.sub_streams)}
+        lang = next((x for x in langs if ff.norm_lang(x) not in have), langs[0] if langs else "eng")
+        dlg = OpenSubsDialog(parent.window(), s, job.path, meta, lang)
+        if dlg.exec() and dlg.picked and self.job is job:
+            path, res = dlg.picked
+            self._add_sub(an.file_sub_stream(str(path), res.language, "OpenSubtitles", res.hearing_impaired,
+                                             res.foreign_parts_only, (res.release or "")[:48]))
 
     def _add_sub(self, stream: dict):
         self._subs().append(stream)

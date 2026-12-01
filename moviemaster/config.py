@@ -87,6 +87,12 @@ DEFAULT_SETTINGS = {
     "presets": DEFAULT_PRESETS,
     # metadata
     "omdb_api_key": "",
+    # OpenSubtitles (subtitle downloads)
+    "opensubtitles_api_key": "",
+    "opensubtitles_username": "",
+    "opensubtitles_password": "",
+    "opensubtitles_auto": True,          # no subtitles in/next to the movie: download automatically
+    "opensubtitles_languages": "eng",    # languages to fetch automatically, comma separated
     # subtitles
     "extract_subtitles": True,
     "include_sidecar_subtitles": True,   # .srt/.ass/.vtt/.sup/.idx files next to the movie
@@ -95,7 +101,7 @@ DEFAULT_SETTINGS = {
     "preferred_audio_language": "",
     # per-job adjustment defaults (main window, right panel)
     "default_volume_db": 0.0,
-    "default_drc": 6.0,                  # compressor ratio N:1, 0 = off      # e.g. "eng"; empty = the file's default track
+    "default_drc": 6.0,                  # compressor ratio N:1, 0 = off
     # bunny.net
     "bunny_storage_zone": "",
     "bunny_storage_password": "",

@@ -1,4 +1,4 @@
-"""Saved login presets ("profiles") for Bunny.net and the metadata provider.
+"""Saved login presets ("profiles") for Bunny.net, OMDb and OpenSubtitles.
 
 Each preset is a small JSON file in the app-data folder:
 
@@ -25,6 +25,8 @@ KINDS = {
     "bunny": ("Bunny.net", ["bunny_storage_zone", "bunny_storage_password", "bunny_region",
                             "bunny_cdn_hostname", "bunny_base_path"]),
     "metadata": ("OMDb", ["omdb_api_key"]),
+    "opensubtitles": ("OpenSubtitles", ["opensubtitles_api_key", "opensubtitles_username",
+                                        "opensubtitles_password"]),
 }
 
 

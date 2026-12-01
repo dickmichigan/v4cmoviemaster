@@ -9,6 +9,7 @@ analysis when the job actually runs.
 from __future__ import annotations
 
 import copy
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -37,6 +38,8 @@ class Analysis:
     meta_query: tuple = ()
     meta_error: Optional[str] = None
     tess_can_add: bool = False       # missing OCR languages can be downloaded automatically
+    auto_subs: list = field(default_factory=list)   # streams fetched from OpenSubtitles (file_sub_stream)
+    subs_note: str = ""              # what happened with the OpenSubtitles auto-download
 
 
 def default_overrides(settings: dict, preset_name: str) -> dict:
@@ -153,22 +156,29 @@ def default_sub_streams(a: "Analysis") -> list[dict]:
     return [{"key": sub_key(st), "edits": {}} for st in a.subtitles if st["kind"] != "unsupported"]
 
 
-def file_sub_stream(path: str) -> dict:
-    """A subtitle file the user added from the preview's + card."""
+def file_sub_stream(path: str, language: str | None = None, origin: str = "",
+                    sdh: bool | None = None, forced: bool | None = None, title: str = "") -> dict:
+    """A subtitle file the user added from the preview's + card (or downloaded from OpenSubtitles)."""
     p = Path(path)
     info = {"language": "und", "forced": False, "sdh": False}
     for part in [x.lower() for x in p.stem.split(".")[1:]]:
-        if part in ff.LANG_NAMES:
-            info["language"] = part
+        if part in ("sdh", "cc") or (part == "hi" and info["language"] != "und"):
+            info["sdh"] = True
+        elif ff.norm_lang(part) in ff.LANG_NAMES:
+            info["language"] = ff.norm_lang(part)
         elif part == "forced":
             info["forced"] = True
-        elif part in ("sdh", "cc", "hi"):
-            info["sdh"] = True
+    if language:
+        info["language"] = ff.norm_lang(language)
+    if sdh is not None:
+        info["sdh"] = sdh
+    if forced is not None:
+        info["forced"] = forced
     ext = p.suffix.lower().lstrip(".")
     bitmap = ext in ("sup", "idx")
     return {"key": f"x:{path}", "edits": {}, "file": {
-        **info, "path": str(p), "source": "added", "index": None, "codec": ext, "default": False,
-        "kind": "ocr" if bitmap else "text", "bitmap": bitmap,
+        **info, "path": str(p), "source": "added", "origin": origin, "title": title, "index": None,
+        "codec": ext, "default": False, "kind": "ocr" if bitmap else "text", "bitmap": bitmap,
         "label": ff.LANG_NAMES.get(info["language"], "Unknown") if info["language"] != "und" else p.name}}
 
 
@@ -232,7 +242,48 @@ def analyze_file(path: str, settings: dict, title: str, year, imdb=None) -> Anal
     else:
         a.meta = md.empty_metadata(title, year)
     a.meta_query = (title, year)
+    auto_download_subtitles(a, path, settings)
     return a
+
+
+def auto_download_subtitles(a: Analysis, path: str, settings: dict, log=None) -> None:
+    """No usable subtitles in or next to the file: fetch the best match from OpenSubtitles for each
+    language in Settings → OpenSubtitles (already downloaded files are reused)."""
+    from . import opensubs
+    if any(st["kind"] != "unsupported" for st in a.subtitles) or not settings.get("extract_subtitles", True):
+        return
+    if not opensubs.configured(settings):
+        a.subs_note = "no-key"
+        return
+    if not settings.get("opensubtitles_auto", True):
+        return
+    meta = a.meta or {}
+    langs = [ff.norm_lang(x) for x in re.split(r"[,;\s]+", settings.get("opensubtitles_languages") or "eng")
+             if x.strip()]
+    got, missing, errors = [], [], []
+    for lang in dict.fromkeys(langs):
+        try:
+            r = opensubs.fetch_best(settings, lang, meta.get("imdb_id"), meta.get("title") or "",
+                                    meta.get("year"), path, log)
+        except Exception as e:
+            errors.append(str(e))
+            break
+        if r is None:
+            missing.append(ff.LANG_NAMES.get(lang, lang))
+            continue
+        fpath, res = r
+        st = file_sub_stream(str(fpath), res.language, "OpenSubtitles", res.hearing_impaired,
+                             res.foreign_parts_only, (res.release or "")[:48])
+        a.auto_subs.append(st)
+        got.append(f"{ff.LANG_NAMES.get(lang, lang)} ({res.release or res.file_name})")
+    notes = []
+    if got:
+        notes.append("Downloaded from OpenSubtitles: " + ", ".join(got))
+    if missing:
+        notes.append("No OpenSubtitles match for " + ", ".join(missing))
+    if errors:
+        notes.append(errors[0])
+    a.subs_note = " · ".join(notes) if notes else ""
 
 
 # ============================================================================ preview
@@ -411,6 +462,8 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
         lang_name = ff.LANG_NAMES.get(str(st.get("language", "")).lower(), "Unknown language")
         where = {"embedded": f"track #{st.get('index')}", "sidecar": "file next to movie",
                  "added": "added file"}.get(st.get("source"), "")
+        if st.get("origin"):
+            where = st["origin"]
         sp = SubPreview(st["_stream"], f"{lang_name}" + (f"  ·  {st.get('title')}" if st.get("title") else ""),
                         sub=st)
         sp.pills.append(PillSpec(SUB, lang_name, "language", "language" in ed,
@@ -450,6 +503,16 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
     for st in a.subtitles:
         if st["kind"] == "unsupported":
             warnings.append((INFO, f"Subtitle track #{st.get('index')} ({st.get('codec')}) can't be converted"))
+
+    if not subs_out and not any(st["kind"] != "unsupported" for st in a.subtitles):
+        if a.subs_note == "no-key":
+            warnings.append((INFO, "No subtitles in this file. Add an OpenSubtitles API key "
+                                   "(Settings → OpenSubtitles) to download them automatically"))
+        elif not a.subs_note:
+            warnings.append((INFO, "No subtitles in this file"))
+    if a.subs_note and a.subs_note != "no-key":
+        bad = a.subs_note.startswith("OpenSubtitles") or "No OpenSubtitles match" in a.subs_note
+        warnings.append((WARN if bad and not a.auto_subs else INFO, a.subs_note))
 
     # ---- global
     if s.vfr:

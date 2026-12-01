@@ -111,7 +111,7 @@ def omdb_lookup(key: str, title: str, year, imdb_id=None) -> dict:
 def lookup(settings: dict, title: str, year, imdb_id=None) -> dict:
     key = settings.get("omdb_api_key", "").strip()
     if not key:
-        raise MetadataError("No OMDb API key set (Settings → Metadata), so the title comes from the filename.")
+        raise MetadataError("No OMDb API key set (Settings → OMDb), so the title comes from the filename.")
     return omdb_lookup(key, title, year, imdb_id)
 
 

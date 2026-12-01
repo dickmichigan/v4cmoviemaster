@@ -42,6 +42,23 @@ LANG_NAMES = {
     "vi": "Vietnamese", "ind": "Indonesian", "id": "Indonesian", "ukr": "Ukrainian", "uk": "Ukrainian",
 }
 
+# Two-letter codes -> the three-letter code used everywhere else (file names, manifest, OCR).
+_TO3 = {"en": "eng", "es": "spa", "fr": "fre", "de": "ger", "it": "ita", "pt": "por", "nl": "dut",
+        "ru": "rus", "ja": "jpn", "ko": "kor", "zh": "chi", "ar": "ara", "hi": "hin", "sv": "swe",
+        "no": "nor", "nb": "nor", "nn": "nor", "da": "dan", "fi": "fin", "pl": "pol", "tr": "tur",
+        "el": "gre", "he": "heb", "cs": "cze", "hu": "hun", "ro": "rum", "th": "tha", "vi": "vie",
+        "id": "ind", "uk": "ukr", "nob": "nor"}
+
+
+def norm_lang(code) -> str:
+    """'en', 'EN-GB', 'en_CA', 'eng-us', 'pt-BR' -> 'eng' / 'por'. Regional variants (British,
+    Canadian, American English...) all count as the base language. Unknown codes pass through."""
+    c = str(code or "").strip().lower().replace("_", "-")
+    if not c:
+        return "und"
+    base = c.split("-")[0]
+    return _TO3.get(base, base)
+
 
 class FFmpegError(RuntimeError):
     pass
@@ -208,7 +225,7 @@ def subtitle_streams(info: dict) -> list[dict]:
             continue
         tags = {k.lower(): v for k, v in s.get("tags", {}).items()}
         disp = s.get("disposition", {})
-        lang = (tags.get("language") or "und").lower()
+        lang = norm_lang(tags.get("language") or "und")
         title = tags.get("title") or ""
         codec = s.get("codec_name") or "unknown"
         out.append({
@@ -271,12 +288,12 @@ def find_sidecar_subtitles(movie: Path) -> list[dict]:
         forced = sdh = False
         for p in extra:
             pl = p.lower()
-            if pl in LANG_NAMES:
-                lang = pl
+            if pl in ("sdh", "cc") or (pl == "hi" and lang != "und"):   # Movie.en.hi.srt = hearing impaired
+                sdh = True
+            elif norm_lang(pl) in LANG_NAMES:
+                lang = norm_lang(pl)
             elif pl == "forced":
                 forced = True
-            elif pl in ("sdh", "cc", "hi"):
-                sdh = True
         results.append({
             "path": str(f), "language": lang, "forced": forced, "sdh": sdh, "default": False,
             "bitmap": ext in (".sup", ".idx"),

@@ -89,8 +89,8 @@ You can also drag movie files onto the `.exe` icon to queue them.
 
 ## Saved logins (presets)
 
-On the **Bunny.net** and **Metadata** tabs in Settings, the *Saved logins* bar stores the fields as named
-preset files: storage zone, password, region, CDN hostname and folder, or the OMDb API key. Pick a preset to fill the fields in. Use *Save as…* to store the current fields, *Delete* to
+On the **Bunny.net**, **OMDb** and **OpenSubtitles** tabs in Settings, the *Saved logins* bar stores the fields as named
+preset files: storage zone, password, region, CDN hostname and folder, the OMDb API key, or the OpenSubtitles key and login. Pick a preset to fill the fields in. Use *Save as…* to store the current fields, *Delete* to
 remove one, *Import…* to add a preset file (e.g. copied from another PC), and *Open folder* to see the
 files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\bunny\` and `…\profiles\metadata\` as plain
 JSON, passwords and keys included, so keep them private.
@@ -101,7 +101,8 @@ JSON, passwords and keys included, so keep them private.
 |---|---|
 | **General** | ffmpeg/ffprobe paths (blank = auto-detect), local output folder, auto-start, subtitle options |
 | **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. The active preset is chosen on the main window. |
-| **Metadata** | OMDb API key (free at omdbapi.com). Without one, the title and year come from the file name. |
+| **OMDb** | OMDb API key (free at omdbapi.com). Without one, the title and year come from the file name. |
+| **OpenSubtitles** | API key (opensubtitles.com → profile → API consumers), plus your username and password (optional, but without a login the daily download allowance is tiny). *Download automatically* fetches the best match when a movie has no subtitles at all, in the languages listed (default `eng`). |
 | **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
 
 Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifest template is stored in
@@ -161,6 +162,16 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   * **warnings**, e.g. variable frame rate, the source being smaller than the target, both versions
     coming out the same size, an OCR language not installed, or a metadata match failing
     (click the *warning* pill on a queue card to jump to these; they pulse briefly)
+* **Subtitles from OpenSubtitles.** A movie with no subtitles inside it or next to it gets the best match
+  downloaded automatically (exact file-hash matches first, then complete human-made subtitles, then the
+  most downloaded). *＋ Add subtitle stream → Download from OpenSubtitles…* shows a shortlist for any
+  language to pick from. Regional codes count as their base language, so British (`en-GB`), Canadian
+  (`en-CA`) and American English subtitles are all English (`eng`). Downloads are kept in
+  `%APPDATA%\V4CMovieMaster\downloaded_subtitles\` and reused, so they don't use up your daily allowance twice.
+* **Tab badges.** While a queue is encoding or uploading, a circle next to the *Encode* / *Library* tab
+  shows how many files are left and fills up with the overall progress, with a throbber around it. When
+  the queue finishes it turns into a green ✔ (plus a red ! to its left if anything failed). They clear
+  when you open that tab, or after a few seconds if you're already on it.
 * **Video and subtitle streams** (per movie). The preview lists every output stream as its own card,
   one under another:
   * **Video streams** start as the preset's versions (e.g. 1080p and 720p). Remove one with **×**, or
@@ -325,6 +336,8 @@ moviemaster/ffmpeg_setup.py downloads/installs the Windows ffmpeg build (build, 
 build.py                    PyInstaller build + bundled ffmpeg + zip (build.bat and CI call it)
 .github/workflows/          Windows build on GitHub Actions
 moviemaster/metadata.py     filename parsing, OMDb lookup
+moviemaster/opensubs.py     OpenSubtitles search/download
+moviemaster/subs_dialog.py  OpenSubtitles picker
 moviemaster/bunny.py        bunny.net storage uploads + public URLs
 moviemaster/manifest.py     JSON template rendering
 moviemaster/config.py       defaults, presets, settings persistence

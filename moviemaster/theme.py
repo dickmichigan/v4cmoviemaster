@@ -173,6 +173,7 @@ QGroupBox {{ border: 1px solid #3a322c; border-radius: {RADIUS_CARD}px; margin-t
 QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {MUTED}; }}
 QSplitter::handle {{ background: transparent; }}
 QMessageBox, QInputDialog, QProgressDialog {{ background: {PANEL}; }}
+QComboBoxPrivateContainer {{ background: transparent; border: none; }}
 QMenu {{ background: {CARD}; border: 1px solid {BORDER_HI}; padding: 4px; border-radius: {RADIUS}px; }}
 QMenu::item {{ padding: 5px 18px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {SELECT}; }}
@@ -214,6 +215,17 @@ class _InputPolisher(QObject):
         self.height = 0
 
     def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Type.Polish and isinstance(obj, QWidget) and obj.isWindow() \
+                and obj.windowType() in (Qt.WindowType.Popup, Qt.WindowType.ToolTip) \
+                and not obj.property("_v4c_rounded"):
+            # Menus, drop-downs, pill editors and tooltips are separate windows. Their rounded QSS
+            # border was drawn on a square, opaque window, so the dark window corners showed outside
+            # the curve (most visibly on Windows). A see-through, frameless window leaves only the
+            # rounded shape.
+            obj.setProperty("_v4c_rounded", True)
+            obj.setWindowFlags(obj.windowFlags() | Qt.WindowType.FramelessWindowHint
+                               | Qt.WindowType.NoDropShadowWindowHint)
+            obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         if ev.type() == QEvent.Type.Polish and isinstance(obj, QAbstractSpinBox):
             inner = obj.findChild(QLineEdit)
             if inner is not None:
@@ -765,3 +777,136 @@ def copy_icon(color: str = MUTED):
     p.drawRoundedRect(QRectF(11, 4, 14, 16), 3, 3)
     p.end()
     return QIcon(px)
+
+
+RED = "#e0645a"
+
+
+class TabBadge(QWidget):
+    """Notification circle next to a top-bar tab.
+
+    busy  : a throbber spins around a small circle that fills like a pie with the queue's overall
+            progress, with the number of files still to process in the middle.
+    done  : the circle grows to fill the throbber's space and turns green with a checkmark.
+    error : the same size, red with an exclamation mark (``kind="error"`` badges only show this).
+    """
+
+    def __init__(self, size: int = 24, kind: str = "status", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.kind = kind
+        self.state = "idle"
+        self.remaining = 0
+        self.progress = 0.0
+        self._angle = 0
+        self._grow = 0.0            # 0 = busy-size circle, 1 = full size (done / error)
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._tick)
+        self.hide()
+
+    # -- state ---------------------------------------------------------------------------------
+    def set_busy(self, remaining: int, progress: float):
+        self.remaining, self.progress = max(0, remaining), max(0.0, min(1.0, progress))
+        if self.state != "busy":
+            self.state, self._grow = "busy", 0.0
+            self.setToolTip("")
+        self._run()
+        self.update()
+
+    def set_done(self, tip: str = ""):
+        self.state = "error" if self.kind == "error" else "done"
+        self.progress = 1.0
+        self._grow = 0.0
+        self.setToolTip(tip)
+        self._run()
+
+    def clear(self):
+        self.state = "idle"
+        self._timer.stop()
+        self.hide()
+
+    def finished(self) -> bool:
+        return self.state in ("done", "error")
+
+    def _run(self):
+        self.show()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def _tick(self):
+        if self.state == "busy":
+            self._angle = (self._angle + 7) % 360
+        elif self._grow < 1.0:
+            self._grow = min(1.0, self._grow + 0.07)
+        else:
+            self._timer.stop()
+        self.update()
+
+    # -- painting ------------------------------------------------------------------------------
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        s = float(self.width())
+        c = QPointF(s / 2, s / 2)
+        outer = s / 2 - 0.5
+        ring = max(2.0, s / 11)
+        inner = outer - ring - 1.5           # the busy circle, inside the throbber
+        if self.state == "busy":
+            # throbber around the circle
+            track = QColor(ACCENT)
+            track.setAlpha(45)
+            rr = outer - ring / 2
+            rect = QRectF(c.x() - rr, c.y() - rr, rr * 2, rr * 2)
+            p.setPen(QPen(track, ring))
+            p.drawEllipse(rect)
+            p.setPen(QPen(QColor(ACCENT_HI), ring, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(rect, int((90 - self._angle) * 16), int(-100 * 16))
+            # the circle, filling clockwise from 12 o'clock with the overall progress
+            ir = QRectF(c.x() - inner, c.y() - inner, inner * 2, inner * 2)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(ACCENT_DIM))
+            p.drawEllipse(ir)
+            if self.progress > 0:
+                p.setBrush(QColor(ACCENT))
+                p.drawPie(ir, 90 * 16, int(-self.progress * 360 * 16))
+            # the number of files left
+            f = QFont(self.font())
+            f.setBold(True)
+            f.setPixelSize(max(8, int(inner * (1.05 if self.remaining < 10 else 0.85))))
+            p.setFont(f)
+            text_rect = QRectF(ir.adjusted(-1, 0, 1, 0))
+            p.setPen(QColor(0, 0, 0, 120))
+            p.drawText(text_rect.translated(0, 0.8), Qt.AlignmentFlag.AlignCenter, str(self.remaining))
+            p.setPen(QColor(TEXT))
+            p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, str(self.remaining))
+            return
+        if self.state not in ("done", "error"):
+            return
+        t = 1 - (1 - self._grow) ** 3        # ease out
+        err = self.state == "error"
+        r = (inner + (outer - inner) * t) if not err else outer * (0.35 + 0.65 * t)
+        col = QColor(RED if err else GREEN)
+        if not err:                          # caramel -> green while growing
+            a, b = QColor(ACCENT), QColor(GREEN)
+            col = QColor(int(a.red() + (b.red() - a.red()) * t), int(a.green() + (b.green() - a.green()) * t),
+                         int(a.blue() + (b.blue() - a.blue()) * t))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(col)
+        p.drawEllipse(c, r, r)
+        ink = QColor("#17130f")
+        ink.setAlphaF(min(1.0, t * 1.4))
+        w = max(1.8, s / 10)
+        p.setPen(QPen(ink, w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        k = r / outer
+        if err:
+            p.drawLine(QPointF(c.x(), c.y() - s * 0.22 * k), QPointF(c.x(), c.y() + s * 0.05 * k))
+            p.setBrush(ink)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(c.x(), c.y() + s * 0.2 * k), w * 0.6, w * 0.6)
+        else:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPolyline(QPolygonF([QPointF(c.x() - s * 0.2 * k, c.y() + s * 0.01 * k),
+                                      QPointF(c.x() - s * 0.06 * k, c.y() + s * 0.15 * k),
+                                      QPointF(c.x() + s * 0.21 * k, c.y() - s * 0.14 * k)]))

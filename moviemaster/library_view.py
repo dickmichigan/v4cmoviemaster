@@ -453,6 +453,8 @@ class _Signals(QObject):
 
 class LibraryPage(QWidget):
     count_changed = Signal(int)
+    activity = Signal(int, float)             # packages left to upload, overall progress 0..1
+    activity_finished = Signal(int, int)      # failed uploads, packages in the run
 
     def __init__(self, window):
         super().__init__()
@@ -462,6 +464,7 @@ class LibraryPage(QWidget):
         self.server_checked_at: datetime | None = None
         self._rows: dict[str, tuple[QListWidgetItem, PackageRow]] = {}
         self._upload_queue: list[lib.Package] = []
+        self._run = {"total": 0, "done": 0, "errors": 0}
         self._upload_thread: threading.Thread | None = None
         self._cancel = threading.Event()
         self._listing = False
@@ -779,6 +782,8 @@ class LibraryPage(QWidget):
                 "\n".join(f"• {p.name}" for p in clash[:12])) != QMessageBox.StandardButton.Yes:
             return
         self._upload_queue = list(pkgs)
+        self._run = {"total": len(pkgs), "done": 0, "errors": 0}
+        self.activity.emit(len(pkgs), 0.0)
         for p in pkgs:
             self._set_progress(p.name, 0.0)
         self._cancel.clear()
@@ -823,6 +828,9 @@ class LibraryPage(QWidget):
         if entry:
             row = entry[1]
             row.upload_progress = p
+            r = self._run
+            if r["total"]:
+                self.activity.emit(r["total"] - r["done"], (r["done"] + p) / r["total"])
             row.bar.set_progress(p)
             row.bar.show()
             row.spinner.start()
@@ -831,6 +839,7 @@ class LibraryPage(QWidget):
 
     def _on_uploaded(self, name: str, rec: dict):
         self.log(f"✔ {name} is live: {rec.get('manifest_url')}")
+        self._run_step()
         self._upload_queue = [p for p in self._upload_queue if p.name != name]
         self._set_progress(name, None)
         self.reload_local()
@@ -838,14 +847,25 @@ class LibraryPage(QWidget):
 
     def _on_failed(self, name: str, err: str):
         self.log(f"✘ {name}: {err}")
+        self._run_step(error=err != "Cancelled")
         self._upload_queue = [p for p in self._upload_queue if p.name != name]
         self._set_progress(name, None)
         entry = self._rows.get(name)
         if entry and err != "Cancelled":
             entry[1].set_state("Upload failed", "error", err)
 
+    def _run_step(self, error: bool = False):
+        r = self._run
+        r["done"] += 1
+        r["errors"] += int(error)
+        if r["total"]:
+            self.activity.emit(max(0, r["total"] - r["done"]), min(1.0, r["done"] / r["total"]))
+
     def _on_uploads_finished(self):
         self._upload_thread = None
+        if self._run["total"]:
+            self.activity_finished.emit(self._run["errors"], self._run["total"])
+        self._run = {"total": 0, "done": 0, "errors": 0}
         for p in self._upload_queue:     # never started (stopped)
             self._set_progress(p.name, None)
         self._upload_queue = []

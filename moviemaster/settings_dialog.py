@@ -186,7 +186,8 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._general_tab(), "General")
         tabs.addTab(self._presets_tab(), "Encoding presets")
         self.resize(1000, 820)
-        tabs.addTab(self._metadata_tab(), "Metadata")
+        tabs.addTab(self._metadata_tab(), "OMDb")
+        tabs.addTab(self._opensubs_tab(), "OpenSubtitles")
         tabs.addTab(self._bunny_tab(), "Bunny.net")
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -592,9 +593,69 @@ class SettingsDialog(QDialog):
         guess = md.parse_filename(text.strip() + ".mkv")
         try:
             meta = md.lookup(self._collect(), guess["title"], guess["year"], guess["imdb_id"])
-            QMessageBox.information(self, "Metadata", json.dumps(meta, indent=2, ensure_ascii=False)[:3000])
+            QMessageBox.information(self, "OMDb", json.dumps(meta, indent=2, ensure_ascii=False)[:3000])
         except Exception as e:
-            QMessageBox.warning(self, "Metadata", str(e))
+            QMessageBox.warning(self, "OMDb", str(e))
+
+    # ------------------------------------------------------------------ OpenSubtitles
+    def _opensubs_tab(self) -> QWidget:
+        w = QWidget()
+        f = QFormLayout(w)
+        f.setContentsMargins(*TAB_MARGINS)
+        f.setVerticalSpacing(10)
+        self.os_key = QLineEdit(self.s.get("opensubtitles_api_key", ""))
+        self.os_key.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        self.os_key.setPlaceholderText("e.g. Xy7kQ2mN8pR4tV1wZ3aB5cD6eF9gH0jL")
+        f.addRow("API key:", _hinted(self.os_key, "opensubtitles.com → your profile → API consumers → New consumer. The 32-character key it shows, e.g. Xy7kQ2mN8pR4…"))
+        self.os_user = QLineEdit(self.s.get("opensubtitles_username", ""))
+        self.os_user.setPlaceholderText("your opensubtitles.com username")
+        f.addRow("Username:", _hinted(self.os_user, "Optional but recommended: without a login the daily download allowance is tiny. A free account gets about 20 downloads a day."))
+        self.os_pw = QLineEdit(self.s.get("opensubtitles_password", ""))
+        self.os_pw.setEchoMode(QLineEdit.EchoMode.Password)
+        f.addRow("Password:", self.os_pw)
+        self.os_auto = QCheckBox("When a movie has no subtitles, download the best match automatically")
+        self.os_auto.setChecked(self.s.get("opensubtitles_auto", True))
+        f.addRow("", self.os_auto)
+        self.os_langs = QLineEdit(self.s.get("opensubtitles_languages", "eng"))
+        self.os_langs.setPlaceholderText("eng")
+        f.addRow("Languages:", _hinted(self.os_langs, "Languages to fetch automatically, comma separated, e.g. eng or eng, spa. British, Canadian and American English all count as English. In the preview, + Add subtitle stream → OpenSubtitles lets you pick from a shortlist in any language."))
+        links = QLabel('Get a key: <a href="https://www.opensubtitles.com/en/consumers">opensubtitles.com/consumers</a>')
+        links.setOpenExternalLinks(True)
+        f.addRow("", links)
+        test = QPushButton("Test search…")
+        test.clicked.connect(self._test_opensubs)
+        f.addRow("", test)
+        self.os_profiles = ProfileBar("opensubtitles", self._os_values, self._set_os_values)
+        f.insertRow(0, "Saved logins:", self.os_profiles)
+        return w
+
+    def _os_values(self) -> dict:
+        return {"opensubtitles_api_key": self.os_key.text().strip(),
+                "opensubtitles_username": self.os_user.text().strip(),
+                "opensubtitles_password": self.os_pw.text()}
+
+    def _set_os_values(self, v: dict):
+        self.os_key.setText(v.get("opensubtitles_api_key", ""))
+        self.os_user.setText(v.get("opensubtitles_username", ""))
+        self.os_pw.setText(v.get("opensubtitles_password", ""))
+
+    def _test_opensubs(self):
+        from . import metadata as md
+        from . import opensubs
+        text, ok = QInputDialog.getText(self, "Test search", "Movie title (optionally with year or tt-ID):",
+                                        text="The Matrix 1999")
+        if not ok or not text.strip():
+            return
+        g = md.parse_filename(text.strip() + ".mkv")
+        s = self._collect()
+        try:
+            opensubs.login(s, force=True)
+            res = opensubs.search(s, "eng", g["imdb_id"], g["title"], g["year"])
+            lines = [f"{r.release or r.file_name}  ·  {r.downloads:,} downloads" for r in res[:10]]
+            QMessageBox.information(self, "OpenSubtitles", ("Login OK. " if s.get("opensubtitles_username") else "")
+                                    + f"{len(res)} English subtitles found:\n\n" + "\n".join(lines))
+        except Exception as e:
+            QMessageBox.warning(self, "OpenSubtitles", str(e))
 
     # ------------------------------------------------------------------ Bunny
     def _bunny_tab(self) -> QWidget:
@@ -663,6 +724,9 @@ class SettingsDialog(QDialog):
             "preferred_audio_language": self.audio_lang.text().strip(),
             "presets": copy.deepcopy(self.presets),
             "omdb_api_key": self.omdb_key.text().strip(),
+            **self._os_values(),
+            "opensubtitles_auto": self.os_auto.isChecked(),
+            "opensubtitles_languages": self.os_langs.text().strip() or "eng",
             "bunny_storage_zone": self.zone.text().strip(),
             "bunny_storage_password": self.zone_pw.text().strip(),
             "bunny_region": self.region.currentText(),

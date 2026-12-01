@@ -600,6 +600,7 @@ class MainWindow(QMainWindow):
         self.app_log: list[str] = []
         self._items: dict[int, tuple[QListWidgetItem, JobItem]] = {}
         self._summaries: dict[int, list] = {}
+        self._run_jobs: list[Job] = []
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -619,11 +620,25 @@ class MainWindow(QMainWindow):
         tl.addSpacing(18)
         self.nav_encode = QPushButton("Encode")
         self.nav_library = QPushButton("Library")
+        # Each tab gets an (error) badge and a status badge: queue progress while busy, ✔ when done.
+        self.badges: list[tuple[theme.TabBadge, theme.TabBadge]] = []
+        self._badge_timers: list[QTimer] = []
         for i, b in enumerate((self.nav_encode, self.nav_library)):
             b.setObjectName("Nav")
             b.setCheckable(True)
             b.clicked.connect(lambda _=False, i=i: self.show_page(i))
             tl.addWidget(b)
+            err, st = theme.TabBadge(24, "error"), theme.TabBadge(24)
+            for x in (err, st):
+                x.setCursor(Qt.CursorShape.PointingHandCursor)
+                x.mousePressEvent = lambda _e, i=i: self.show_page(i)
+            tl.addWidget(err)
+            tl.addWidget(st)
+            self.badges.append((err, st))
+            tm = QTimer(self)
+            tm.setSingleShot(True)
+            tm.timeout.connect(lambda i=i: self._clear_badges(i, only_finished=True))
+            self._badge_timers.append(tm)
         self.nav_encode.setChecked(True)
         tl.addSpacing(18)
         self.tool_pills = QWidget()
@@ -636,7 +651,9 @@ class MainWindow(QMainWindow):
         tl.addStretch(1)
         tl.addWidget(_label("New files use", "Muted"))
         self.preset_combo = QComboBox()
-        self.preset_combo.setMinimumWidth(240)
+        self.preset_combo.setMinimumWidth(150)
+        self.preset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.preset_combo.setMinimumContentsLength(14)
         self.preset_combo.currentTextChanged.connect(self._default_preset_changed)
         tl.addWidget(self.preset_combo)
         settings_btn = QPushButton("Settings")
@@ -656,6 +673,9 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(wrap)
         self.library = LibraryPage(self)
         self.library.count_changed.connect(self._library_count)
+        self.library.activity.connect(lambda n, p: self._badge_busy(1, n, p))
+        self.library.activity_finished.connect(lambda errs, total: self._badge_finished(
+            1, errs, f"{total - errs} of {total} uploaded" + (f", {errs} failed" if errs else "")))
         self.pages.addWidget(self.library)
         root.addWidget(self.pages, 1)
 
@@ -781,6 +801,46 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(i)
         self.nav_encode.setChecked(i == 0)
         self.nav_library.setChecked(i == 1)
+        self._clear_badges(i, only_finished=True)
+
+    # ------------------------------------------------------------------ tab badges
+    def _badge_busy(self, i: int, remaining: int, progress: float):
+        err, st = self.badges[i]
+        if st.state != "busy":
+            err.clear()
+            self._badge_timers[i].stop()
+        st.set_busy(remaining, progress)
+
+    def _badge_finished(self, i: int, errors: int, tip: str):
+        err, st = self.badges[i]
+        st.set_done(tip)
+        if errors:
+            err.set_done(f"{errors} failed. See the log.")
+        if self.pages.currentIndex() == i:          # already looking at it: clear after a moment
+            self._badge_timers[i].start(4000)
+
+    def _clear_badges(self, i: int, only_finished: bool = False):
+        for b in self.badges[i]:
+            if not only_finished or b.finished():
+                b.clear()
+
+    def _encode_run(self) -> list[Job]:
+        """The jobs in the current (or last) queue run, including files added while it runs."""
+        if self.thread is not None:
+            for j in self.jobs:
+                if j.state in (READY, ANALYZING, RUNNING) and j not in self._run_jobs:
+                    self._run_jobs.append(j)
+        return [j for j in self._run_jobs if j in self.jobs]
+
+    def _update_encode_badge(self):
+        if self.thread is None:
+            return
+        run = self._encode_run()
+        if not run:
+            return
+        finished = sum(1 for j in run if j.state in (DONE, FAILED, CANCELLED, BAD))
+        running = sum(j.progress for j in run if j.state == RUNNING)
+        self._badge_busy(0, len(run) - finished, (finished + running) / len(run))
 
     def _library_count(self, not_uploaded: int):
         self.nav_library.setText(f"Library  ·  {not_uploaded}" if not_uploaded else "Library")
@@ -920,7 +980,15 @@ class MainWindow(QMainWindow):
         key = s.get("omdb_api_key", "").strip()
         self.tool_pills_lay.addWidget(Pill("OMDb", "copy" if key else "warn",
                                            "Movie metadata from OMDb (IMDb data)" if key else
-                                           "No OMDb API key: titles come from file names (Settings → Metadata)"))
+                                           "No OMDb API key: titles come from file names (Settings → OMDb)"))
+        os_ok = bool(s.get("opensubtitles_api_key", "").strip())
+        self.tool_pills_lay.addWidget(Pill("OpenSubtitles", "copy" if os_ok else "warn",
+                                           ("Missing subtitles are downloaded from OpenSubtitles"
+                                            if s.get("opensubtitles_auto", True) else
+                                            "OpenSubtitles ready: + Add subtitle stream → Download")
+                                           if os_ok else "No OpenSubtitles API key (Settings → OpenSubtitles)"))
+        # The pills never get squeezed: the preset drop-down gives up width instead.
+        self.tool_pills.setMinimumWidth(self.tool_pills_lay.sizeHint().width())
 
     def _reload_presets(self):
         self.preset_combo.blockSignals(True)
@@ -1024,6 +1092,9 @@ class MainWindow(QMainWindow):
         if job not in self.jobs:
             return
         job.analysis, job.analysis_error = a, err
+        if a is not None and a.auto_subs and job.sub_streams is None:
+            job.sub_streams = an.default_sub_streams(a) + [dict(st) for st in a.auto_subs]
+            self.log_job(job, a.subs_note)
         if job.state == ANALYZING:
             job.state = BAD if err else READY
             job.status = "Can't read" if err else "Ready"
@@ -1116,7 +1187,9 @@ class MainWindow(QMainWindow):
         self.worker.job_done.connect(self._on_done)
         self.worker.job_failed.connect(self._on_failed)
         self.worker.finished.connect(self._on_worker_finished)
+        self._run_jobs = []
         self.thread.start()
+        self._update_encode_badge()
         self.log_app("Queue started.")
         self._update_counts()
 
@@ -1128,6 +1201,7 @@ class MainWindow(QMainWindow):
 
     def _on_stage(self, job: Job, status: str, p: float):
         job.status, job.progress = status, p
+        self._update_encode_badge()
         if job.state != RUNNING:
             job.state = RUNNING
             self._refresh_job(job)
@@ -1145,12 +1219,14 @@ class MainWindow(QMainWindow):
                           f"Upload it from the Library tab.")
         self.library.reload_local()
         self._refresh_job(job)
+        self._update_encode_badge()
 
     def _on_failed(self, job: Job, err: str):
         job.state = CANCELLED if err == "Cancelled" else FAILED
         job.status, job.error = ("Cancelled" if err == "Cancelled" else "Failed"), err
         self.log_job(job, f"✘ {err}")
         self._refresh_job(job)
+        self._update_encode_badge()
 
     def _on_worker_finished(self):
         if self.thread:
@@ -1159,6 +1235,13 @@ class MainWindow(QMainWindow):
         self.thread = None
         self.worker = None
         self.log_app("Queue finished.")
+        run = [j for j in self._run_jobs if j in self.jobs]
+        if run:
+            failed = sum(1 for j in run if j.state == FAILED)
+            done = sum(1 for j in run if j.state == DONE)
+            self._badge_finished(0, failed, f"{done} of {len(run)} encoded" + (f", {failed} failed" if failed else ""))
+        else:
+            self._clear_badges(0)
         self._update_counts()
         for j in self.jobs:
             if self.preview.job is j:
