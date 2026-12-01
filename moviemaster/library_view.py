@@ -23,7 +23,7 @@ from . import profiles
 from .bunny import BunnyStorage
 from .config import save_settings
 from . import theme
-from .theme import CardRow, Pill, SegmentedProgress, Spinner
+from .theme import CardRow, Pill, Spinner
 
 
 def _label(text: str = "", name: str = "", wrap: bool = False) -> QLabel:
@@ -39,8 +39,7 @@ def _clear(lay):
         it = lay.takeAt(0)
         w = it.widget()
         if w:
-            w.hide()
-            w.setParent(None)
+            w.hide()            # hidden now, deleted shortly (never re-parented to a top-level window)
             w.deleteLater()
 
 
@@ -120,7 +119,7 @@ class _Row(CardRow):
         self.pills.setContentsMargins(0, 2, 0, 0)
         lay.addLayout(self.pills)
         lay.addStretch(1)
-        self.bar = SegmentedProgress(10)
+        self.bar = theme.ProgressBubble(10)
         sp = self.bar.sizePolicy()
         sp.setRetainSizeWhenHidden(True)
         self.bar.setSizePolicy(sp)
@@ -171,7 +170,9 @@ class PackageRow(_Row):
             self.bar.set_progress(0.0)
             return
         if self.upload_progress is not None:
-            self.set_state(f"Uploading {self.upload_progress * 100:.0f}%", "accent")
+            self.bar.set_progress(self.upload_progress)
+            step, frac = self.bar.segment_progress()
+            self.set_state(f"{step} · {frac * 100:.0f}%", "accent")
             self.spinner.start()
             self.bar.show()
             self.bar.set_progress(self.upload_progress)
@@ -806,8 +807,8 @@ class LibraryPage(QWidget):
             row.bar.set_progress(p)
             row.bar.show()
             row.spinner.start()
-            step = row.bar.current_label()
-            row.set_state(f"{step} · {p * 100:.0f}%" if step else f"Uploading {p * 100:.0f}%", "accent")
+            step, frac = row.bar.segment_progress()
+            row.set_state(f"{step} · {frac * 100:.0f}%" if step else f"Uploading {p * 100:.0f}%", "accent")
 
     def _on_uploaded(self, name: str, rec: dict):
         self.log(f"✔ {name} is live: {rec.get('manifest_url')}")

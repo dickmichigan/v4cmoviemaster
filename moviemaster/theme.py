@@ -7,7 +7,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPalette, QPen, QPolygonF
-from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QLabel, QLayout, QLineEdit, QSizePolicy, QWidget
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QHBoxLayout, QLabel, QLayout, QLineEdit,
+                               QSizePolicy, QWidget)
 
 # ---------------------------------------------------------------- palette
 # Duotone: neutral charcoal greys for the page and panels, warm coffee-brown greys for the
@@ -276,12 +277,21 @@ class Pill(QLabel):
         if tip:
             self.setToolTip(tip)
 
+    # Open editors on *release*: opening a popup during the press left Windows' implicit mouse grab
+    # on this pill, and once the preview rebuilt, the window stopped receiving clicks.
     def mousePressEvent(self, e):
         if self._clickable and e.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
             e.accept()
             return
         super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._clickable and e.button() == Qt.MouseButton.LeftButton:
+            e.accept()
+            if self.rect().contains(e.position().toPoint()):
+                QTimer.singleShot(0, self.clicked.emit)     # after the click has fully finished
+            return
+        super().mouseReleaseEvent(e)
 
 
 class FlowLayout(QLayout):
@@ -333,8 +343,7 @@ class FlowLayout(QLayout):
             it = self._items.pop()
             w = it.widget()
             if w:
-                w.hide()
-                w.setParent(None)
+                w.hide()            # hidden now, deleted shortly (never re-parented to a top-level window)
                 w.deleteLater()
 
     def _do_layout(self, rect, test_only):
@@ -461,10 +470,14 @@ class SegmentedProgress(QWidget):
         self.update()
 
     def current_label(self) -> str:
+        return self.segment_progress()[0]
+
+    def segment_progress(self) -> tuple[str, float]:
+        """(label, 0..1 progress within the current segment)."""
         for label, a, b in self._segs:
             if self._p < b or b >= 1.0:
-                return label
-        return ""
+                return label, max(0.0, min(1.0, (self._p - a) / max(b - a, 1e-9)))
+        return "", 1.0
 
     def paintEvent(self, _e):
         import math
@@ -476,7 +489,7 @@ class SegmentedProgress(QWidget):
         usable = max(1.0, w - gap * (len(self._segs) - 1))
         # Every segment gets at least a short pill (tiny steps like "Analyze" would otherwise be dots);
         # the space for that comes proportionally out of the bigger segments.
-        min_w = min(h * 2.2, usable / max(1, len(self._segs)))
+        min_w = min(h * 4.0, usable / max(1, len(self._segs)))
         raw = [usable * (b - a) for _l, a, b in self._segs]
         small = sum(min_w for x_ in raw if x_ < min_w)
         big = sum(x_ for x_ in raw if x_ >= min_w) or 1.0
@@ -655,3 +668,52 @@ class ElideLabel(QLabel):
         shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, max(10, self.width()))
         super().setText(shown)
         self.setToolTip(self._full if shown != self._full else "")
+
+
+class ProgressBubble(QWidget):
+    """SegmentedProgress plus a small bubble on its right with the overall percentage."""
+
+    def __init__(self, height: int = 10, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        self.bar = SegmentedProgress(height)
+        lay.addWidget(self.bar, 1)
+        self.bubble = QLabel("0%")
+        bh = height + 8                      # in proportion to the bar
+        self.bubble.setFixedHeight(bh)
+        self.bubble.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.bubble.setMinimumWidth(self.bubble.fontMetrics().horizontalAdvance("100%") + 14)
+        self._bubble_h = bh
+        self._style(False, False)
+        lay.addWidget(self.bubble)
+        self.setFixedHeight(bh)
+
+    def _style(self, done: bool, failed: bool):
+        if failed:
+            fg, (r, g, b) = PILLS["error"]
+        elif done:
+            fg, (r, g, b) = GREEN, GREEN_TINT
+        else:
+            fg, (r, g, b) = PILLS["accent"]
+        self.bubble.setStyleSheet(
+            f"QLabel {{ color: {fg}; background: rgba({r},{g},{b},0.16); border: 1px solid rgba({r},{g},{b},0.45);"
+            f" border-radius: {self._bubble_h // 2}px; padding: 0 6px; font-size: 8pt; font-weight: 700; }}")
+
+    # SegmentedProgress API ------------------------------------------------------
+    def set_segments(self, segments):
+        self.bar.set_segments(segments)
+
+    def set_progress(self, p: float, failed: bool = False):
+        self.bar.set_progress(p, failed)
+        self.bubble.setText(f"{max(0.0, min(1.0, p)) * 100:.0f}%")
+        self._style(p >= 0.9999 and not failed, failed)
+        self.setToolTip(self.bar.toolTip())
+
+    def current_label(self) -> str:
+        return self.bar.current_label()
+
+    def segment_progress(self):
+        return self.bar.segment_progress()

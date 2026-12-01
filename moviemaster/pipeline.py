@@ -47,7 +47,7 @@ class Reporter:
 
 
 # Share of the job's progress bar for each stage (encoding is split evenly between versions).
-W_PROBE, W_ENC, W_SUBS, W_PACK = 0.02, 0.90, 0.07, 0.01
+W_PROBE, W_ENC, W_SUBS, W_PACK = 0.02, 0.84, 0.13, 0.01
 
 
 def encode_segments(versions: list[dict]) -> list[tuple[str, float]]:
@@ -148,7 +148,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         base, span, acc = W_PROBE + W_ENC * i / len(versions), W_ENC / len(versions), 0.0
         try:
             for argv, weight, step in cmds:
-                job.status = f"{v.get('label')} {step} ({i + 1}/{len(versions)})"
+                job.status = f"{v.get('label')} · {step}"
                 rep.stage(job.status, base + span * acc)
                 rep.log("  ffmpeg " + " ".join(argv[1:]))
                 ff.run_ffmpeg(argv, duration, overall(base + span * acc, span * weight), cancel)

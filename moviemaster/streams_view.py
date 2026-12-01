@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu,
     QPushButton, QSpinBox, QVBoxLayout, QWidget,
@@ -138,16 +138,23 @@ class PillEditor(QFrame):
             lay.addWidget(w)
         lay.addWidget(_label("Applies to this stream only, not the preset.", "Faint"))
         btns = QHBoxLayout()
+        # Close the popup first, then apply on the next event-loop turn: applying rebuilds the stream
+        # cards, which must not happen while the popup (and its mouse grab) is still alive.
         if on_reset:
             reset = QPushButton("Reset to default")
             reset.setObjectName("Flat")
-            reset.clicked.connect(lambda: (on_reset(), self.close()))
+            reset.clicked.connect(lambda: (self.close(), QTimer.singleShot(0, on_reset)))
             btns.addWidget(reset)
         btns.addStretch(1)
         ok = QPushButton("Apply")
         ok.setObjectName("Primary")
         ok.setDefault(True)
-        ok.clicked.connect(lambda: (on_apply(getter()), self.close()))
+
+        def apply():
+            vals = getter()
+            self.close()
+            QTimer.singleShot(0, lambda: on_apply(vals))
+        ok.clicked.connect(apply)
         btns.addWidget(ok)
         lay.addLayout(btns)
 

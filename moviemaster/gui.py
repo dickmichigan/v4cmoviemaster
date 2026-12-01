@@ -31,7 +31,7 @@ from .pipeline import Job, Reporter, encode_segments, process
 from .library_view import LibraryPage
 from .settings_dialog import SettingsDialog
 from .streams_view import StreamsController
-from .theme import CardRow, Pill, PillRow, SegmentedProgress, Spinner, pill_row
+from .theme import CardRow, Pill, PillRow, Spinner, pill_row
 
 VIDEO_EXTS = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".ts", ".m2ts", ".mts", ".webm",
               ".mpg", ".mpeg", ".vob", ".flv"}
@@ -70,8 +70,7 @@ def _clear_layout(lay):
         w = it.widget()
         if w:
             # Detach now: deleteLater alone leaves the widget visible until the event loop runs.
-            w.hide()
-            w.setParent(None)
+            w.hide()            # hidden now, deleted shortly (never re-parented to a top-level window)
             w.deleteLater()
         elif it.layout():
             _clear_layout(it.layout())
@@ -150,7 +149,7 @@ class JobItem(CardRow):
         self.pills_lay.setContentsMargins(0, 2, 0, 0)
         lay.addLayout(self.pills_lay)
         lay.addStretch(1)
-        self.bar = SegmentedProgress(10)
+        self.bar = theme.ProgressBubble(10)
         sp = self.bar.sizePolicy()
         sp.setRetainSizeWhenHidden(True)        # constant row height whether or not the bar shows
         self.bar.setSizePolicy(sp)
@@ -175,7 +174,8 @@ class JobItem(CardRow):
         _clear_layout(self.state_slot)
         kind, text = STATE_PILL.get(j.state, ("neutral", j.state))
         if j.state == RUNNING:
-            text = f"{j.status} · {j.progress * 100:.0f}%"
+            self.bar.set_progress(j.progress)
+            text = f"{j.status} · {self.bar.segment_progress()[1] * 100:.0f}%"   # % of the current step
         self.state_slot.addWidget(Pill(text, kind, small=True, tooltip=j.error or ""))
         if summary is not None and summary != self._summary_key:
             self._summary_key = summary
@@ -1086,8 +1086,9 @@ class MainWindow(QMainWindow):
             entry = self._items.get(id(job))
             if entry:
                 entry[1].refresh()
-            if self.preview.job is job:
-                self.preview.h_pills_lay.itemAt(0).widget().setText(f"{status} · {p * 100:.0f}%")
+            if self.preview.job is job and entry:
+                step_pct = entry[1].bar.segment_progress()[1] * 100
+                self.preview.h_pills_lay.itemAt(0).widget().setText(f"{status} · {step_pct:.0f}%")
 
     def _on_done(self, job: Job, result: dict):
         job.state, job.status, job.progress, job.result = DONE, "Done", 1.0, result
