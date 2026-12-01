@@ -2,7 +2,7 @@
 
 Video and subtitle output streams are listed as vertical cards. Clicking an editable pill opens a
 small editor; the change applies to that one stream only (never the preset) and the pill gets a
-dashed outline. Each section ends with a dashed "add" card the same size as a stream card.
+thicker outline. Each section ends with a dashed "add" card the same size as a stream card.
 """
 
 from __future__ import annotations
@@ -180,7 +180,8 @@ class _MatchHeight(QObject):
 
 def stream_card(title: str, right: str, pills: list[an.PillSpec], grey: bool, editable: bool,
                 on_pill: Callable[[str, Pill], None], on_remove: Callable[[], None] | None,
-                detail: list[str] = ()) -> QFrame:
+                detail: list[str] = (), on_reset: Callable[[], None] | None = None,
+                has_edits: bool = False) -> QFrame:
     card = QFrame()
     card.setObjectName("SubCard" if grey else "Card")
     cl = QVBoxLayout(card)
@@ -193,6 +194,14 @@ def stream_card(title: str, right: str, pills: list[an.PillSpec], grey: bool, ed
     head.addStretch(1)
     if right:
         head.addWidget(_label(right, "Faint"))
+    if on_reset and editable:
+        rs = QPushButton("↺")
+        rs.setObjectName("Remove")
+        rs.setEnabled(has_edits)
+        rs.setToolTip("Reset this stream to the current defaults (undo every edit on it)" if has_edits
+                      else "No edits on this stream")
+        rs.clicked.connect(on_reset)
+        head.addWidget(rs)
     if on_remove and editable:
         x = QPushButton("×")
         x.setObjectName("Remove")
@@ -276,7 +285,9 @@ class StreamsController:
             title = f"Video {n}  ·  {vp.label}" + ("  ·  added" if vp.custom else "")
             last = stream_card(title, right, vp.pills, grey=False, editable=editable,
                                on_pill=lambda f, p, i=vp.index, v=vp.version: self._edit_video(i, f, p, v),
-                               on_remove=lambda i=vp.index: self._remove_video(i), detail=vp.detail)
+                               on_remove=lambda i=vp.index: self._remove_video(i), detail=vp.detail,
+                               on_reset=lambda i=vp.index: self._reset_video(i, None),
+                               has_edits=bool(vp.version.get("_edits")))
             layout.addWidget(last)
         layout.addWidget(add_card("Add video stream", editable, self._add_video_menu, last))
 
@@ -291,7 +302,9 @@ class StreamsController:
         for n, sp in enumerate(pv.subtitles, start=1):
             last = stream_card(f"Subtitle {n}  ·  {sp.title}", "", sp.pills, grey=True, editable=editable,
                                on_pill=lambda f, p, i=sp.index, st=sp.sub: self._edit_sub(i, f, p, st),
-                               on_remove=lambda i=sp.index: self._remove_sub(i))
+                               on_remove=lambda i=sp.index: self._remove_sub(i),
+                               on_reset=lambda i=sp.index: self._reset_sub(i, None),
+                               has_edits=bool(sp.sub.get("_edits")))
             layout.addWidget(last)
         layout.addWidget(add_card("Add subtitle stream", editable, lambda b, pv=pv: self._add_sub_menu(b, pv), last))
 
@@ -311,7 +324,7 @@ class StreamsController:
         streams = self._videos()
         edits = streams[idx].setdefault("edits", {})
         edits.update(vals)
-        # A value equal to what the stream would have anyway isn't an edit: drop it (no dashed outline).
+        # A value equal to what the stream would have anyway isn't an edit: drop it (no thick outline).
         for k in list(vals):
             trial = copy.deepcopy(streams)
             trial[idx]["edits"].pop(k, None)
@@ -322,8 +335,9 @@ class StreamsController:
         self._changed()
 
     def _reset_video(self, idx: int, keys):
-        edits = self._videos()[idx].get("edits", {})
-        for k in keys:
+        """Drop edits on one stream (``keys`` None = all of them, back to the current defaults)."""
+        edits = self._videos()[idx].setdefault("edits", {})
+        for k in (list(edits) if keys is None else keys):
             edits.pop(k, None)
         self._changed()
 
@@ -379,8 +393,12 @@ class StreamsController:
                 edits.pop(k, None)
         self._changed()
 
-    def _reset_sub(self, idx: int, field: str):
-        self._subs()[idx].get("edits", {}).pop(field, None)
+    def _reset_sub(self, idx: int, field: str | None):
+        edits = self._subs()[idx].setdefault("edits", {})
+        if field is None:
+            edits.clear()
+        else:
+            edits.pop(field, None)
         self._changed()
 
     def _remove_sub(self, idx: int):

@@ -122,6 +122,20 @@ def resolve_video_streams(settings: dict, preset_name: str, overrides: dict | No
     return out
 
 
+DEFAULT_CONTROLLED = ("audio_channels", "volume_db", "drc")   # set by the defaults zone for every stream
+
+
+def clear_default_edits(video_streams: list[dict] | None) -> None:
+    """Make the defaults zone win again: drop per-stream edits of the settings it controls
+    (audio channels, volume, DRC, and the video bitrate of preset streams)."""
+    for st in video_streams or []:
+        edits = st.get("edits", {})
+        for k in DEFAULT_CONTROLLED:
+            edits.pop(k, None)
+        if "preset_index" in st:
+            edits.pop("video_bitrate_kbps", None)
+
+
 def effective_versions(settings: dict, preset_name: str, overrides: dict | None,
                        streams: list[dict] | None = None) -> list[dict]:
     return resolve_video_streams(settings, preset_name, overrides, streams)
@@ -329,8 +343,18 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
                 pill(ENCODE, "HDR → SDR")
         if s.a_index is not None:
             pill(AUDIO, f"AAC {plan.audio_kbps:.0f}k", "audio_bitrate_kbps")
-            pill(AUDIO, _ch_name(plan.audio_channels_out).capitalize(), "audio_channels",
-                 tip="Never upmixed" if plan.audio_channels_out < int(v.get("audio_channels") or 6) else "")
+            want = int(v.get("audio_channels", 2))
+            out = plan.audio_channels_out
+            want_name = "Source layout" if want == 0 else _ch_name(want).capitalize()
+            if want == 0:
+                text = f"Source layout ({_ch_name(out)})"
+            elif out < want:
+                text = f"{want_name} → {_ch_name(out)}"      # the source has fewer channels: never upmixed
+            else:
+                text = want_name
+            pill(AUDIO, text, "audio_channels",
+                 tip=f"The source only has {_ch_name(s.a_channels)} audio, so it stays {_ch_name(out)} "
+                     f"(never upmixed)" if out < (want or 6) and want != 0 else "")
             drc = float(v.get("drc", 0))
             pill(ENCODE if drc > 1 else NEUTRAL, f"DRC {drc:g}:1" if drc > 1 else "DRC off", "drc")
             vol = float(v.get("volume_db", 0))
@@ -374,7 +398,7 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
         from .library import order_subtitles
         auto = order_subtitles(subs_out, settings.get("preferred_audio_language") or "eng")[0]
         if auto.get("main") is not False:
-            auto["main"] = True          # shown as main, but not an edit (no dashed outline)
+            auto["main"] = True          # shown as main, but not an edit (no thick outline)
     used = {sub_key(st) for st in subs_out if st.get("source") != "added"}
     unused = [st for st in a.subtitles if st["kind"] != "unsupported" and sub_key(st) not in used]
     sps = []

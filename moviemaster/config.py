@@ -111,6 +111,10 @@ DEFAULT_SETTINGS = {
 }
 
 
+# Not user-editable any more: videos, subtitles and the JSON always follow these patterns.
+FIXED_NAMING = ("file_template", "subtitle_template", "manifest_filename")
+
+
 def load_settings() -> dict:
     settings = copy.deepcopy(DEFAULT_SETTINGS)
     if SETTINGS_PATH.exists():
@@ -120,9 +124,9 @@ def load_settings() -> dict:
                 settings.update(saved)
         except (OSError, ValueError):
             pass
-    # The JSON used to default to "Title (Year).json"; it now shares the videos' "Title Year" base.
-    if settings.get("manifest_filename") == "{title} ({year}).json":
-        settings["manifest_filename"] = DEFAULT_SETTINGS["manifest_filename"]
+    # File naming is fixed (no longer a setting): every file shares the "Title Year" base name.
+    for k in FIXED_NAMING:
+        settings[k] = DEFAULT_SETTINGS[k]
     presets = settings.get("presets") or []
     # Presets from v1 (free-form ffmpeg args) don't fit the new output rules: replace them.
     if not presets or any("video_bitrate_kbps" not in v for p in presets for v in p.get("versions", [])):

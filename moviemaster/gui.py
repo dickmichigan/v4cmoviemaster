@@ -31,7 +31,7 @@ from .pipeline import Job, Reporter, encode_segments, process
 from .library_view import LibraryPage
 from .settings_dialog import SettingsDialog
 from .streams_view import StreamsController
-from .theme import Pill, PillRow, SegmentedProgress, Spinner, pill_row
+from .theme import CardRow, Pill, PillRow, SegmentedProgress, Spinner, pill_row
 
 VIDEO_EXTS = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".ts", ".m2ts", ".mts", ".webm",
               ".mpg", ".mpeg", ".vob", ".flv"}
@@ -123,14 +123,12 @@ class Worker(QObject):
 
 
 # ============================================================================ queue item
-class JobItem(QWidget):
+class JobItem(CardRow):
     ROW_HEIGHT = 114
 
     def __init__(self, job: Job):
         super().__init__()
         self.job = job
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 10, 14, 10)
         lay.setSpacing(5)
@@ -164,10 +162,6 @@ class JobItem(QWidget):
         self.setFixedHeight(self.ROW_HEIGHT)
         self.refresh()
 
-    def paintEvent(self, e):
-        super().paintEvent(e)
-        theme.paint_done_tint(self, self.job.state == DONE)
-
     def refresh(self, summary=None, segments=None):
         j = self.job
         if segments is not None:
@@ -190,7 +184,7 @@ class JobItem(QWidget):
                 self.pills_lay.addWidget(Pill(t, k, small=True))
             self.pills_lay.addStretch(1)
         self.spinner.set_running(j.state in (ANALYZING, RUNNING))
-        self.update()                            # green wash when finished
+        self.set_done(j.state == DONE)           # finished: the whole card turns green
         self.bar.setVisible(j.state in (RUNNING, DONE, FAILED, CANCELLED) and j.progress > 0)
         self.bar.set_progress(j.progress, failed=j.state in (FAILED, CANCELLED))
 
@@ -234,7 +228,7 @@ class PreviewPanel(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
         self.body = QVBoxLayout(body)
-        self.body.setContentsMargins(12, 4, 12, 14)
+        self.body.setContentsMargins(16, 8, 16, 16)     # space between the cards and the panel
         self.body.setSpacing(10)
         scroll.setWidget(body)
         pl.addWidget(scroll, 1)
@@ -288,7 +282,7 @@ class PreviewPanel(QWidget):
         adj_head = QHBoxLayout()
         adj_head.addWidget(_label("DEFAULTS FOR EVERY STREAM", "Section"))
         adj_head.addStretch(1)
-        adj_head.addWidget(_label("Stream edits (dashed) override these", "Faint"))
+        adj_head.addWidget(_label("Stream edits (thick outline) override these", "Faint"))
         outer_adj.addLayout(adj_head)
         g = QGridLayout()
         outer_adj.addLayout(g)
@@ -338,10 +332,13 @@ class PreviewPanel(QWidget):
         g.addWidget(self.volume, 2, 3)
         r = 2
         btns = QHBoxLayout()
-        self.reset_btn = QPushButton("Reset")
+        self.reset_btn = QPushButton("↺  Reset to preset")
         self.reset_btn.setObjectName("Flat")
+        self.reset_btn.setToolTip("Back to the master preset's values (Settings → Encoding presets)")
         self.reset_btn.clicked.connect(self._reset)
         self.all_btn = QPushButton("Apply to all queued")
+        self.all_btn.setToolTip("Use these defaults on this movie and every waiting movie, replacing\n"
+                                "per-stream edits of bitrate, channels, volume and DRC")
         self.all_btn.clicked.connect(lambda: self.job and self.apply_all.emit(self.job))
         btns.addStretch(1)
         btns.addWidget(self.reset_btn)
@@ -353,7 +350,7 @@ class PreviewPanel(QWidget):
         self.adjust_card = card
         zone = QWidget()
         zl = QVBoxLayout(zone)
-        zl.setContentsMargins(12, 8, 12, 12)
+        zl.setContentsMargins(16, 8, 16, 14)
         zl.addWidget(card)
         pl.addWidget(zone)
         self.body.addStretch(1)
@@ -666,6 +663,7 @@ class MainWindow(QMainWindow):
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        theme.install_card_list(self.list)
         self.list.currentRowChanged.connect(self._selection_changed)
         self.list.itemDoubleClicked.connect(self._open_item)
         self.queue_stack.addWidget(self.list)
@@ -988,14 +986,23 @@ class MainWindow(QMainWindow):
         self._refresh_job(job)
 
     def _apply_all(self, src_job: Job):
+        """Push the defaults zone to every waiting movie, this one included, and let it override
+        the per-stream edits of the settings it controls (bitrate, channels, volume, DRC)."""
         n = 0
         for j in self.jobs:
-            if j is not src_job and j.state in EDITABLE | {ANALYZING}:
-                j.preset_name = src_job.preset_name
-                j.overrides = dict(src_job.overrides or {})
-                self._refresh_job(j, preview=False)
-                n += 1
-        self.log_app(f"Applied adjustments to {n} other job(s).")
+            if j is src_job or j.state in EDITABLE | {ANALYZING}:
+                if j is not src_job:
+                    if j.preset_name != src_job.preset_name and j.video_streams is not None:
+                        customs = [st for st in j.video_streams if "custom" in st]
+                        j.video_streams = (an.default_video_streams(self.settings, src_job.preset_name)
+                                           + customs) if customs else None
+                    j.preset_name = src_job.preset_name
+                    j.overrides = dict(src_job.overrides or {})
+                    n += 1
+                an.clear_default_edits(j.video_streams)
+                self._refresh_job(j, preview=j is src_job)
+        self.log_app(f"Applied the defaults to this movie and {n} other queued movie(s); "
+                     f"per-stream bitrate/channel/volume/DRC edits were replaced.")
 
     def _selection_changed(self, row: int):
         job = self.jobs[row] if 0 <= row < len(self.jobs) else None

@@ -101,7 +101,7 @@ JSON, passwords and keys included, so keep them private.
 | **General** | ffmpeg/ffprobe paths (blank = auto-detect), local output folder, auto-start, subtitle options |
 | **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. The active preset is chosen on the main window. |
 | **Metadata** | Provider plus API key. TMDb: free at themoviedb.org → Settings → API (a v3 key or a v4 token both work). OMDb: free at omdbapi.com. |
-| **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder and naming templates. *Test connection* checks the credentials. |
+| **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder and the movie folder name. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
 | **JSON manifest** | The manifest template (see below). *Validate / preview* renders it with sample values. |
 
 Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifest template is stored in
@@ -169,14 +169,20 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   * The dashed add card is always there, even after every stream is removed.
   * **Click a pill to edit that setting for that stream only**. On video streams that's resolution,
     video bitrate, encoder/preset/two-pass, AAC bitrate, channels, DRC and volume. On subtitle streams
-    it's language, forced, and main track. Edited pills get a **dashed outline**. The editor's *Reset
-    to default* removes the edit, and choosing the default value again does the same.
+    it's language, forced, and main track. Edited pills get a **thicker outline**. The editor's *Reset
+    to default* removes the edit, and choosing the default value again does the same. The **↺**
+    button on a stream card resets every setting on that stream to the current defaults. The channel
+    pill shows the layout you picked, plus the real result when the source has fewer channels, e.g.
+    *5.1 → stereo* (audio is never upmixed).
     *Reset streams* restores the preset's streams and all tracks.
   * The **main** subtitle track is listed first (`subtitle_1`) and marked default in the manifest.
 * **Defaults for every stream** (the fixed zone below the preview). Set the preset, each preset
   version's video bitrate, audio channels, **volume boost** and **DRC** (on by default, ratio
-  **6:1**). These apply to every stream except where a stream has its own (dashed) edit.
-  *Apply to all queued* copies them to every other waiting movie. Stream edits stay per movie. If the
+  **6:1**). These apply to every stream except where a stream has its own edit (thick outline).
+  **Apply to all queued** applies them to this movie and every waiting movie, and replaces any
+  per-stream edits of the settings it controls (preset bitrates, channels, volume, DRC). Other stream
+  edits, such as resolution or encoder, and added or removed streams are kept. **↺ Reset to preset** puts the
+  defaults back to the master preset from *Settings → Encoding presets*. If the
   title match is wrong, fix *Search title / Year* and press *Look up*.
 * **Start queue** encodes every *Ready* movie one after another. Files dropped while it runs are picked
   up too. **Stop** cancels the current job and halts the queue. **Retry failed** puts failed or
@@ -280,9 +286,9 @@ file-naming settings. Any string can contain `{{token}}` placeholders:
 | Locations | `manifest_url folder_url remote_folder` |
 | Other | `generated_at` |
 
-File names come from Settings → Bunny.net: *Video file name* `{title} {year}_{suffix}`, *Subtitle file
-name* `{title} {year}_{lang}` (forced/SDH tracks get `_forced` / `_sdh`), *JSON file name*
-`{title} {year}.json`. Empty fields are tidied up, e.g. no year gives `Uncle Buck_1080p.mp4`.
+File names are fixed and share one base name: `Title Year_1080p.mp4`, `Title Year_eng.vtt` (forced/SDH
+tracks get `_forced` / `_sdh`) and `Title Year.json`. A missing year is tidied up, e.g.
+`Uncle Buck_1080p.mp4`. Only the movie *folder* name is a setting (Settings → Bunny.net).
 
 ## Notes and limitations
 

@@ -45,9 +45,9 @@ PILLS = {
     "accent":  ("#e7b88a", (200, 146, 95)),
 }
 
-RADIUS = 5       # buttons, inputs, small surfaces
-RADIUS_CARD = 7  # cards and list rows
-RADIUS_PANEL = 9  # the big panels
+RADIUS = 4       # buttons, inputs, small surfaces
+RADIUS_CARD = 5  # cards and list rows
+RADIUS_PANEL = 7  # the big panels
 GREEN = "#86c274"          # completed work
 GREEN_TINT = (134, 194, 116)
 
@@ -63,6 +63,7 @@ QFrame#SubCard {{ background: {PANEL_HI}; border: 1px solid {BORDER}; border-rad
 QFrame#TopBar {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS_PANEL}px; }}
 QFrame#PanelHeader {{ background: transparent; border: none; border-bottom: 1px solid {BORDER}; border-radius: 0; }}
 QLabel {{ background: transparent; }}
+QWidget#Hinted {{ background: transparent; }}
 QLabel#H1 {{ font-size: 15pt; font-weight: 600; }}
 QLabel#H2 {{ font-size: 11pt; font-weight: 600; color: {TEXT}; }}
 QLabel#Section {{ font-size: 8pt; font-weight: 700; color: {MUTED}; letter-spacing: 1px; }}
@@ -127,6 +128,10 @@ QListWidget::item {{ background: {CARD}; border: 1px solid #3a322c; border-radiu
 QListWidget::item:hover {{ background: {CARD_HI}; border-color: #4a3f37; }}
 QListWidget::item:selected {{ background: {SELECT}; border: 1px solid {SELECT_BORDER}; color: {TEXT}; }}
 QListWidget#Plain::item {{ background: transparent; border: none; margin: 0; }}
+/* Card lists: each row widget paints its own whole card (so state colours fill it edge to edge). */
+QListWidget#CardList {{ padding: 6px 6px 6px 6px; }}
+QListWidget#CardList::item, QListWidget#CardList::item:hover, QListWidget#CardList::item:selected {{
+    background: transparent; border: none; margin: 0; padding: 0; }}
 
 QProgressBar {{ background: {TRACK}; border: none; border-radius: 4px; max-height: 8px; min-height: 8px; text-align: center; }}
 QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
@@ -207,7 +212,7 @@ class Pill(QLabel):
     """Small rounded tag. ``kind`` is a key of PILLS.
 
     ``clickable`` pills show a hover state and emit ``clicked``; ``edited`` pills (a setting
-    changed just for this stream) get a dashed outline.
+    changed just for this stream) get a thicker, brighter outline.
     """
     clicked = Signal()
 
@@ -217,15 +222,16 @@ class Pill(QLabel):
         fg, (r, g, b) = PILLS.get(kind, PILLS["neutral"])
         h = 18 if small else 22
         self.setFixedHeight(h)
-        style = "dashed" if edited else "solid"
-        border_a = 0.85 if edited else 0.38
-        css = (f"QLabel {{ color: {fg}; background: rgba({r},{g},{b},0.15);"
-               f" border: 1px {style} rgba({r},{g},{b},{border_a});"
+        # An edited setting (changed for this stream only) gets a thicker, brighter outline.
+        bw = 2 if edited else 1
+        border_a = 0.95 if edited else 0.38
+        css = (f"QLabel {{ color: {fg}; background: rgba({r},{g},{b},{0.22 if edited else 0.15});"
+               f" border: {bw}px solid rgba({r},{g},{b},{border_a});"
                f" border-radius: {h // 2}px; padding: 0 {7 if small else 9}px; font-size: {8 if small else 9}pt;"
                f" font-weight: 600; }}")
         if clickable:
             css += (f" QLabel:hover {{ background: rgba({r},{g},{b},0.30);"
-                    f" border: 1px {style} rgba({r},{g},{b},0.95); }}")
+                    f" border: {bw}px solid rgba({r},{g},{b},0.95); }}")
             self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setStyleSheet(css)
         self._clickable = clickable
@@ -527,15 +533,64 @@ class Spinner(QWidget):
         p.end()
 
 
-def paint_done_tint(widget: QWidget, on: bool):
-    """Soft green wash over a finished row (drawn inside the row card's rounded border)."""
-    if not on:
-        return
-    p = QPainter(widget)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    r, g, b = GREEN_TINT
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(r, g, b, 26))
-    # match the list row's card: QSS draws it with a 3px/2px item margin and a 1px border
-    p.drawRoundedRect(QRectF(widget.rect()).adjusted(3, 4, -3, -4), RADIUS_CARD - 1, RADIUS_CARD - 1)
-    p.end()
+class CardRow(QWidget):
+    """A list row that draws its own rounded card: normal, hover, selected, and finished (green)."""
+
+    def __init__(self):
+        super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setStyleSheet("background: transparent;")
+        self.selected = False
+        self.done = False
+        self._hover = False
+
+    def set_selected(self, on: bool):
+        if on != self.selected:
+            self.selected = on
+            self.update()
+
+    def set_done(self, on: bool):
+        if on != self.done:
+            self.done = on
+            self.update()
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
+        super().leaveEvent(e)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.done:
+            bg = "#2c3a2a" if self.selected else ("#28332a" if self._hover else "#232c24")
+            border, bw = (GREEN, 2) if self.selected else ("#4c6644", 1)
+        elif self.selected:
+            bg, border, bw = SELECT, SELECT_BORDER, 2
+        else:
+            bg, border, bw = (CARD_HI, "#4a3f37", 1) if self._hover else (CARD, "#3a322c", 1)
+        p.setPen(QPen(QColor(border), bw))
+        p.setBrush(QColor(bg))
+        inset = bw / 2
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(inset, inset, -inset, -inset), RADIUS_CARD, RADIUS_CARD)
+        p.end()
+
+
+def install_card_list(lst, spacing: int = 6):
+    """Make a QListWidget show its row widgets as separate cards and keep their selection state."""
+    lst.setObjectName("CardList")
+    lst.setSpacing(spacing // 2)
+
+    def sync():
+        for i in range(lst.count()):
+            w = lst.itemWidget(lst.item(i))
+            if isinstance(w, CardRow):
+                w.set_selected(lst.item(i).isSelected())
+    lst.itemSelectionChanged.connect(sync)
+    lst._sync_cards = sync          # call after adding rows that start selected

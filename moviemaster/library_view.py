@@ -23,7 +23,7 @@ from . import profiles
 from .bunny import BunnyStorage
 from .config import save_settings
 from . import theme
-from .theme import Pill, SegmentedProgress, Spinner
+from .theme import CardRow, Pill, SegmentedProgress, Spinner
 
 
 def _label(text: str = "", name: str = "", wrap: bool = False) -> QLabel:
@@ -90,13 +90,11 @@ def upload_segments(pkg: lib.Package) -> list[tuple[str, float]]:
 
 
 # ============================================================================ list rows
-class _Row(QWidget):
+class _Row(CardRow):
     HEIGHT = 114
 
     def __init__(self):
         super().__init__()
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setStyleSheet("background: transparent;")
         self.setFixedHeight(self.HEIGHT)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 10, 14, 10)
@@ -128,15 +126,9 @@ class _Row(QWidget):
         bar_box.setContentsMargins(2, 6, 2, 2)  # breathing room around the progress bar
         bar_box.addWidget(self.bar)
         lay.addLayout(bar_box)
-        self.done = False
-
-    def paintEvent(self, e):
-        super().paintEvent(e)
-        theme.paint_done_tint(self, self.done)
 
     def set_state(self, text: str, kind: str, tip: str = ""):
-        self.done = kind == "copy"            # "Uploaded" / "Live": finished, so tint green
-        self.update()
+        self.set_done(kind == "copy")          # "Uploaded" / "Live": finished, so the card turns green
         _clear(self.state)
         self.state.addWidget(Pill(text, kind, tip, small=True))
 
@@ -291,6 +283,7 @@ class ServerBrowser(QDialog):
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        theme.install_card_list(self.list)
         self.list.itemDoubleClicked.connect(self._enter)
         lay.addWidget(self.list, 1)
         hint = _label("Double-click a folder to open it. A folder holding movie folders (each with videos and a "
@@ -502,6 +495,7 @@ class LibraryPage(QWidget):
         self.local_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.local_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.local_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        theme.install_card_list(self.local_list)
         self.local_list.itemSelectionChanged.connect(self._update_buttons)
         self.local_list.itemDoubleClicked.connect(lambda it: _open_folder(self._row_pkg(it).folder))
         self.local_stack.addWidget(self.local_list)
@@ -588,6 +582,7 @@ class LibraryPage(QWidget):
         self.server_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.server_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.server_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        theme.install_card_list(self.server_list)
         self.server_list.itemSelectionChanged.connect(self._update_buttons)
         self.server_list.itemDoubleClicked.connect(lambda it: self._open_manifest())
         self.server_stack.addWidget(self.server_list)
@@ -699,6 +694,7 @@ class LibraryPage(QWidget):
             self._rows[p.name] = (item, row)
             if p.name in selected:
                 item.setSelected(True)
+        self.local_list._sync_cards()
         n = len(self.packages)
         total = sum(p.size_bytes() for p in self.packages)
         self.local_count.setText(f"{n} movie{'s' if n != 1 else ''} · {_size(total)}" if n else "")
@@ -892,6 +888,7 @@ class LibraryPage(QWidget):
             self.server_list.setItemWidget(item, ServerRow(e, e.folder in local))
             if sel and sel.folder == e.folder:
                 item.setSelected(True)
+        self.server_list._sync_cards()
         n = len(self.server)
         total = sum(e.size_bytes for e in self.server)
         self.server_count.setText(f"{n} movie{'s' if n != 1 else ''} · {_size(total)}" if n else "")

@@ -36,6 +36,21 @@ def _spin(lo: int, hi: int, step: int, suffix: str = "") -> QSpinBox:
     return sp
 
 
+def _hinted(widget: QWidget, hint: str) -> QWidget:
+    """A field with an always-visible hint in small faded text underneath it."""
+    w = QWidget()
+    w.setObjectName("Hinted")                  # transparent (see theme QSS), so the panel shows through
+    lay = QVBoxLayout(w)
+    lay.setContentsMargins(0, 0, 0, 4)
+    lay.setSpacing(3)
+    lay.addWidget(widget)
+    h = QLabel(hint)
+    h.setWordWrap(True)
+    h.setStyleSheet("color: #7d7168; font-size: 8.5pt;")
+    lay.addWidget(h)
+    return w
+
+
 def _browse_row(edit: QLineEdit, pick) -> QWidget:
     w = QWidget()
     lay = QHBoxLayout(w)
@@ -468,16 +483,16 @@ class SettingsDialog(QDialog):
                           ("none", "None - title/year from the filename only")):
             self.provider.addItem(text, key)
         self.provider.setCurrentIndex(max(0, self.provider.findData(self.s.get("metadata_provider", "tmdb"))))
-        f.addRow("Provider:", self.provider)
+        f.addRow("Provider:", _hinted(self.provider, "TMDb is what Plex uses and also gives IMDb IDs. OMDb serves IMDb's own data."))
         self.tmdb_key = QLineEdit(self.s.get("tmdb_api_key", ""))
         self.tmdb_key.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
         self.tmdb_key.setPlaceholderText("v3 API key or v4 read access token")
-        f.addRow("TMDb API key:", self.tmdb_key)
+        f.addRow("TMDb API key:", _hinted(self.tmdb_key, 'themoviedb.org → Settings → API. Paste the API Key (32 characters, e.g. 3f1c9a…e07b) or the longer API Read Access Token (starts with eyJ…). Either works.'))
         self.omdb_key = QLineEdit(self.s.get("omdb_api_key", ""))
         self.omdb_key.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
-        f.addRow("OMDb API key:", self.omdb_key)
+        f.addRow("OMDb API key:", _hinted(self.omdb_key, 'The 8-character key omdbapi.com emails you, e.g. a1b2c3d4. Only needed when the provider is OMDb.'))
         self.lang = QLineEdit(self.s.get("metadata_language", "en-US"))
-        f.addRow("Language (TMDb):", self.lang)
+        f.addRow("Language (TMDb):", _hinted(self.lang, 'Language for titles and overviews, e.g. en-US, en-GB, de-DE, fr-FR.'))
         links = QLabel('Free keys: <a href="https://www.themoviedb.org/settings/api">themoviedb.org/settings/api</a>'
                        ' · <a href="https://www.omdbapi.com/apikey.aspx">omdbapi.com/apikey.aspx</a>')
         links.setOpenExternalLinks(True)
@@ -519,34 +534,22 @@ class SettingsDialog(QDialog):
         w = QWidget()
         f = QFormLayout(w)
         self.zone = QLineEdit(self.s.get("bunny_storage_zone", ""))
-        f.addRow("Storage zone name:", self.zone)
+        f.addRow("Storage zone name:", _hinted(self.zone, "The name in bunny.net → Storage → your zone, e.g. v4cup. Not the pull zone's name."))
         self.zone_pw = QLineEdit(self.s.get("bunny_storage_password", ""))
         self.zone_pw.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
         self.zone_pw.setPlaceholderText("Storage zone → FTP & API Access → Password")
-        f.addRow("Storage password:", self.zone_pw)
+        f.addRow("Storage password:", _hinted(self.zone_pw, "Storage zone → FTP & API Access → Password, e.g. 5a3f0c2e-91d4-…-b7e1. Not your account API key. The read-only password can't upload."))
         self.region = QComboBox()
         self.region.addItems(list(BUNNY_REGIONS))
         self.region.setCurrentText(self.s.get("bunny_region", next(iter(BUNNY_REGIONS))))
-        f.addRow("Primary region:", self.region)
+        f.addRow("Primary region:", _hinted(self.region, "The zone's main region (shown on its overview page). It sets the upload host, e.g. Falkenstein → storage.bunnycdn.com, New York → ny.storage.bunnycdn.com."))
         self.cdn = QLineEdit(self.s.get("bunny_cdn_hostname", ""))
         self.cdn.setPlaceholderText("yourzone.b-cdn.net  (pull zone linked to this storage zone)")
-        f.addRow("CDN hostname:", self.cdn)
+        f.addRow("CDN hostname:", _hinted(self.cdn, 'The Pull Zone linked to this storage zone, without https://, e.g. v4cup.b-cdn.net or a custom hostname like cdn.example.com.'))
         self.base_path = QLineEdit(self.s.get("bunny_base_path", "movies"))
-        f.addRow("Base folder in zone:", self.base_path)
+        f.addRow("Base folder in zone:", _hinted(self.base_path, 'Folder inside the zone that holds the movie folders, no leading slash, e.g. store/movies/_m4c. Leave empty for the zone root. Library → Browse… can pick it.'))
         self.folder_tpl = QLineEdit(self.s.get("folder_template", "{title} ({year})"))
-        f.addRow("Movie folder name:", self.folder_tpl)
-        self.file_tpl = QLineEdit(self.s.get("file_template", "{slug}-{suffix}"))
-        f.addRow("Video file name:", self.file_tpl)
-        self.sub_tpl = QLineEdit(self.s.get("subtitle_template", "{slug}.{lang}"))
-        f.addRow("Subtitle file name:", self.sub_tpl)
-        self.manifest_name = QLineEdit(self.s.get("manifest_filename", "movie.json"))
-        f.addRow("JSON file name:", self.manifest_name)
-        hint = QLabel("Name placeholders: {title} {year} {slug} {imdb_id} {tmdb_id}; video names also {suffix} {label}; "
-                      "subtitle names also {lang} (forced/SDH tracks get _forced / _sdh added).\n"
-                      "Result: https://<CDN hostname>/<base folder>/<movie folder>/<file>")
-        hint.setStyleSheet("color: #a08c7d")
-        hint.setWordWrap(True)
-        f.addRow("", hint)
+        f.addRow("Movie folder name:", _hinted(self.folder_tpl, 'One folder per movie, e.g. {slug} → uncle-buck-1989, or {title} ({year}) → Uncle Buck (1989). Files inside are always named like the movie: Uncle Buck 1989_1080p.mp4, Uncle Buck 1989_eng.vtt and Uncle Buck 1989.json.'))
         test = QPushButton("Test connection")
         test.clicked.connect(self._test_bunny)
         f.addRow("", test)
@@ -648,9 +651,6 @@ class SettingsDialog(QDialog):
             "bunny_cdn_hostname": self.cdn.text().strip(),
             "bunny_base_path": self.base_path.text().strip().strip("/"),
             "folder_template": self.folder_tpl.text().strip() or "{title} ({year})",
-            "file_template": self.file_tpl.text().strip() or "{slug}-{suffix}",
-            "subtitle_template": self.sub_tpl.text().strip() or "{slug}.{lang}",
-            "manifest_filename": self.manifest_name.text().strip() or "movie.json",
         })
         if s.get("active_preset") not in {p["name"] for p in self.presets}:
             s["active_preset"] = self.presets[0]["name"]
