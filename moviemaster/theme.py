@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
                            QPolygonF, QRegion)
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
                                QSizePolicy, QWidget)
@@ -904,9 +904,14 @@ class TabBadge(QWidget):
             f.setWeight(QFont.Weight.Black)
             f.setPixelSize(max(9, round(inner * (1.55 if self.remaining < 10 else 1.1))))
             p.setFont(f)
-            text_rect = QRectF(ir.adjusted(-1, 0, 1, 0))
+            # Centre the digits by their drawn shape, not the font's line box (which puts them low,
+            # by a different amount in every font).
+            txt = str(self.remaining)
+            tight = QFontMetricsF(f).tightBoundingRect(txt)
+            x = c.x() - tight.width() / 2 - tight.left()
+            y = c.y() - tight.height() / 2 - tight.top()
             p.setPen(QColor(PANEL))              # "negative space": the number in the bar's dark colour
-            p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, str(self.remaining))
+            p.drawText(QPointF(x, y), txt)
             return
         if self.state not in ("done", "error"):
             return
@@ -982,3 +987,42 @@ class NavButton(QPushButton):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._place()
+
+
+class BottomFade(QWidget):
+    """A soft gradient over the bottom edge of a scroll area, so content fades out instead of being
+    cut off; hidden when scrolled to the bottom (or when nothing scrolls)."""
+
+    def __init__(self, scroll, color: str = BG, height: int = 30):
+        vp = scroll.viewport()
+        super().__init__(vp)
+        self._scroll, self._color = scroll, QColor(color)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setFixedHeight(height)
+        vp.installEventFilter(self)
+        sb = scroll.verticalScrollBar()
+        sb.valueChanged.connect(self._sync)
+        sb.rangeChanged.connect(self._sync)
+        self._sync()
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self._sync()
+        return False
+
+    def _sync(self, *_):
+        vp = self._scroll.viewport()
+        self.setGeometry(0, vp.height() - self.height(), vp.width(), self.height())
+        sb = self._scroll.verticalScrollBar()
+        self.setVisible(sb.maximum() > 0 and sb.value() < sb.maximum())
+        self.raise_()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        g = QLinearGradient(0, 0, 0, self.height())
+        clear = QColor(self._color)
+        clear.setAlpha(0)
+        g.setColorAt(0.0, clear)
+        g.setColorAt(1.0, self._color)
+        p.fillRect(self.rect(), g)

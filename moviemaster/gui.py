@@ -240,6 +240,7 @@ class PreviewPanel(QWidget):
         scroll.setWidget(body)
         pl.addWidget(scroll, 1)
         self.scroll = scroll
+        self.fade = theme.BottomFade(scroll)          # cards fade out above the defaults zone
         self.warn_card = None
         self._shown_job = None
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)   # safe place to park focus during rebuilds
