@@ -1320,3 +1320,33 @@ class FocusDim(QObject):
         self._anim.setStartValue(self.effect.amount)
         self._anim.setEndValue(target)
         self._anim.start()
+
+
+# ---------------------------------------------------------------- secret fields
+class _SecretGuard(QObject):
+    """Blocks copy / cut / drag out of a password field (belt and braces: Qt already disables
+    copy in password mode, but shortcuts and drags are refused here too)."""
+
+    def eventFilter(self, obj, ev):
+        from PySide6.QtGui import QKeySequence
+        if ev.type() in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
+            if ev.matches(QKeySequence.StandardKey.Copy) or ev.matches(QKeySequence.StandardKey.Cut):
+                ev.accept()
+                return True
+        if ev.type() in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop) and \
+                getattr(ev, "source", lambda: None)() is obj:
+            return True
+        return False
+
+
+def secure_field(edit: QLineEdit) -> QLineEdit:
+    """A field for a password or API key: always shown as dots (never revealed while editing), no
+    copy, cut or drag out of it, and no right-click menu. Typing and pasting *in* still work."""
+    edit.setEchoMode(QLineEdit.EchoMode.Password)
+    edit.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+    edit.setDragEnabled(False)
+    edit.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, False)   # no IME candidate window
+    guard = _SecretGuard(edit)
+    edit.installEventFilter(guard)
+    edit._secret_guard = guard
+    return edit

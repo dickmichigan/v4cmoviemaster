@@ -245,8 +245,26 @@ You can also drag movie files onto the `.exe` icon to queue them.
 On the **Bunny.net**, **OMDb** and **OpenSubtitles** tabs in Settings, the *Saved logins* bar stores the fields as named
 preset files: storage zone, password, region, CDN hostname and folder, the OMDb API key, or the OpenSubtitles key and login. Pick a preset to fill the fields in. Use *Save as…* to store the current fields, *Delete* to
 remove one, *Import…* to add a preset file (e.g. copied from another PC), and *Open folder* to see the
-files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per tab) as plain
-JSON, passwords and keys included, so keep them private.
+files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per tab).
+
+## How passwords and keys are protected
+
+* **Saved login files are encrypted.** Bunny.net, OMDb and OpenSubtitles presets are sealed with
+  authenticated encryption built into the app: you can still copy one to another PC and import it
+  there, but to anything other than V4C Movie Master it's unreadable, and a file that has been
+  edited or wasn't made by the app is refused. (Theme presets hold no secrets and stay plain JSON.)
+* **Settings are encrypted too.** The storage password and API keys in `settings.json` are
+  encrypted with Windows' own per-user protection (DPAPI) plus an app-specific key, so they only
+  open for your Windows account, through this app. Copied to another account or PC, they're simply
+  asked for again.
+* **Files from older versions** (plain JSON) are encrypted automatically the first time the app
+  starts.
+* **Nothing secret can be copied out of the window.** Password and key fields always show dots
+  (also while you type), and copy, cut, drag and the right-click menu are switched off in them.
+  You can still type or paste a key *into* them. Logs and error messages never show them either:
+  keys and passwords are replaced by `••••••`.
+* This is "basic" protection: it stops casual reading, copying and accidental sharing, not someone
+  who has your Windows login or takes the app apart.
 
 ## First-time setup (⚙ Settings)
 

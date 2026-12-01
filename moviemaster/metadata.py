@@ -72,10 +72,15 @@ def omdb_lookup(key: str, title: str, year, imdb_id=None) -> dict:
         params["t"] = title
         if year:
             params["y"] = year
-    r = requests.get("https://www.omdbapi.com/", params=params, timeout=TIMEOUT)
+    from .vault import redact
+    try:                         # the key travels in the URL: keep it out of any error message
+        r = requests.get("https://www.omdbapi.com/", params=params, timeout=TIMEOUT)
+    except requests.RequestException as e:
+        raise MetadataError(f"OMDb couldn't be reached: {redact(str(e), [key])}") from None
     if r.status_code == 401:
         raise MetadataError("OMDb rejected the API key (401).")
-    r.raise_for_status()
+    if r.status_code >= 400:
+        raise MetadataError(f"OMDb error {r.status_code}.")
     d = r.json()
     if d.get("Response") != "True":
         raise MetadataError(f'OMDb: {d.get("Error", "no match")} for "{title}".')

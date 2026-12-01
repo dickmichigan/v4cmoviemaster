@@ -135,6 +135,15 @@ def load_settings() -> dict:
                 settings.update(saved)
         except (OSError, ValueError):
             pass
+    from .vault import SECRET_SETTINGS, unprotect_settings
+    plain_secrets = any(isinstance(settings.get(k), str) and settings.get(k) and
+                        not settings[k].startswith(("dpapi:", "v4c1:")) for k in SECRET_SETTINGS)
+    unprotect_settings(settings)
+    if plain_secrets and SETTINGS_PATH.exists():     # from an older version: encrypt them on disk now
+        try:
+            save_settings(settings)
+        except OSError:
+            pass
     # File naming is fixed (no longer a setting): every file shares the "Title Year" base name.
     for k in FIXED_NAMING:
         settings[k] = DEFAULT_SETTINGS[k]
@@ -164,7 +173,9 @@ def load_settings() -> dict:
 
 
 def save_settings(settings: dict) -> None:
-    SETTINGS_PATH.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+    """Passwords and API keys are written encrypted (see vault.py); the dict in memory stays plain."""
+    from .vault import protect_settings
+    SETTINGS_PATH.write_text(json.dumps(protect_settings(settings), indent=2), encoding="utf-8")
 
 
 def load_template_text() -> str:

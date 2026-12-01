@@ -705,6 +705,8 @@ class LibraryPage(QWidget):
 
     # ------------------------------------------------------------------ helpers
     def log(self, msg: str):
+        from .vault import redact, settings_secrets
+        msg = redact(msg, settings_secrets(self._settings()))
         ts = datetime.now().strftime("%H:%M:%S")
         for line in msg.splitlines() or [""]:
             self.log_view.appendPlainText(f"[{ts}] {line}")

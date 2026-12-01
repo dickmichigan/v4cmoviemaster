@@ -1042,13 +1042,19 @@ class MainWindow(QMainWindow):
             self.overlay.setGeometry(self.centralWidget().rect().adjusted(8, 8, -8, -8))
 
     # ------------------------------------------------------------------ helpers
+    def _redact(self, msg: str) -> str:
+        from .vault import redact, settings_secrets
+        return redact(msg, settings_secrets(self.settings))
+
     def log_app(self, msg: str):
+        msg = self._redact(msg)
         line = f"[{datetime.now():%H:%M:%S}] {msg}"
         self.app_log.append(line)
         if self.preview.job is None:
             self.log_view.appendPlainText(line)
 
     def log_job(self, job: Job, msg: str):
+        msg = self._redact(msg)
         ts = datetime.now().strftime("%H:%M:%S")
         lines = [f"[{ts}] {ln}" for ln in (msg.splitlines() or [""])]
         job.log.extend(lines)
@@ -1612,7 +1618,12 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("V4C.MovieMaster")
         except Exception:
             pass
-    startup = load_settings()
+    startup = load_settings()             # also encrypts any plain passwords left by older versions
+    try:
+        from .profiles import encrypt_plain_files
+        encrypt_plain_files()             # login presets saved in plain text by older versions
+    except Exception:
+        pass
     scale = float(startup.get("ui_scale") or 1.0)
     if abs(scale - 1.0) > 0.01 and "QT_SCALE_FACTOR" not in os.environ:
         os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"     # Settings → Theme → UI scale (needs a restart)

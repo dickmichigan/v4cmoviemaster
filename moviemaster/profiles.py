@@ -7,8 +7,13 @@ Each preset is a small JSON file in the app-data folder:
 
     {"kind": "bunny", "name": "Movie night", "values": {"bunny_storage_zone": "…", …}}
 
-Files can be copied between PCs and imported again. They contain passwords and API keys
-in plain text, like settings.json, so keep them private.
+Login presets (Bunny.net, OMDb, OpenSubtitles) are stored encrypted (see vault.py):
+
+    {"kind": "bunny", "name": "Movie night", "sealed": "v4c1:…"}
+
+They can still be copied between PCs and imported there, but only V4C Movie Master can read them.
+Theme presets hold no secrets and stay plain JSON. Older plain login files are encrypted the first
+time the app starts.
 """
 
 from __future__ import annotations
@@ -41,6 +46,44 @@ _theme_keys()
 
 class ProfileError(RuntimeError):
     pass
+
+
+SECRET_KINDS = {"bunny", "metadata", "opensubtitles"}
+
+
+def _values_of(kind: str, data: dict) -> dict:
+    """The values in a preset file, decrypting sealed ones."""
+    if "sealed" in data:
+        from .vault import VaultError, unseal
+        try:
+            v = json.loads(unseal(data["sealed"]))
+        except (VaultError, ValueError) as e:
+            raise ProfileError(f"Can't open this preset: {e}") from e
+        return v if isinstance(v, dict) else {}
+    return data.get("values") if isinstance(data.get("values"), dict) else {}
+
+
+def _file_data(kind: str, name: str, values: dict) -> dict:
+    if kind in SECRET_KINDS:
+        from .vault import seal
+        return {"kind": kind, "name": name, "sealed": seal(json.dumps(values))}
+    return {"kind": kind, "name": name, "values": values}
+
+
+def encrypt_plain_files() -> int:
+    """Encrypt login presets saved in plain text by older versions. Returns how many."""
+    n = 0
+    for kind in SECRET_KINDS:
+        for f in folder(kind).glob("*.json"):
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                if data.get("kind") == kind and "values" in data and "sealed" not in data:
+                    f.write_text(json.dumps(_file_data(kind, data.get("name") or f.stem, data["values"]),
+                                            indent=2), encoding="utf-8")
+                    n += 1
+            except (OSError, ValueError):
+                continue
+    return n
 
 
 def folder(kind: str) -> Path:
@@ -83,14 +126,14 @@ def load(kind: str, name: str) -> dict:
     p = _path_for(kind, name)
     if p is None:
         raise ProfileError(f"Preset '{name}' not found.")
-    values = json.loads(p.read_text(encoding="utf-8")).get("values", {})
+    values = _values_of(kind, json.loads(p.read_text(encoding="utf-8")))
     keys = KINDS[kind][1]
     return {k: values[k] for k in keys if k in values}
 
 
 def save(kind: str, name: str, values: dict) -> Path:
     keys = KINDS[kind][1]
-    data = {"kind": kind, "name": name.strip(), "values": {k: values[k] for k in keys if k in values}}
+    data = _file_data(kind, name.strip(), {k: values[k] for k in keys if k in values})
     old = _path_for(kind, name.strip())
     target = old or folder(kind) / _file_name(name)
     target.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -109,12 +152,18 @@ def import_file(kind: str, path: str | Path) -> str:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise ProfileError(f"Not a valid preset file: {e}") from e
-    if data.get("kind") != kind or not isinstance(data.get("values"), dict):
+    if data.get("kind") != kind or not (isinstance(data.get("values"), dict) or "sealed" in data):
         raise ProfileError(f"This isn't a {KINDS[kind][0]} preset file.")
+    values = _values_of(kind, data)               # also checks a sealed file opens
     name = data.get("name") or Path(path).stem
     target = folder(kind) / _file_name(name)
     if Path(path).resolve() != target.resolve():
-        shutil.copyfile(path, target)
+        if kind in SECRET_KINDS:                  # store it encrypted, whatever it came as
+            keys = KINDS[kind][1]
+            target.write_text(json.dumps(_file_data(kind, name, {k: values[k] for k in keys if k in values}),
+                                         indent=2), encoding="utf-8")
+        else:
+            shutil.copyfile(path, target)
     return name
 
 

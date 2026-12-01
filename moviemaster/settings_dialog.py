@@ -206,6 +206,10 @@ class SettingsDialog(QDialog):
         lay.addWidget(tabs)
         lay.addWidget(buttons)
 
+    def _redact(self, text: str) -> str:
+        from .vault import redact
+        return redact(text, [self.omdb_key.text(), self.os_key.text(), self.os_pw.text(), self.zone_pw.text()])
+
     def show_tab(self, name: str):
         for i in range(self.tabs.count()):
             if self.tabs.tabText(i) == name:
@@ -576,7 +580,7 @@ class SettingsDialog(QDialog):
         f.setContentsMargins(*TAB_MARGINS)
         f.setVerticalSpacing(10)
         self.omdb_key = QLineEdit(self.s.get("omdb_api_key", ""))
-        self.omdb_key.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        theme.secure_field(self.omdb_key)
         self.omdb_key.setPlaceholderText("e.g. a1b2c3d4")
         f.addRow("OMDb API key:", _hinted(self.omdb_key, "The 8-character key omdbapi.com emails you, e.g. a1b2c3d4. Movie titles, years, IMDb IDs, plot, genres, cast and posters come from OMDb (IMDb data). Without a key, the title and year come from the file name."))
         links = QLabel('Get a free key: <a href="https://www.omdbapi.com/apikey.aspx">omdbapi.com/apikey.aspx</a>')
@@ -606,7 +610,7 @@ class SettingsDialog(QDialog):
             meta = md.lookup(self._collect(), guess["title"], guess["year"], guess["imdb_id"])
             QMessageBox.information(self, "OMDb", json.dumps(meta, indent=2, ensure_ascii=False)[:3000])
         except Exception as e:
-            QMessageBox.warning(self, "OMDb", str(e))
+            QMessageBox.warning(self, "OMDb", self._redact(str(e)))
 
     # ------------------------------------------------------------------ OpenSubtitles
     def _opensubs_tab(self) -> QWidget:
@@ -615,14 +619,14 @@ class SettingsDialog(QDialog):
         f.setContentsMargins(*TAB_MARGINS)
         f.setVerticalSpacing(10)
         self.os_key = QLineEdit(self.s.get("opensubtitles_api_key", ""))
-        self.os_key.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        theme.secure_field(self.os_key)
         self.os_key.setPlaceholderText("e.g. Xy7kQ2mN8pR4tV1wZ3aB5cD6eF9gH0jL")
         f.addRow("API key:", _hinted(self.os_key, "opensubtitles.com → your profile → API consumers → New consumer. The 32-character key it shows, e.g. Xy7kQ2mN8pR4…"))
         self.os_user = QLineEdit(self.s.get("opensubtitles_username", ""))
         self.os_user.setPlaceholderText("your opensubtitles.com username")
         f.addRow("Username:", _hinted(self.os_user, "Optional but recommended: without a login the daily download allowance is tiny. A free account gets about 20 downloads a day."))
         self.os_pw = QLineEdit(self.s.get("opensubtitles_password", ""))
-        self.os_pw.setEchoMode(QLineEdit.EchoMode.Password)
+        theme.secure_field(self.os_pw)
         f.addRow("Password:", self.os_pw)
         self.os_auto = QCheckBox("When a movie has no subtitles, download the best match automatically")
         self.os_auto.setChecked(self.s.get("opensubtitles_auto", True))
@@ -666,7 +670,7 @@ class SettingsDialog(QDialog):
             QMessageBox.information(self, "OpenSubtitles", ("Login OK. " if s.get("opensubtitles_username") else "")
                                     + f"{len(res)} English subtitles found:\n\n" + "\n".join(lines))
         except Exception as e:
-            QMessageBox.warning(self, "OpenSubtitles", str(e))
+            QMessageBox.warning(self, "OpenSubtitles", self._redact(str(e)))
 
     # ------------------------------------------------------------------ Bunny
     def _bunny_tab(self) -> QWidget:
@@ -684,7 +688,7 @@ class SettingsDialog(QDialog):
         self.zone = QLineEdit(self.s.get("bunny_storage_zone", ""))
         f.addRow("Storage zone name:", _hinted(self.zone, "The name in bunny.net → Storage → your zone, e.g. v4cup. Not the pull zone's name."))
         self.zone_pw = QLineEdit(self.s.get("bunny_storage_password", ""))
-        self.zone_pw.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        theme.secure_field(self.zone_pw)
         self.zone_pw.setPlaceholderText("Storage zone → FTP & API Access → Password")
         f.addRow("Storage password:", _hinted(self.zone_pw, "Storage zone → FTP & API Access → Password, e.g. 5a3f0c2e-91d4-…-b7e1. Not your account API key. The read-only password can't upload."))
         self.base_path = QLineEdit(self.s.get("bunny_base_path", "movies"))
@@ -718,7 +722,7 @@ class SettingsDialog(QDialog):
         try:
             QMessageBox.information(self, "Bunny.net", BunnyStorage(self._collect()).test_connection())
         except Exception as e:
-            QMessageBox.warning(self, "Bunny.net", str(e))
+            QMessageBox.warning(self, "Bunny.net", self._redact(str(e)))
 
     # ------------------------------------------------------------------ Manifest
     # ------------------------------------------------------------------ Save
