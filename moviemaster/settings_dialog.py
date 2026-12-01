@@ -17,6 +17,7 @@ from . import bitmap_subs as bs
 from . import ffmpeg_tools as ff
 from . import profiles
 from .config import BUNNY_REGIONS, DEFAULT_PRESETS
+from . import encoding as enc
 from .encoding import kbps_to_gib
 
 
@@ -36,6 +37,23 @@ def _spin(lo: int, hi: int, step: int, suffix: str = "") -> QSpinBox:
 
 
 TAB_MARGINS = (14, 12, 14, 12)   # the same inner margins on every Settings tab
+
+
+def _choice(items) -> QComboBox:
+    c = QComboBox()
+    for text, data in items:
+        c.addItem(text, data)
+    c.setMinimumWidth(120)
+    return c
+
+
+def _select(combo: QComboBox, value, make_item):
+    """Select ``value`` in a combo, adding it if a saved preset uses a value that isn't listed."""
+    i = combo.findData(value)
+    if i < 0:
+        combo.addItem(*make_item(value))
+        i = combo.count() - 1
+    combo.setCurrentIndex(i)
 
 
 def _section_label(text: str) -> QLabel:
@@ -357,13 +375,14 @@ class SettingsDialog(QDialog):
                 "max_width": _spin(320, 7680, 2), "max_height": _spin(240, 4320, 2),
                 "encoder": QComboBox(), "x264_preset": QComboBox(), "two_pass": QCheckBox("Two-pass"),
                 "video_bitrate_kbps": _spin(100, 100000, 100, " kbps"),
-                "audio_bitrate_kbps": _spin(32, 640, 16, " kbps"),
-                "audio_channels": _spin(1, 8, 1, " ch"),
+                "audio_bitrate_kbps": _choice(enc.audio_bitrate_items()),
+                "audio_channels": _choice([(t, k) for k, t in enc.CHANNEL_CHOICES.items()]),
                 "extra_video_args": QLineEdit(),
                 "_target": QLabel(),
             }
-            e["encoder"].addItem("x264 (CPU, best quality)", "libx264")
-            e["encoder"].addItem("NVENC (NVIDIA GPU, fast)", "h264_nvenc")
+            e["encoder"].addItem("x264 (CPU)", "libx264")
+            e["encoder"].addItem("NVENC (NVIDIA GPU)", "h264_nvenc")
+            e["encoder"].setToolTip("x264: best quality per bitrate, slower. NVENC: much faster on an NVIDIA GPU.")
             e["x264_preset"].addItems(["ultrafast", "superfast", "veryfast", "faster", "fast",
                                        "medium", "slow", "slower", "veryslow"])
             e["extra_video_args"].setPlaceholderText("optional, e.g. -tune film")
@@ -397,16 +416,18 @@ class SettingsDialog(QDialog):
             g.addWidget(QLabel("AAC audio:"), r, 2)
             ab = QHBoxLayout()
             ab.setSpacing(8)
+            e["audio_bitrate_kbps"].setMinimumWidth(110)
+            e["audio_channels"].setMinimumWidth(165)
             ab.addWidget(e["audio_bitrate_kbps"])
-            ab.addWidget(e["audio_channels"])
+            ab.addWidget(e["audio_channels"], 1)
             g.addLayout(ab, r, 3)
             r += 1
             g.addWidget(e["_target"], r, 1, 1, 3)
             r += 1
             g.addWidget(QLabel("Extra x264/NVENC args:"), r, 0)
             g.addWidget(e["extra_video_args"], r, 1, 1, 3)
-            for k in ("video_bitrate_kbps", "audio_bitrate_kbps"):
-                e[k].valueChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
+            e["video_bitrate_kbps"].valueChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
+            e["audio_bitrate_kbps"].currentIndexChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
             e["encoder"].currentIndexChanged.connect(
                 lambda _=0, e=e: e["x264_preset"].setEnabled(e["encoder"].currentData() == "libx264"))
             right.addWidget(box)
@@ -423,7 +444,7 @@ class SettingsDialog(QDialog):
     def _update_size_labels(e: dict):
         def size(kbps):
             return f"{kbps_to_gib(kbps, 3600):.2f} GiB/hour · {kbps_to_gib(kbps, 7200):.2f} GiB per 2 h movie"
-        target = e["video_bitrate_kbps"].value() + e["audio_bitrate_kbps"].value()
+        target = e["video_bitrate_kbps"].value() + int(e["audio_bitrate_kbps"].currentData() or 0)
         e["_target"].setText(f"Encoded size: {target} kbps total = {size(target)}")
 
     def _refresh_preset_list(self, select_name=None):
@@ -451,8 +472,8 @@ class SettingsDialog(QDialog):
                     "x264_preset": e["x264_preset"].currentText(),
                     "two_pass": e["two_pass"].isChecked(),
                     "video_bitrate_kbps": e["video_bitrate_kbps"].value(),
-                    "audio_bitrate_kbps": e["audio_bitrate_kbps"].value(),
-                    "audio_channels": e["audio_channels"].value(),
+                    "audio_bitrate_kbps": int(e["audio_bitrate_kbps"].currentData()),
+                    "audio_channels": int(e["audio_channels"].currentData()),
                     "extra_video_args": e["extra_video_args"].text().strip(),
                 })
             self.presets[i]["versions"] = versions
@@ -474,8 +495,10 @@ class SettingsDialog(QDialog):
             e["x264_preset"].setEnabled(v["encoder"] == "libx264")
             e["two_pass"].setChecked(bool(v["two_pass"]))
             e["video_bitrate_kbps"].setValue(int(v["video_bitrate_kbps"]))
-            e["audio_bitrate_kbps"].setValue(int(v["audio_bitrate_kbps"]))
-            e["audio_channels"].setValue(int(v["audio_channels"]))
+            _select(e["audio_bitrate_kbps"], int(v["audio_bitrate_kbps"]),
+                    lambda val: (f"{val} kbps", val))
+            _select(e["audio_channels"], int(v["audio_channels"]),
+                    lambda val: (enc.CHANNEL_CHOICES.get(val, f"{val} ch"), val))
             e["extra_video_args"].setText(v.get("extra_video_args", ""))
             self._update_size_labels(e)
 

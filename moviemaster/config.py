@@ -46,7 +46,8 @@ def _version(label, w, h, vk, ak, encoder="libx264"):
         "label": label, "suffix": label,
         "max_width": w, "max_height": h,
         "encoder": encoder, "x264_preset": "medium", "two_pass": True,
-        "video_bitrate_kbps": vk, "audio_bitrate_kbps": ak, "audio_channels": 2,
+        "video_bitrate_kbps": vk, "audio_bitrate_kbps": ak,
+        "audio_channels": 0,        # 0 = match the source (up to 5.1), never upmixed
         "extra_video_args": "",
     }
 
@@ -127,6 +128,15 @@ def load_settings() -> dict:
     # File naming is fixed (no longer a setting): every file shares the "Title Year" base name.
     for k in FIXED_NAMING:
         settings[k] = DEFAULT_SETTINGS[k]
+    # One-time: built-in presets now default to source-matching audio channels (was stereo).
+    if not settings.get("_migrated_audio_source"):
+        builtin = {p["name"] for p in DEFAULT_PRESETS}
+        for p in settings.get("presets") or []:
+            if p.get("name") in builtin:
+                for v in p.get("versions", []):
+                    if int(v.get("audio_channels", 2)) == 2:
+                        v["audio_channels"] = 0
+        settings["_migrated_audio_source"] = True
     presets = settings.get("presets") or []
     # Presets from v1 (free-form ffmpeg args) don't fit the new output rules: replace them.
     if not presets or any("video_bitrate_kbps" not in v for p in presets for v in p.get("versions", [])):

@@ -61,8 +61,10 @@ never touches them.
    `%LOCALAPPDATA%\V4CMovieMaster\ffmpeg`). You can also do this any time from *Settings → General →
    Download / update ffmpeg*.
 4. *(For picture subtitles)* Click **Install OCR** in the top bar, or *Settings → General → Install /
-   update Tesseract*. The app downloads the UB-Mannheim build of **Tesseract OCR** and installs it just
-   for itself (`%LOCALAPPDATA%\V4CMovieMaster\tesseract`). Windows may ask for permission. An existing
+   update Tesseract*. The app downloads the UB-Mannheim build of **Tesseract OCR** and *unpacks* it
+   (the installer is never run, so there's no setup wizard and no admin prompt) into
+   `%LOCALAPPDATA%\V4CMovieMaster\tesseract`, using your 7-Zip or a private copy fetched from 7-Zip's
+   official MSI. An existing
    install in `C:\Program Files\Tesseract-OCR` is also detected.
 
 ## Build the .exe yourself
@@ -178,8 +180,10 @@ The **queue** is on the left and the **preview** of the selected movie is on the
     *Reset streams* restores the preset's streams and all tracks.
   * The **main** subtitle track is listed first (`subtitle_1`) and marked default in the manifest.
 * **Defaults for every stream** (the fixed zone below the preview). Set the preset, each preset
-  version's video bitrate, audio channels, **volume boost** and **DRC** (on by default, ratio
-  **6:1**). These apply to every stream except where a stream has its own edit (thick outline).
+  version's video bitrate, audio channels (default **Source (up to 5.1)**: stereo stays stereo, 5.1
+  stays 5.1, 7.1 becomes 5.1), **volume boost** and **DRC** (on by default, ratio **6:1**). AAC
+  bitrates are picked from common values (64–320 kbps for mono/stereo; 5.1 automatically gets
+  double). These apply to every stream except where a stream has its own edit (thick outline).
   **Apply to all queued** applies them to this movie and every waiting movie, and replaces any
   per-stream edits of the settings it controls (preset bitrates, channels, volume, DRC). Other stream
   edits, such as resolution or encoder, and added or removed streams are kept. **↺ Reset to preset** puts the

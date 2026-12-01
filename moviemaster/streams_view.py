@@ -86,10 +86,10 @@ def build_editor(field: str, values: dict):
         return "Encoder", [("Encoder", e), ("x264 preset", pr), ("", tp)], lambda: {
             "encoder": e.currentData(), "x264_preset": pr.currentData(), "two_pass": tp.isChecked()}
     if field == "audio_bitrate_kbps":
-        w = _spin(32, 640, 16, " kbps")
-        w.setValue(int(values.get("audio_bitrate_kbps") or 192))
+        cur = int(values.get("audio_bitrate_kbps") or 192)
+        w = _combo(enc.audio_bitrate_items(cur), cur)
         return "AAC bitrate", [("Stereo / mono bitrate (5.1 gets double)", w)], \
-            lambda: {"audio_bitrate_kbps": w.value()}
+            lambda: {"audio_bitrate_kbps": w.currentData()}
     if field == "audio_channels":
         w = _combo([(t, k) for k, t in enc.CHANNEL_CHOICES.items()], int(values.get("audio_channels", 2)))
         return "Audio channels", [("Layout (never upmixed)", w)], lambda: {"audio_channels": w.currentData()}

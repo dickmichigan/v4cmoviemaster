@@ -107,9 +107,9 @@ def install_tesseract(parent: QWidget, log=lambda m: None, ask: bool = True) -> 
         box.setText("<b>Install Tesseract OCR?</b>")
         box.setInformativeText(
             "Tesseract reads picture-based subtitles (Blu-ray PGS, DVD VobSub) so they can be turned into "
-            ".vtt text. It's about 50 MB and installs just for this app, with English included. Other "
-            "languages are downloaded automatically when a subtitle needs them.\n\n"
-            "Windows may ask for permission to run the installer.")
+            ".vtt text. It's about 50 MB to download and is unpacked just for this app (no setup wizard, "
+            "nothing installed system-wide), with English included. Other languages are downloaded "
+            "automatically when a subtitle needs them.")
         go = box.addButton("Install", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
         box.exec()
@@ -117,9 +117,9 @@ def install_tesseract(parent: QWidget, log=lambda m: None, ask: bool = True) -> 
             return False
 
     def task(progress, cancel, tlog):
-        ts.install(lambda p: progress(-1 if p >= 0.9 and p < 1 else p,
-                                      "Installing Tesseract… (confirm the Windows prompt if one appears)"
-                                      if p >= 0.9 else f"Downloading Tesseract… {p / 0.85 * 100:.0f}%"),
+        ts.install(lambda p: progress(-1 if 0.82 <= p < 1 else p,
+                                      "Unpacking Tesseract…" if p >= 0.82
+                                      else f"Downloading Tesseract… {p / 0.8 * 100:.0f}%"),
                    cancel, tlog)
 
     ok, err = run_task(parent, "Installing Tesseract OCR", "Finding the latest Tesseract build…", task, log)

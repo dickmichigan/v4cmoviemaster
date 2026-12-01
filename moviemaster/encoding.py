@@ -245,6 +245,13 @@ def _target_size(src: Source, max_w: int, max_h: int) -> tuple[int, int, bool]:
 
 
 CHANNEL_CHOICES = {0: "Source (up to 5.1)", 1: "Mono", 2: "Stereo", 6: "5.1 surround"}
+# Common AAC bitrates (for mono/stereo; a 5.1 output automatically gets double).
+AUDIO_BITRATES = [64, 96, 112, 128, 160, 192, 224, 256, 320]
+
+
+def audio_bitrate_items(current: int | None = None) -> list[tuple[str, int]]:
+    vals = sorted(set(AUDIO_BITRATES) | ({int(current)} if current else set()))
+    return [(f"{v} kbps", v) for v in vals]
 
 
 def output_channels(src: Source, v: dict) -> int:

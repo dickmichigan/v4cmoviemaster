@@ -5,9 +5,9 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPalette, QPen, QPolygonF
-from PySide6.QtWidgets import QApplication, QLabel, QLayout, QSizePolicy, QWidget
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QLabel, QLayout, QLineEdit, QSizePolicy, QWidget
 
 # ---------------------------------------------------------------- palette
 # Duotone: neutral charcoal greys for the page and panels, warm coffee-brown greys for the
@@ -103,6 +103,8 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{
     padding: 5px 8px; selection-background-color: {ACCENT}; selection-color: {ACCENT_TEXT}; }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {ACCENT}; }}
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {{ color: {FAINT}; border-color: {BORDER}; background: {PANEL_HI}; }}
+QComboBox {{ padding-left: 10px; }}
+QAbstractSpinBox {{ padding-top: 3px; padding-bottom: 3px; }}
 QPlainTextEdit#Log {{ background: {PANEL_HI}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; padding: 6px; }}
 QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
     background: {INPUT_HI}; border: none; width: 18px; }}
@@ -153,7 +155,9 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QTabWidget::pane {{ border: none; background: transparent; }}
 /* The Preview/Log area: an inset, bordered "window" with even margins inside its panel. */
 QTabWidget#Inner::pane {{ background: {BG}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; padding: 2px; top: 0px; }}
-QTabWidget#Inner QPlainTextEdit#Log {{ border: none; background: transparent; }}
+QTabWidget#Inner QComboBox {{ padding-left: 10px; }}
+QAbstractSpinBox {{ padding-top: 3px; padding-bottom: 3px; }}
+QPlainTextEdit#Log {{ border: none; background: transparent; }}
 QTabWidget#Cards::pane {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS_PANEL}px; padding: 12px; }}
 QTabWidget#Cards > QStackedWidget, QTabWidget#Cards > QStackedWidget > QWidget {{ background: {PANEL}; }}
 QTabBar {{ qproperty-drawBase: 0; background: transparent; }}
@@ -196,6 +200,26 @@ def _arrow_images() -> tuple[str, str, str]:
     return paths[0], paths[1], paths[2]
 
 
+class _InputPolisher(QObject):
+    """Spin boxes keep their text in an internal line edit that stylesheets can't pad, so their numbers
+    sat ~9px further left than text in other fields. Give that inner edit the same left margin and the
+    same height as a normal text field, for every spin box in the app."""
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.height = 0
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Type.Polish and isinstance(obj, QAbstractSpinBox):
+            inner = obj.findChild(QLineEdit)
+            if inner is not None:
+                inner.setTextMargins(9, 0, 0, 0)
+            if not self.height:
+                self.height = QLineEdit().sizeHint().height()
+            obj.setMinimumHeight(self.height)
+        return False
+
+
 def apply(app: QApplication) -> None:
     app.setStyle("Fusion")
     pal = QPalette()
@@ -211,6 +235,8 @@ def apply(app: QApplication) -> None:
     f = QFont("Segoe UI")
     f.setPointSizeF(9.5)
     app.setFont(f)
+    app._input_polisher = _InputPolisher(app)
+    app.installEventFilter(app._input_polisher)
     up, down, check = _arrow_images()
     app.setStyleSheet(QSS.replace("@ARROW_UP@", up).replace("@ARROW_DOWN@", down).replace("@CHECK@", check))
 
