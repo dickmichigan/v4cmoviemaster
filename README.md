@@ -39,8 +39,8 @@ Each push to GitHub runs the **Build Windows app** workflow (*Actions* tab), whi
 such as `v1.0.0` also attaches the zip to a GitHub release. Unzip it anywhere and run
 `V4CMovieMaster.exe`.
 
-**ffmpeg and ffprobe are bundled** in `ffmpeg\bin` inside the app folder, so there's nothing else to
-install. Only Tesseract (for picture subtitles) is separate; see below.
+**ffmpeg and ffprobe are bundled** in `ffmpeg\bin` inside the app folder. Tesseract (only needed for
+picture subtitles) installs with one click from the top bar's **Install OCR** button.
 
 ## Testing the latest version (auto-updating folder)
 
@@ -60,10 +60,10 @@ never touches them.
 3. If ffmpeg isn't found, the app offers to **download it for you** (about 90 MB, installed to
    `%LOCALAPPDATA%\V4CMovieMaster\ffmpeg`). You can also do this any time from *Settings → General →
    Download / update ffmpeg*.
-4. *(For picture subtitles)* Install **Tesseract OCR** from
-   [UB-Mannheim/tesseract](https://github.com/UB-Mannheim/tesseract/wiki). It's auto-detected in
-   `C:\Program Files\Tesseract-OCR`. During setup, tick any extra languages you need under
-   *Additional language data*.
+4. *(For picture subtitles)* Click **Install OCR** in the top bar, or *Settings → General → Install /
+   update Tesseract*. The app downloads the UB-Mannheim build of **Tesseract OCR** and installs it just
+   for itself (`%LOCALAPPDATA%\V4CMovieMaster\tesseract`). Windows may ask for permission. An existing
+   install in `C:\Program Files\Tesseract-OCR` is also detected.
 
 ## Build the .exe yourself
 
@@ -131,8 +131,10 @@ Default targets. Sizes are in GiB, which is what Windows Explorer shows as "GB":
 Blu-ray **PGS** and DVD **VobSub** tracks are decoded from the file (MKV, M2TS, VOB, MP4, or standalone
 `.sup` / `.idx`+`.sub` files) and converted to black-on-white images. Tesseract reads all of them in one
 batch, which takes about 30–60 seconds for a typical movie. The OCR language comes from the track's
-language tag. If that language's Tesseract data isn't installed, English is used and a warning is
-logged. Subtitles positioned at the top of the screen keep that position in the VTT.
+language tag. A language that isn't installed yet is **downloaded automatically** (about 1-4 MB, from
+the official tessdata_fast set) when a track needs it. You can also add languages up front with
+*Settings → General → Add OCR languages…*. The top bar's **Subtitle OCR** indicator is green when
+Tesseract is ready and orange when it's missing. Text subtitles (SRT/ASS) never need it. Subtitles positioned at the top of the screen keep that position in the VTT.
 
 OCR isn't perfect. Expect about 99% character accuracy on Blu-ray subtitles and a little less on
 low-resolution DVD subtitles, so spot-check the `.vtt` for important titles. DVB subtitles (TV

@@ -36,6 +36,7 @@ class Analysis:
     meta: Optional[dict] = None
     meta_query: tuple = ()
     meta_error: Optional[str] = None
+    tess_can_add: bool = False       # missing OCR languages can be downloaded automatically
 
 
 def default_overrides(settings: dict, preset_name: str) -> dict:
@@ -223,6 +224,9 @@ def analyze_file(path: str, settings: dict, title: str, year, imdb=None) -> Anal
                          "codec": Path(s["path"]).suffix.lstrip(".").lower(), "index": None})
 
     a = Analysis(info, duration, src, subs, has_zscale, tesseract, langs)
+    if tesseract and any(st["kind"] == "ocr" for st in subs):
+        from .tesseract_setup import can_add_languages
+        a.tess_can_add = can_add_languages(tesseract)
     if settings.get("metadata_provider", "tmdb") != "none":
         a.meta, a.meta_error = lookup_metadata(settings, title, year, imdb)
     else:
@@ -430,8 +434,12 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
                 sp.pills.append(PillSpec(INFO, f"{fmt} → OCR → VTT"))
                 lang = bs.TESS_LANG.get(st["language"], st["language"])
                 if lang not in a.tesseract_langs:
-                    warnings.append((WARN, f"OCR language '{lang}' not installed. {lang_name} will be read "
-                                           f"as English"))
+                    if a.tess_can_add:
+                        warnings.append((INFO, f"OCR language '{lang}' will be downloaded automatically "
+                                               f"for {lang_name}"))
+                    else:
+                        warnings.append((WARN, f"OCR language '{lang}' not installed. {lang_name} will be read "
+                                               f"as English (Settings → General → Add OCR languages)"))
         else:
             sp.pills.append(PillSpec(INFO, f"{fmt} → VTT"))
         sp.pills.append(PillSpec(NEUTRAL, where, tip=str(st.get("path", ""))))

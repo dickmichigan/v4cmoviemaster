@@ -67,7 +67,9 @@ def find_tesseract(configured: str = "") -> Optional[str]:
         return configured
     exe = "tesseract.exe" if sys.platform == "win32" else "tesseract"
     app = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
-    candidates = [app / "tesseract" / exe, app / exe]
+    from .ffmpeg_tools import local_data_dir
+    candidates = [local_data_dir() / "tesseract" / exe,      # installed from inside the app
+                  app / "tesseract" / exe, app / exe]
     if sys.platform == "win32":
         for env in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
             base = os.environ.get(env)
@@ -89,15 +91,19 @@ def tesseract_languages(tesseract: str) -> set[str]:
     return {ln.strip() for ln in lines if ln.strip() and " " not in ln.strip() and not ln.startswith("List")}
 
 
-def resolve_language(tesseract: str, lang: str) -> tuple[str, Optional[str]]:
-    """Return (tesseract language, warning or None)."""
+def resolve_language(tesseract: str, lang: str, log=None) -> tuple[str, Optional[str]]:
+    """Return (tesseract language, warning or None). Downloads a missing language when it can."""
     available = tesseract_languages(tesseract)
     want = TESS_LANG.get(lang.lower(), lang.lower() if lang.lower() in available else "eng")
     if want in available:
         return want, None
+    if lang.lower() not in ("und", "") and want != "eng":
+        from .tesseract_setup import ensure_language
+        if ensure_language(tesseract, want, log or (lambda m: None)):
+            return want, None
     if "eng" in available:
-        return "eng", (f"Tesseract language data '{want}' isn't installed; reading this track with English. "
-                       f"Re-run the Tesseract installer and tick that language for better results.")
+        return "eng", (f"Tesseract language data '{want}' isn't installed and couldn't be downloaded; reading "
+                       f"this track with English. Add it in Settings → General → Add OCR languages.")
     raise OcrError("Tesseract has no language data installed.")
 
 
@@ -575,7 +581,7 @@ def ocr_to_vtt(path: str, stream_index: Optional[int], dst: str, lang: str, tess
     events, codec = decode_events(path, stream_index, time_offset, cancel)
     if not events:
         raise OcrError("No subtitle pictures found in this track.")
-    tess_lang, warn = resolve_language(tesseract, lang)
+    tess_lang, warn = resolve_language(tesseract, lang, lambda m: log("  " + m))
     if warn:
         log("  " + warn)
     log(f"  OCR: {len(events)} {codec} pictures, Tesseract language '{tess_lang}'…")

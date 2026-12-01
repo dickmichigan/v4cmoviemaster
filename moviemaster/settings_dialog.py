@@ -35,6 +35,9 @@ def _spin(lo: int, hi: int, step: int, suffix: str = "") -> QSpinBox:
     return sp
 
 
+TAB_MARGINS = (14, 12, 14, 12)   # the same inner margins on every Settings tab
+
+
 def _section_label(text: str) -> QLabel:
     lb = QLabel(text)
     lb.setObjectName("Section")
@@ -164,7 +167,7 @@ class SettingsDialog(QDialog):
         tabs.setObjectName("Cards")
         tabs.addTab(self._general_tab(), "General")
         tabs.addTab(self._presets_tab(), "Encoding presets")
-        self.resize(1000, 760)
+        self.resize(1000, 820)
         tabs.addTab(self._metadata_tab(), "Metadata")
         tabs.addTab(self._bunny_tab(), "Bunny.net")
 
@@ -180,6 +183,8 @@ class SettingsDialog(QDialog):
     def _general_tab(self) -> QWidget:
         w = QWidget()
         f = QFormLayout(w)
+        f.setContentsMargins(*TAB_MARGINS)
+        f.setVerticalSpacing(10)
         self.ffmpeg = QLineEdit(self.s.get("ffmpeg_path", ""))
         self.ffmpeg.setPlaceholderText("auto-detect (next to the app, then PATH)")
         self.ffprobe = QLineEdit(self.s.get("ffprobe_path", ""))
@@ -206,7 +211,7 @@ class SettingsDialog(QDialog):
         self.delete_local.setChecked(self.s.get("delete_local_after_upload", False))
         f.addRow("", self.delete_local)
 
-        f.addRow(QLabel("<b>Subtitles</b>"))
+        f.addRow(_section_label("SUBTITLES"))
         self.extract_subs = QCheckBox("Extract embedded subtitles and convert them to .vtt")
         self.extract_subs.setChecked(self.s.get("extract_subtitles", True))
         f.addRow("", self.extract_subs)
@@ -224,8 +229,19 @@ class SettingsDialog(QDialog):
         self.tess_status.setWordWrap(True)
         self.tess_status.setOpenExternalLinks(True)
         f.addRow("", self.tess_status)
+        ocr_btns = QHBoxLayout()
+        ocr_btns.setSpacing(6)
+        get_ocr = QPushButton("Install / update Tesseract")
+        get_ocr.setToolTip("Download Tesseract OCR and set it up for this app (~50 MB, Windows)")
+        get_ocr.clicked.connect(self._install_tesseract)
+        add_lang = QPushButton("Add OCR languages…")
+        add_lang.setToolTip("Download language files so subtitles in other languages are read correctly")
+        add_lang.clicked.connect(self._add_ocr_languages)
+        ocr_btns.addWidget(get_ocr, 1)
+        ocr_btns.addWidget(add_lang, 1)
+        f.addRow("", ocr_btns)
 
-        f.addRow(QLabel("<b>Audio</b>"))
+        f.addRow(_section_label("AUDIO"))
         self.audio_lang = QLineEdit(self.s.get("preferred_audio_language", ""))
         self.audio_lang.setPlaceholderText("e.g. eng. Empty = the file's default audio track")
         f.addRow("Preferred audio language:", self.audio_lang)
@@ -237,6 +253,28 @@ class SettingsDialog(QDialog):
         if path:
             edit.setText(path)
             self._check_tools()
+
+    def _install_tesseract(self):
+        from .ffmpeg_dialog import install_tesseract
+        if install_tesseract(self):
+            self.tesseract.clear()          # use the freshly installed copy
+            self._check_tools()
+            self._notify_ocr()
+
+    def _add_ocr_languages(self):
+        from .ffmpeg_dialog import add_ocr_languages
+        t = bs.find_tesseract(self.tesseract.text().strip())
+        if not t:
+            QMessageBox.information(self, "OCR languages", "Install Tesseract first.")
+            return
+        if add_ocr_languages(self, t):
+            self._check_tools()
+            self._notify_ocr()
+
+    def _notify_ocr(self):
+        win = self.parent()
+        if win is not None and hasattr(win, "ocr_changed"):
+            win.ocr_changed()
 
     def _download_ffmpeg(self):
         from .ffmpeg_dialog import download_ffmpeg
@@ -268,15 +306,14 @@ class SettingsDialog(QDialog):
                                          f"{', '.join(langs) or 'none'}</span>")
             else:
                 self.tess_status.setText(
-                    bad.format("Tesseract") + " - needed only for picture subtitles. Install it from "
-                    "<a href='https://github.com/UB-Mannheim/tesseract/wiki'>UB-Mannheim/tesseract</a> "
-                    "(tick extra languages during setup).")
+                    bad.format("Tesseract") + " - needed only for picture subtitles. "
+                    "Click Install / update Tesseract below.")
 
     # ------------------------------------------------------------------ Presets
     def _presets_tab(self) -> QWidget:
         w = QWidget()
         outer = QHBoxLayout(w)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(*TAB_MARGINS)
         outer.setSpacing(18)
 
         left = QVBoxLayout()
@@ -314,7 +351,7 @@ class SettingsDialog(QDialog):
             g = QGridLayout(box)
             g.setContentsMargins(0, 2, 0, 0)
             g.setHorizontalSpacing(10)
-            g.setVerticalSpacing(10)
+            g.setVerticalSpacing(7)
             e = {
                 "label": QLineEdit(), "suffix": QLineEdit(),
                 "max_width": _spin(320, 7680, 2), "max_height": _spin(240, 4320, 2),
@@ -332,11 +369,13 @@ class SettingsDialog(QDialog):
             e["extra_video_args"].setPlaceholderText("optional, e.g. -tune film")
             e["_target"].setStyleSheet("color: #a08c7d")
             res = QHBoxLayout()
+            res.setSpacing(8)
             res.addWidget(e["max_width"])
             res.addWidget(QLabel("×"))
             res.addWidget(e["max_height"])
             res.addStretch(1)
             enc_row = QHBoxLayout()
+            enc_row.setSpacing(8)
             enc_row.addWidget(e["encoder"])
             enc_row.addWidget(QLabel("x264 preset:"))
             enc_row.addWidget(e["x264_preset"])
@@ -357,6 +396,7 @@ class SettingsDialog(QDialog):
             g.addWidget(e["video_bitrate_kbps"], r, 1)
             g.addWidget(QLabel("AAC audio:"), r, 2)
             ab = QHBoxLayout()
+            ab.setSpacing(8)
             ab.addWidget(e["audio_bitrate_kbps"])
             ab.addWidget(e["audio_channels"])
             g.addLayout(ab, r, 3)
@@ -498,6 +538,8 @@ class SettingsDialog(QDialog):
     def _metadata_tab(self) -> QWidget:
         w = QWidget()
         f = QFormLayout(w)
+        f.setContentsMargins(*TAB_MARGINS)
+        f.setVerticalSpacing(10)
         self.provider = QComboBox()
         for key, text in (("tmdb", "TMDb - The Movie Database (Plex's source, includes IMDb IDs)"),
                           ("omdb", "OMDb - IMDb data"),
@@ -554,6 +596,8 @@ class SettingsDialog(QDialog):
     def _bunny_tab(self) -> QWidget:
         w = QWidget()
         f = QFormLayout(w)
+        f.setContentsMargins(*TAB_MARGINS)
+        f.setVerticalSpacing(10)
         self.cdn = QLineEdit(self.s.get("bunny_cdn_hostname", ""))
         self.cdn.setPlaceholderText("yourzone.b-cdn.net  (pull zone linked to this storage zone)")
         f.addRow("CDN hostname:", _hinted(self.cdn, 'The Pull Zone linked to this storage zone, without https://, e.g. v4cup.b-cdn.net or a custom hostname like cdn.example.com.'))

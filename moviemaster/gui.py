@@ -134,7 +134,7 @@ class JobItem(CardRow):
         lay.setSpacing(5)
         top = QHBoxLayout()
         top.setSpacing(8)
-        self.title = _label(name="H2")
+        self.title = theme.ElideLabel(name="H2")
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.title, 1)
         self.spinner = Spinner(14)
@@ -142,7 +142,7 @@ class JobItem(CardRow):
         self.state_slot = QHBoxLayout()
         top.addLayout(self.state_slot)
         lay.addLayout(top)
-        self.file = _label(name="Faint")
+        self.file = theme.ElideLabel(name="Faint")
         self.file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lay.addWidget(self.file)
         self.pills_lay = QHBoxLayout()
@@ -780,6 +780,24 @@ class MainWindow(QMainWindow):
                     self._refresh_job(j)
                     self._analyze(j)
 
+    def install_ocr(self):
+        from .ffmpeg_dialog import install_tesseract
+        if install_tesseract(self, self.log_app):
+            self.log_app("Tesseract OCR installed.")
+            self.ocr_changed()
+
+    def ocr_changed(self):
+        """Tesseract was installed or got new languages: refresh pills and every movie's preview."""
+        self._update_tool_pills()
+        tess = bs.find_tesseract(self.settings.get("tesseract_path", ""))
+        langs = bs.tesseract_languages(tess) if tess else set()
+        from .tesseract_setup import can_add_languages
+        can_add = bool(tess) and can_add_languages(tess)
+        for j in self.jobs:
+            if j.analysis is not None:
+                j.analysis.tesseract, j.analysis.tesseract_langs, j.analysis.tess_can_add = tess, langs, can_add
+                self._refresh_job(j)
+
     # ------------------------------------------------------------------ drag & drop
     def eventFilter(self, obj, ev):
         t = ev.type()
@@ -844,8 +862,19 @@ class MainWindow(QMainWindow):
             get.clicked.connect(self.download_ffmpeg)
             self.tool_pills_lay.addWidget(get)
         ocr = bs.find_tesseract(s.get("tesseract_path", ""))
-        self.tool_pills_lay.addWidget(Pill("OCR", "copy" if ocr else "warn",
-                                           ocr or "Tesseract not found: picture subtitles will be skipped"))
+        self.tool_pills_lay.addWidget(Pill(
+            "Subtitle OCR", "copy" if ocr else "warn",
+            f"Tesseract OCR found ({ocr}): picture-based subtitles (Blu-ray PGS, DVD VobSub) can be "
+            f"turned into text .vtt files" if ocr else
+            "Tesseract OCR not found: picture-based subtitles (Blu-ray PGS, DVD VobSub) will be skipped. "
+            "Text subtitles still work. Click Install OCR to set it up."))
+        if not ocr:
+            get = QPushButton("Install OCR")
+            get.setFixedHeight(22)
+            get.setStyleSheet("padding: 0 10px; font-size: 9pt;")
+            get.setToolTip("Download and set up Tesseract OCR for picture-based subtitles (~50 MB)")
+            get.clicked.connect(self.install_ocr)
+            self.tool_pills_lay.addWidget(get)
         bunny = all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname"))
         self.tool_pills_lay.addWidget(Pill("Bunny.net", "copy" if bunny else "error",
                                            s.get("bunny_cdn_hostname") or "Not configured - see Settings"))

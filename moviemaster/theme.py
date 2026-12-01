@@ -133,7 +133,7 @@ QListWidget#Plain::item {{ background: transparent; border: 1px solid transparen
 QListWidget#Plain::item:hover {{ background: {INPUT_HI}; }}
 QListWidget#Plain::item:selected {{ background: {SELECT}; border-color: {SELECT_BORDER}; color: {TEXT}; }}
 /* Card lists: each row widget paints its own whole card (so state colours fill it edge to edge). */
-QListWidget#CardList {{ padding: 6px 6px 6px 6px; }}
+QListWidget#CardList {{ padding: 2px 0px; }}   /* cards line up with the panel's headings and buttons */
 QListWidget#CardList::item, QListWidget#CardList::item:hover, QListWidget#CardList::item:selected {{
     background: transparent; border: none; margin: 0; padding: 0; }}
 
@@ -601,3 +601,31 @@ def install_card_list(lst, spacing: int = 6):
                 w.set_selected(lst.item(i).isSelected())
     lst.itemSelectionChanged.connect(sync)
     lst._sync_cards = sync          # call after adding rows that start selected
+
+
+class ElideLabel(QLabel):
+    """Single-line label that ends in "…" when it doesn't fit, instead of being cut mid-character."""
+
+    def __init__(self, text: str = "", name: str = ""):
+        super().__init__()
+        if name:
+            self.setObjectName(name)
+        self._full = text
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setText(text)
+
+    def setText(self, text: str):
+        self._full = text
+        self._apply()
+
+    def text(self) -> str:
+        return self._full
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._apply()
+
+    def _apply(self):
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, max(10, self.width()))
+        super().setText(shown)
+        self.setToolTip(self._full if shown != self._full else "")
