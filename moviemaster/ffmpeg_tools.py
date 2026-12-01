@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -56,14 +57,32 @@ def _app_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def local_data_dir() -> Path:
+    """Per-user, per-machine folder for downloaded tools (%LOCALAPPDATA%\\V4CMovieMaster on Windows)."""
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    return base / "V4CMovieMaster"
+
+
+def bundled_ffmpeg_dirs() -> list[Path]:
+    """Where a bundled/downloaded ffmpeg lives, in search order.
+
+    A copy the user downloaded from inside the app ("Download / update ffmpeg") wins over
+    the one bundled with the app, so updating works even if the app folder is read-only.
+    """
+    return [local_data_dir() / "ffmpeg" / "bin", _app_dir() / "ffmpeg" / "bin", _app_dir(), _app_dir() / "bin"]
+
+
 def find_tool(name: str, configured: str = "") -> Optional[str]:
-    """Locate ffmpeg/ffprobe: configured path, next to the app, ./bin, then PATH."""
+    """Locate ffmpeg/ffprobe: configured path, bundled with the app, downloaded copy, then PATH."""
     if configured and Path(configured).is_file():
         return configured
     exe = name + (".exe" if sys.platform == "win32" else "")
-    for candidate in (_app_dir() / exe, _app_dir() / "bin" / exe, _app_dir() / "ffmpeg" / "bin" / exe):
-        if candidate.is_file():
-            return str(candidate)
+    for d in bundled_ffmpeg_dirs():
+        if (d / exe).is_file():
+            return str(d / exe)
     return shutil.which(name)
 
 

@@ -87,6 +87,10 @@ class SettingsDialog(QDialog):
         detect = QPushButton("Check tools")
         detect.clicked.connect(self._check_tools)
         f.addRow(detect, self.tool_status)
+        get = QPushButton("Download / update ffmpeg")
+        get.setToolTip("Downloads the latest ffmpeg + ffprobe build for this app (~90 MB)")
+        get.clicked.connect(self._download_ffmpeg)
+        f.addRow("", get)
 
         self.output_dir = QLineEdit(self.s.get("output_dir", ""))
         f.addRow("Local output folder:", _browse_row(self.output_dir, self._pick_dir))
@@ -127,6 +131,14 @@ class SettingsDialog(QDialog):
         path, _ = QFileDialog.getOpenFileName(self, "Select file", edit.text(), flt)
         if path:
             edit.setText(path)
+            self._check_tools()
+
+    def _download_ffmpeg(self):
+        from .ffmpeg_dialog import download_ffmpeg
+        if download_ffmpeg(self):
+            # a freshly downloaded copy should win over stale custom paths
+            self.ffmpeg.clear()
+            self.ffprobe.clear()
             self._check_tools()
 
     def _pick_dir(self):

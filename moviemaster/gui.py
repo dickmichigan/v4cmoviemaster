@@ -537,6 +537,7 @@ class MainWindow(QMainWindow):
         tl.addWidget(_label(f"v{__version__}", "Faint"))
         tl.addSpacing(16)
         self.tool_pills = QWidget()
+        self.tool_pills.setStyleSheet("background: transparent;")
         self.tool_pills_lay = QHBoxLayout(self.tool_pills)
         self.tool_pills_lay.setContentsMargins(0, 0, 0, 0)
         self.tool_pills_lay.setSpacing(6)
@@ -674,6 +675,39 @@ class MainWindow(QMainWindow):
         self._update_tool_pills()
         self._update_counts()
         self.log_app("Ready. Drop movie files anywhere on the window.")
+        QTimer.singleShot(400, self._first_run_ffmpeg_check)
+
+    # ------------------------------------------------------------------ ffmpeg
+    def _ffmpeg_ok(self) -> bool:
+        s = self.settings
+        return bool(ff.find_tool("ffmpeg", s.get("ffmpeg_path", "")) and
+                    ff.find_tool("ffprobe", s.get("ffprobe_path", "")))
+
+    def _first_run_ffmpeg_check(self):
+        if self._ffmpeg_ok():
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("ffmpeg needed")
+        box.setStyleSheet("QLabel { min-width: 380px; }")
+        box.setText("<b>ffmpeg isn't installed yet.</b>")
+        box.setInformativeText("V4C Movie Master needs ffmpeg and ffprobe to read and convert movies.\n\n"
+                               "Download them now? (about 90 MB, installed just for this app)")
+        dl = box.addButton("Download", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is dl:
+            self.download_ffmpeg()
+
+    def download_ffmpeg(self):
+        from .ffmpeg_dialog import download_ffmpeg
+        if download_ffmpeg(self, self.log_app):
+            self.log_app("ffmpeg installed.")
+            self._update_tool_pills()
+            for j in self.jobs:            # retry files that couldn't be read without ffmpeg
+                if j.state == BAD:
+                    j.state, j.status, j.analysis_error = ANALYZING, "Analyzing", None
+                    self._refresh_job(j)
+                    self._analyze(j)
 
     # ------------------------------------------------------------------ drag & drop
     def eventFilter(self, obj, ev):
@@ -730,7 +764,14 @@ class MainWindow(QMainWindow):
         s = self.settings
         ok_ff = ff.find_tool("ffmpeg", s.get("ffmpeg_path", "")) and ff.find_tool("ffprobe", s.get("ffprobe_path", ""))
         self.tool_pills_lay.addWidget(Pill("ffmpeg", "copy" if ok_ff else "error",
-                                           "ffmpeg and ffprobe found" if ok_ff else "ffmpeg not found - see Settings"))
+                                           ok_ff or "ffmpeg not found"))
+        if not ok_ff:
+            get = QPushButton("Download ffmpeg")
+            get.setObjectName("Primary")
+            get.setFixedHeight(22)
+            get.setStyleSheet("padding: 0 10px; font-size: 9pt;")
+            get.clicked.connect(self.download_ffmpeg)
+            self.tool_pills_lay.addWidget(get)
         ocr = bs.find_tesseract(s.get("tesseract_path", ""))
         self.tool_pills_lay.addWidget(Pill("OCR", "copy" if ocr else "warn",
                                            ocr or "Tesseract not found: picture subtitles will be skipped"))

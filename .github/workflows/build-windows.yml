@@ -1,0 +1,56 @@
+name: Build Windows app
+
+# Produces V4CMovieMaster-<version>-win64.zip (app + bundled ffmpeg/ffprobe).
+# Download it from the run's "Artifacts" section; pushing a tag like v1.2.0
+# also attaches it to a GitHub release.
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Check the code imports
+        run: python -c "import moviemaster.gui, moviemaster.pipeline, moviemaster.ffmpeg_setup"
+
+      - name: Build app with bundled ffmpeg
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # avoids API rate limits when picking the ffmpeg build
+        run: python build.py
+
+      - name: Smoke test bundled ffmpeg
+        shell: pwsh
+        run: |
+          & dist\V4CMovieMaster\ffmpeg\bin\ffmpeg.exe -hide_banner -version | Select-Object -First 1
+          & dist\V4CMovieMaster\ffmpeg\bin\ffprobe.exe -hide_banner -version | Select-Object -First 1
+          & dist\V4CMovieMaster\ffmpeg\bin\ffmpeg.exe -hide_banner -filters | Select-String -Pattern " zscale "
+          if (-not (Test-Path dist\V4CMovieMaster\V4CMovieMaster.exe)) { throw "exe missing" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: V4CMovieMaster-win64
+          path: dist/V4CMovieMaster-*-win64.zip
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/V4CMovieMaster-*-win64.zip

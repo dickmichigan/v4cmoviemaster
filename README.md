@@ -26,23 +26,45 @@ https://yourzone.b-cdn.net/movies/the-matrix-1999/
     movie.json
 ```
 
+## Download (easiest)
+
+Each push to GitHub runs the **Build Windows app** workflow (*Actions* tab), which produces
+`V4CMovieMaster-<version>-win64.zip`. Open the run and download it from *Artifacts*. Pushing a tag
+such as `v1.0.0` also attaches the zip to a GitHub release. Unzip it anywhere and run
+`V4CMovieMaster.exe`.
+
+**ffmpeg and ffprobe are bundled** in `ffmpeg\bin` inside the app folder, so there's nothing else to
+install. Only Tesseract (for picture subtitles) is separate; see below.
+
 ## Quick start (from source)
 
 1. Install **Python 3.10+** from python.org (tick "Add python.exe to PATH").
-2. Get **ffmpeg** for Windows (e.g. the "release essentials" build from gyan.dev) and either put
-   `ffmpeg.exe` and `ffprobe.exe` in this folder, or add their `bin` folder to PATH.
-3. *(For picture subtitles)* Install **Tesseract OCR** from
+2. Double-click **`run.bat`**. The first run creates a virtual environment and installs dependencies.
+3. If ffmpeg isn't found, the app offers to **download it for you** (about 90 MB, installed to
+   `%LOCALAPPDATA%\V4CMovieMaster\ffmpeg`). You can also do this any time from *Settings → General →
+   Download / update ffmpeg*.
+4. *(For picture subtitles)* Install **Tesseract OCR** from
    [UB-Mannheim/tesseract](https://github.com/UB-Mannheim/tesseract/wiki). It's auto-detected in
    `C:\Program Files\Tesseract-OCR`. During setup, tick any extra languages you need under
    *Additional language data*.
-4. Double-click **`run.bat`**. The first run creates a virtual environment and installs dependencies.
 
-## Build a standalone .exe
+## Build the .exe yourself
 
-Double-click **`build.bat`**. It produces `dist\V4CMovieMaster\V4CMovieMaster.exe`. If `ffmpeg.exe` and
-`ffprobe.exe` are in the project folder, they are copied next to the exe automatically. The same
-applies to a portable `tesseract\` folder. Copy the whole
-`dist\V4CMovieMaster` folder anywhere you like.
+Double-click **`build.bat`**. It needs internet access to fetch ffmpeg, and it produces:
+
+* `dist\V4CMovieMaster\V4CMovieMaster.exe`, with ffmpeg + ffprobe bundled in `dist\V4CMovieMaster\ffmpeg\bin`
+* `dist\V4CMovieMaster-<version>-win64.zip`, the whole folder, ready to copy or share
+
+ffmpeg comes from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds): the newest stable
+release branch, GPL "shared" variant, so ffmpeg and ffprobe share their DLLs (~200 MB instead of
+~350 MB). Options:
+
+* Put your own `ffmpeg.exe` and `ffprobe.exe` in the project folder to bundle those instead.
+* `build.bat --no-ffmpeg` skips bundling; the app then offers the download on first run.
+* A portable `tesseract\` folder in the project folder is bundled too.
+
+ffmpeg is looked up in this order: the copy downloaded from inside the app → `ffmpeg\bin` next to the
+exe → next to the exe → `bin\` → PATH. A custom path in Settings overrides all of them.
 
 You can also drag movie files onto the `.exe` icon to queue them.
 
@@ -157,8 +179,9 @@ where your own parameters go. Tokens:
 
 * The default preset uses `libx264` on the CPU. The **NVENC** preset is much faster on an NVIDIA GPU,
   and uses `-multipass fullres` in place of a separate first pass.
-* HDR tone mapping needs an ffmpeg build with the `zscale` filter. The gyan.dev and BtbN Windows builds
-  have it.
+* HDR tone mapping needs an ffmpeg build with the `zscale` filter. The bundled BtbN build has it.
+* The bundled ffmpeg is GPL-licensed. Its licence is included as `ffmpeg\bin\FFMPEG-LICENSE.txt`, and
+  `SOURCE.txt` records the download URL.
 * If a movie has several audio tracks, the app uses the track matching *Preferred audio language*
   (Settings → General), otherwise the file's default track.
 * Local copies are kept in the output folder unless *Delete local encoded files after upload* is ticked.
@@ -173,6 +196,9 @@ moviemaster/pipeline.py     probe → metadata → encode ×2 → subtitles → 
 moviemaster/encoding.py     output rules: source analysis, copy-vs-encode planning, ffmpeg commands
 moviemaster/bitmap_subs.py  PGS / VobSub decoding + Tesseract OCR → VTT
 moviemaster/ffmpeg_tools.py ffmpeg/ffprobe wrappers (progress, cancel, subtitles)
+moviemaster/ffmpeg_setup.py downloads/installs the Windows ffmpeg build (build, CI and in-app)
+build.py                    PyInstaller build + bundled ffmpeg + zip (build.bat and CI call it)
+.github/workflows/          Windows build on GitHub Actions
 moviemaster/metadata.py     filename parsing, TMDb, OMDb
 moviemaster/bunny.py        bunny.net storage uploads + public URLs
 moviemaster/manifest.py     JSON template rendering
