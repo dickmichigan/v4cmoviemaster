@@ -384,7 +384,7 @@ class SettingsDialog(QDialog):
             e = {
                 "label": QLineEdit(), "suffix": QLineEdit(),
                 "max_width": _spin(320, 7680, 2), "max_height": _spin(240, 4320, 2),
-                "encoder": QComboBox(), "x264_preset": QComboBox(), "two_pass": QCheckBox("Two-pass"),
+                "encoder": QComboBox(), "two_pass": QCheckBox("Two-pass"),
                 "video_bitrate_kbps": _spin(100, 100000, 100, " kbps"),
                 "audio_bitrate_kbps": _choice(enc.audio_bitrate_items()),
                 "audio_channels": _choice([(t, k) for k, t in enc.CHANNEL_CHOICES.items()]),
@@ -394,8 +394,6 @@ class SettingsDialog(QDialog):
             e["encoder"].addItem("x264 (CPU)", "libx264")
             e["encoder"].addItem("NVENC (NVIDIA GPU)", "h264_nvenc")
             e["encoder"].setToolTip("x264: best quality per bitrate, slower. NVENC: much faster on an NVIDIA GPU.")
-            e["x264_preset"].addItems(["ultrafast", "superfast", "veryfast", "faster", "fast",
-                                       "medium", "slow", "slower", "veryslow"])
             e["extra_video_args"].setPlaceholderText("optional, e.g. -tune film")
             e["_target"].setStyleSheet("color: #a08c7d")
             res = QHBoxLayout()
@@ -407,8 +405,6 @@ class SettingsDialog(QDialog):
             enc_row = QHBoxLayout()
             enc_row.setSpacing(8)
             enc_row.addWidget(e["encoder"])
-            enc_row.addWidget(QLabel("x264 preset:"))
-            enc_row.addWidget(e["x264_preset"])
             enc_row.addWidget(e["two_pass"])
             enc_row.addStretch(1)
             r = 0
@@ -439,8 +435,6 @@ class SettingsDialog(QDialog):
             g.addWidget(e["extra_video_args"], r, 1, 1, 3)
             e["video_bitrate_kbps"].valueChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
             e["audio_bitrate_kbps"].currentIndexChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
-            e["encoder"].currentIndexChanged.connect(
-                lambda _=0, e=e: e["x264_preset"].setEnabled(e["encoder"].currentData() == "libx264"))
             right.addWidget(box)
             self.v_edits.append(e)
         right.addSpacing(6)
@@ -480,7 +474,6 @@ class SettingsDialog(QDialog):
                     "suffix": e["suffix"].text().strip() or label,
                     "max_width": e["max_width"].value(), "max_height": e["max_height"].value(),
                     "encoder": e["encoder"].currentData(),
-                    "x264_preset": e["x264_preset"].currentText(),
                     "two_pass": e["two_pass"].isChecked(),
                     "video_bitrate_kbps": e["video_bitrate_kbps"].value(),
                     "audio_bitrate_kbps": int(e["audio_bitrate_kbps"].currentData()),
@@ -502,8 +495,6 @@ class SettingsDialog(QDialog):
             e["max_width"].setValue(int(v["max_width"]))
             e["max_height"].setValue(int(v["max_height"]))
             e["encoder"].setCurrentIndex(max(0, e["encoder"].findData(v["encoder"])))
-            e["x264_preset"].setCurrentText(v["x264_preset"])
-            e["x264_preset"].setEnabled(v["encoder"] == "libx264")
             e["two_pass"].setChecked(bool(v["two_pass"]))
             e["video_bitrate_kbps"].setValue(int(v["video_bitrate_kbps"]))
             _select(e["audio_bitrate_kbps"], int(v["audio_bitrate_kbps"]),

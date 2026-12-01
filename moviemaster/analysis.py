@@ -65,7 +65,7 @@ def default_overrides(settings: dict, preset_name: str) -> dict:
 # Edits are per stream and never touch the preset; the bottom "defaults" zone (job.overrides)
 # still applies to every stream except where a stream overrides the same setting.
 
-VIDEO_FIELDS = ("max_height", "video_bitrate_kbps", "encoder", "x264_preset", "two_pass",
+VIDEO_FIELDS = ("max_height", "video_bitrate_kbps", "encoder", "two_pass",
                 "audio_bitrate_kbps", "audio_channels", "drc", "volume_db")
 RESOLUTIONS = [2160, 1440, 1080, 720, 576, 480, 360]
 CUSTOM_BITRATES = {2160: (12000, 256), 1440: (6000, 192), 1080: (3200, 192), 720: (1600, 128),
@@ -388,8 +388,7 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
         pill(ENCODE, f"{int(v['video_bitrate_kbps'])}k video", "video_bitrate_kbps")
         enc_name = "NVENC" if v.get("encoder") == "h264_nvenc" else "x264"
         pill(ENCODE, f"H.264 {enc_name}{' 2-pass' if v.get('two_pass', True) else ''}", "encoder",
-             keys=("encoder", "x264_preset", "two_pass"),
-             tip=f"x264 preset: {v.get('x264_preset', 'medium')}" if enc_name == "x264" else "")
+             keys=("encoder", "two_pass"))
         pill(ENCODE if s.vfr else NEUTRAL, f"{_fps(s.fps)} fps CFR")
         for f in plan.filters:
             if f.startswith("bwdif"):

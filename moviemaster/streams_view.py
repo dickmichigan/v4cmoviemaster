@@ -77,14 +77,10 @@ def build_editor(field: str, values: dict):
     if field == "encoder":
         e = _combo([("x264 (CPU, best quality)", "libx264"), ("NVENC (NVIDIA GPU, fast)", "h264_nvenc")],
                    values.get("encoder", "libx264"))
-        pr = _combo([(n, n) for n in ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium",
-                                      "slow", "slower", "veryslow")], values.get("x264_preset", "medium"))
         tp = QCheckBox("Two-pass")
         tp.setChecked(bool(values.get("two_pass", True)))
-        pr.setEnabled(e.currentData() == "libx264")
-        e.currentIndexChanged.connect(lambda _i: pr.setEnabled(e.currentData() == "libx264"))
-        return "Encoder", [("Encoder", e), ("x264 preset", pr), ("", tp)], lambda: {
-            "encoder": e.currentData(), "x264_preset": pr.currentData(), "two_pass": tp.isChecked()}
+        return "Encoder", [("Encoder", e), ("", tp)], lambda: {
+            "encoder": e.currentData(), "two_pass": tp.isChecked()}
     if field == "audio_bitrate_kbps":
         cur = int(values.get("audio_bitrate_kbps") or 192)
         w = _combo(enc.audio_bitrate_items(cur), cur)
@@ -325,7 +321,7 @@ class StreamsController:
         if not spec:
             return
         title, rows, getter = spec
-        keys = ("encoder", "x264_preset", "two_pass") if field == "encoder" else (field,)
+        keys = ("encoder", "two_pass") if field == "encoder" else (field,)
         edited = any(k in values.get("_edits", ()) for k in keys)
         PillEditor(pill.window(), title, rows, getter,
                    lambda vals: self._apply_video(idx, vals),

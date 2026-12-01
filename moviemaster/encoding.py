@@ -25,6 +25,11 @@ FALLBACK_AUDIO_KBPS = {"aac": 96, "ac3": 448, "eac3": 640, "dts": 1509, "truehd"
                        "opus": 64, "mp3": 64, "vorbis": 64, "pcm_s16le": 768, "pcm_s24le": 1152}
 
 
+
+# Fixed for every x264 encode (like choosing "slower" in HandBrake): noticeably better quality per
+# bit than "medium" at two-pass bitrates, for roughly twice the encode time. Not a setting.
+X264_PRESET = "slower"
+
 def kbps_to_gib(kbps: float, seconds: float) -> float:
     return kbps * 1000 * seconds / 8 / 2**30
 
@@ -334,7 +339,7 @@ def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, p
         if v.get("two_pass", True):
             vargs += ["-multipass", "fullres"]
     else:
-        vargs += ["-c:v", "libx264", "-preset", v.get("x264_preset", "medium"),
+        vargs += ["-c:v", "libx264", "-preset", X264_PRESET,
                   "-b:v", f"{br}k", "-profile:v", "high"]
     extra = (v.get("extra_video_args") or "").strip()
     if extra:
@@ -349,7 +354,7 @@ def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, p
             aargs += ["-af", ",".join(plan.audio_filters)]
         aargs += ["-c:a", "aac", "-b:a", f"{int(plan.audio_kbps)}k", "-ac", str(plan.audio_channels_out)]
 
-    tail = ["-movflags", "+faststart", "-f", "mp4", dst]
+    tail = ["-movflags", "+faststart", "-f", "mp4", dst]    # = HandBrake's "Web Optimized"
     if v.get("two_pass", True) and v.get("encoder", "libx264") == "libx264":
         p1 = [ffmpeg, "-i", src_path, "-map", f"0:{src.v_index}", *vargs,
               "-pass", "1", "-passlogfile", passlog, "-an", "-sn", "-dn", "-f", "null", os.devnull]

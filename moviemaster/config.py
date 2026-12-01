@@ -38,14 +38,15 @@ TEMPLATE_PATH = app_data_dir() / "manifest_template.json"
 #   1080p: 3200k video + 192k audio = 3392 kbps ~= 2.84 GiB per 2 h (two-pass)
 #   720p:  1600k video + 128k audio = 1728 kbps ~= 1.45 GiB per 2 h
 # ---------------------------------------------------------------------------
-REMOVED_VERSION_KEYS = ("allow_copy", "max_total_kbps")   # stream-copy feature, removed
+REMOVED_VERSION_KEYS = ("allow_copy", "max_total_kbps",   # stream-copy feature, removed
+                        "x264_preset")                       # fixed at "slower" (encoding.X264_PRESET)
 
 
 def _version(label, w, h, vk, ak, encoder="libx264"):
     return {
         "label": label, "suffix": label,
         "max_width": w, "max_height": h,
-        "encoder": encoder, "x264_preset": "medium", "two_pass": True,
+        "encoder": encoder, "two_pass": True,
         "video_bitrate_kbps": vk, "audio_bitrate_kbps": ak,
         "audio_channels": 0,        # 0 = match the source (up to 5.1), never upmixed
         "extra_video_args": "",
