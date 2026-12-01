@@ -44,13 +44,6 @@ class Reporter:
         self.stage = stage
 
 
-def _fmt(template: str, values: dict) -> str:
-    class Safe(dict):
-        def __missing__(self, k):
-            return ""
-    return template.format_map(Safe(values))
-
-
 def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) -> dict:
     ffmpeg = ff.find_tool("ffmpeg", settings.get("ffmpeg_path", ""))
     ffprobe = ff.find_tool("ffprobe", settings.get("ffprobe_path", ""))
@@ -96,8 +89,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     slug = md.slugify(f"{meta['title']} {meta['year'] or ''}")
     names = {"title": md.safe_name(meta["title"]), "year": meta["year"] or "", "slug": slug,
              "imdb_id": meta["imdb_id"] or "", "tmdb_id": meta["tmdb_id"] or ""}
-    folder_name = md.safe_name(_fmt(settings.get("folder_template", "{title} ({year})"), names)
-                               .replace("()", "").strip())
+    folder_name = md.safe_name(lib.fmt_names(settings.get("folder_template", "{title} ({year})"), names))
     work = Path(settings.get("output_dir") or src.parent) / folder_name
     work.mkdir(parents=True, exist_ok=True)
     # Re-encoding: drop the old package.json first, so a cancelled or failed run never
@@ -115,9 +107,9 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     for i, v in enumerate(versions):
         if cancel.is_set():
             raise ff.Cancelled()
-        fname = md.safe_name(_fmt(settings.get("file_template", "{slug}-{suffix}"),
-                                  {**names, "suffix": v.get("suffix") or v.get("label") or f"v{i + 1}",
-                                   "label": v.get("label", "")}))
+        fname = md.safe_name(lib.fmt_names(settings.get("file_template", "{slug}-{suffix}"),
+                                           {**names, "suffix": v.get("suffix") or v.get("label") or f"v{i + 1}",
+                                            "label": v.get("label", "")}))
         dst = work / f"{fname}.mp4"
         plan = enc.plan_version(srcinfo, v, has_zscale)
         rep.log(f"{v.get('label')}: encode -> {dst.name} {plan.width}x{plan.height} "
@@ -146,7 +138,8 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
             raise ff.FFmpegError(f"Output check failed: video={ov.get('codec_name')} audio={oa.get('codec_name')}")
         size = dst.stat().st_size
         kbps = size * 8 / duration / 1000 if duration else 0
-        outputs.append({"label": v.get("label", ""), "path": dst, "width": ov.get("width"),
+        outputs.append({"label": v.get("label", ""), "quality": int(v.get("max_height") or 0) or ov.get("height"),
+                        "path": dst, "width": ov.get("width"),
                         "height": ov.get("height"), "size_bytes": size, "bitrate_kbps": round(kbps),
                         "fps": ov.get("r_frame_rate"), "audio_channels": oa.get("channels")})
         rep.log(f"  done: {size / 2**30:.2f} GiB, {kbps:.0f} kbps average, "
@@ -164,11 +157,13 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         tesseract = bs.find_tesseract(settings.get("tesseract_path", ""))
 
     def sub_name(lang: str, forced: bool, sdh: bool) -> Path:
-        base = f"{slug}.{lang}" + (".forced" if forced else "") + (".sdh" if sdh else "")
+        base = md.safe_name(lib.fmt_names(settings.get("subtitle_template", "{slug}.{lang}"),
+                                          {**names, "lang": lang}))
+        base += ("_forced" if forced else "") + ("_sdh" if sdh else "")
         n, k = base, 2
-        while n in used_names:
-            n, k = f"{base}.{k}", k + 1
-        used_names.add(n)
+        while n.lower() in used_names:
+            n, k = f"{base}_{k}", k + 1
+        used_names.add(n.lower())
         return work / f"{n}.vtt"
 
     def ocr(path: str, stream_index, s: dict, offset: float, what: str) -> bool:

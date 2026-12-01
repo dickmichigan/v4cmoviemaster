@@ -25,12 +25,11 @@ A Windows desktop app that works in two halves.
    upload it to the **same folder**. The Library also lists what's already on the server.
 
 ```
-https://yourzone.b-cdn.net/movies/the-matrix-1999/
-    the-matrix-1999-1080p.mp4
-    the-matrix-1999-720p.mp4
-    the-matrix-1999.eng.vtt
-    the-matrix-1999.spa.forced.vtt
-    movie.json
+https://yourzone.b-cdn.net/movies/uncle-buck-1989/
+    Uncle Buck 1989_1080p.mp4
+    Uncle Buck 1989_720p.mp4
+    Uncle Buck 1989_eng.vtt
+    Uncle Buck (1989).json
 ```
 
 ## Download (easiest)
@@ -187,10 +186,10 @@ Everything about a movie lives in its folder in the output directory:
     package.json                  ← title, year, IMDb/TMDb IDs, overview, genres, cast, poster,
                                     runtime, source file, preset + adjustments, each video's size /
                                     resolution / bitrate, subtitle list, and upload status + URLs
-    the-matrix-1999-1080p.mp4
-    the-matrix-1999-720p.mp4
-    the-matrix-1999.eng.vtt
-    movie.json                    ← the manifest, written when the movie is uploaded
+    The Matrix 1999_1080p.mp4
+    The Matrix 1999_720p.mp4
+    The Matrix 1999_eng.vtt
+    The Matrix (1999).json        ← the manifest, written when the movie is uploaded
 ```
 
 `package.json` is written only after an encode finishes successfully, so a cancelled or failed encode
@@ -205,23 +204,51 @@ prevents clipping.
 
 ## The JSON manifest
 
-The manifest is generated from an editable JSON template. Any string can contain `{{token}}` placeholders:
+The default template produces this layout (two video sources and one subtitle track):
 
-* `"{{subtitles}}"`: when the token is the **whole** string, it is replaced with the native value (a list,
-  number or null).
+```json
+{
+  "title": "Uncle Buck (1989)",
+  "duration": 5980,
+  "sources": [
+    { "url": "https://…/Uncle%20Buck%201989_1080p.mp4", "contentType": "video/mp4", "quality": 1080 },
+    { "url": "https://…/Uncle%20Buck%201989_720p.mp4",  "contentType": "video/mp4", "quality": 720 }
+  ],
+  "textTracks": [
+    { "url": "https://…/Uncle%20Buck%201989_eng.vtt", "contentType": "text/vtt", "name": "English", "default": true }
+  ]
+}
+```
+
+It's saved as `<title> (<year>).json` next to the videos. Edit the template in **Settings → JSON
+manifest**. *Validate / preview* renders it for a sample movie using your real CDN host, folder and
+file-naming settings. Any string can contain `{{token}}` placeholders:
+
+* `"{{duration}}"`: when the token is the **whole** string, it is replaced with the native value
+  (number, list, true/false, null).
 * `"Watch {{title}} now"`: when the token is part of a longer string, the value is inserted as text.
-
-The default template includes dummy fields (`"custom": {"category": "DUMMY_CATEGORY", …}`) to show
-where your own parameters go. Tokens:
+* **Extra streams**: a list entry whose `video_N_…` / `subtitle_N_…` tokens don't exist for a movie is
+  left out. So you can add a third `sources` entry (`video_3_url`) or a second `textTracks` entry
+  (`subtitle_2_url`) to the template, and they only appear for movies that have them. A movie without
+  subtitles gets `"textTracks": []`.
+* `subtitle_1` is the **main** track: full (not forced or SDH) subtitles in your preferred language
+  (Settings → General → *Preferred audio language*, English if empty). Every extracted `.vtt` is still
+  uploaded, so you can reference the others later.
+* To list *every* stream automatically, use `"sources": "{{sources}}"` and
+  `"textTracks": "{{textTracks}}"`.
 
 | Group | Tokens |
 |---|---|
-| Movie | `title original_title year slug imdb_id tmdb_id overview tagline genres cast director rating content_rating release_date poster_url backdrop_url source_filename` |
-| Runtime | `runtime_seconds` (e.g. 8136.512), `runtime_minutes` (136), `runtime_hms` ("02:15:37") |
-| Videos | `video_1_url video_1_label video_1_filename video_1_size video_1_width video_1_height video_1_bitrate_kbps` (same for `video_2_*`), `videos` (list) |
-| Subtitles | `subtitles` (list of `{language,label,url,filename,default,forced}`), `subtitle_urls` |
+| Movie | `display_title` ("Uncle Buck (1989)"), `title original_title year slug imdb_id tmdb_id overview tagline genres cast director rating content_rating release_date poster_url backdrop_url source_filename` |
+| Runtime | `duration` (whole seconds, e.g. 5980), `runtime_seconds` (exact), `runtime_minutes`, `runtime_hms` ("01:39:40") |
+| Videos | `video_N_url video_N_quality` (1080/720) `video_N_label video_N_filename video_N_size video_N_width video_N_height video_N_bitrate_kbps`; `sources` (all, in the format above); `videos` (all fields) |
+| Subtitles | `subtitle_N_url subtitle_N_name` ("English", "Spanish (Forced)") `subtitle_N_language subtitle_N_label subtitle_N_filename subtitle_N_default subtitle_N_forced`; `textTracks` (all, in the format above); `subtitles`, `subtitle_urls` |
 | Locations | `manifest_url folder_url remote_folder` |
 | Other | `generated_at` |
+
+File names come from Settings → Bunny.net: *Video file name* `{title} {year}_{suffix}`, *Subtitle file
+name* `{title} {year}_{lang}` (forced/SDH tracks get `_forced` / `_sdh`), *JSON file name*
+`{title} ({year}).json`. Empty fields are tidied up, e.g. no year gives `Uncle Buck_1080p.mp4`.
 
 ## Notes and limitations
 

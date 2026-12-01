@@ -14,7 +14,7 @@ import os
 import sys
 from pathlib import Path
 
-from .manifest import DEFAULT_TEMPLATE
+from .manifest import DEFAULT_TEMPLATE, LEGACY_DEFAULT_TEMPLATES
 
 
 def app_data_dir() -> Path:
@@ -105,8 +105,9 @@ DEFAULT_SETTINGS = {
     "bunny_cdn_hostname": "",          # e.g. myzone.b-cdn.net or cdn.example.com
     "bunny_base_path": "movies",       # folder inside the storage zone
     "folder_template": "{slug}",          # e.g. "{title} ({year})" for Plex-style names
-    "file_template": "{slug}-{suffix}",
-    "manifest_filename": "movie.json",
+    "file_template": "{title} {year}_{suffix}",       # -> "Uncle Buck 1989_1080p.mp4"
+    "subtitle_template": "{title} {year}_{lang}",     # -> "Uncle Buck 1989_eng.vtt"
+    "manifest_filename": "{title} ({year}).json",     # -> "Uncle Buck (1989).json"
 }
 
 
@@ -139,7 +140,10 @@ def save_settings(settings: dict) -> None:
 def load_template_text() -> str:
     if TEMPLATE_PATH.exists():
         try:
-            return TEMPLATE_PATH.read_text(encoding="utf-8")
+            text = TEMPLATE_PATH.read_text(encoding="utf-8")
+            # Never customised (still an earlier built-in default)? Upgrade it.
+            if text.strip() not in {t.strip() for t in LEGACY_DEFAULT_TEMPLATES}:
+                return text
         except OSError:
             pass
     TEMPLATE_PATH.write_text(DEFAULT_TEMPLATE, encoding="utf-8")

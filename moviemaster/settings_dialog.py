@@ -437,9 +437,12 @@ class SettingsDialog(QDialog):
         f.addRow("Movie folder name:", self.folder_tpl)
         self.file_tpl = QLineEdit(self.s.get("file_template", "{slug}-{suffix}"))
         f.addRow("Video file name:", self.file_tpl)
+        self.sub_tpl = QLineEdit(self.s.get("subtitle_template", "{slug}.{lang}"))
+        f.addRow("Subtitle file name:", self.sub_tpl)
         self.manifest_name = QLineEdit(self.s.get("manifest_filename", "movie.json"))
         f.addRow("JSON file name:", self.manifest_name)
-        hint = QLabel("Name placeholders: {title} {year} {slug} {imdb_id} {tmdb_id}; video names also {suffix} {label}.\n"
+        hint = QLabel("Name placeholders: {title} {year} {slug} {imdb_id} {tmdb_id}; video names also {suffix} {label}; "
+                      "subtitle names also {lang} (forced/SDH tracks get _forced / _sdh added).\n"
                       "Result: https://<CDN hostname>/<base folder>/<movie folder>/<file>")
         hint.setStyleSheet("color: #a08c7d")
         hint.setWordWrap(True)
@@ -482,31 +485,15 @@ class SettingsDialog(QDialog):
         return w
 
     def _preview_template(self):
-        sample = {
-            "title": "Sample Movie", "original_title": "Sample Movie", "year": 2024, "slug": "sample-movie-2024",
-            "imdb_id": "tt0000000", "tmdb_id": 123, "overview": "Overview…", "tagline": "", "genres": ["Drama"],
-            "rating": 7.5, "content_rating": "PG-13", "release_date": "2024-01-01", "director": "Jane Doe",
-            "cast": ["A", "B"], "poster_url": "https://…/poster.jpg", "backdrop_url": "",
-            "runtime_seconds": 6753.12, "runtime_minutes": 113, "runtime_hms": "01:52:33",
-            "video_1_url": "https://cdn/…/sample-1080p.mp4", "video_1_label": "1080p", "video_1_size": 1,
-            "video_1_width": 1920, "video_1_height": 1080, "video_1_filename": "sample-1080p.mp4",
-            "video_1_bitrate_kbps": 3390, "video_2_bitrate_kbps": 1725,
-            "video_2_url": "https://cdn/…/sample-720p.mp4", "video_2_label": "720p", "video_2_size": 1,
-            "video_2_width": 1280, "video_2_height": 720, "video_2_filename": "sample-720p.mp4",
-            "videos": [], "subtitles": [{"language": "eng", "label": "English", "url": "https://cdn/…/x.eng.vtt",
-                                         "filename": "x.eng.vtt", "default": True, "forced": False}],
-            "subtitle_urls": ["https://cdn/…/x.eng.vtt"], "folder_url": "https://cdn/…/",
-            "manifest_url": "https://cdn/…/movie.json", "remote_folder": "movies/Sample Movie (2024)",
-            "source_filename": "Sample.Movie.2024.mkv", "generated_at": "2024-01-01T00:00:00+00:00",
-        }
+        from .library import preview_manifest
         try:
-            out = render_manifest(self.template.toPlainText(), sample)
+            out, mname = preview_manifest(self._collect(), self.template.toPlainText())
         except ValueError as e:
             QMessageBox.warning(self, "Manifest template", str(e))
             return
         dlg = QDialog(self)
-        dlg.setWindowTitle("Preview (sample values)")
-        dlg.resize(600, 600)
+        dlg.setWindowTitle(f"Preview: {mname} (sample movie, your current settings)")
+        dlg.resize(760, 640)
         v = QVBoxLayout(dlg)
         t = QPlainTextEdit(json.dumps(out, indent=2, ensure_ascii=False))
         t.setReadOnly(True)
@@ -546,6 +533,7 @@ class SettingsDialog(QDialog):
             "bunny_base_path": self.base_path.text().strip().strip("/"),
             "folder_template": self.folder_tpl.text().strip() or "{title} ({year})",
             "file_template": self.file_tpl.text().strip() or "{slug}-{suffix}",
+            "subtitle_template": self.sub_tpl.text().strip() or "{slug}.{lang}",
             "manifest_filename": self.manifest_name.text().strip() or "movie.json",
         })
         if s.get("active_preset") not in {p["name"] for p in self.presets}:

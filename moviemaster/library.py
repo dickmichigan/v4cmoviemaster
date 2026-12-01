@@ -16,6 +16,7 @@ and is never offered for upload.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -39,10 +40,16 @@ def _now() -> str:
 
 
 def fmt_names(template: str, values: dict) -> str:
+    """Fill a naming template like "{title} {year}_{suffix}", tidying up empty fields
+    (no year -> "Uncle Buck_1080p", not "Uncle Buck _1080p"; "Title ()" -> "Title")."""
     class Safe(dict):
         def __missing__(self, k):
             return ""
-    return template.format_map(Safe(values))
+    out = template.format_map(Safe({k: ("" if v is None else v) for k, v in values.items()}))
+    out = re.sub(r"\(\s*\)|\[\s*\]", "", out)        # empty () / []
+    out = re.sub(r"\s+([_.\-])", r"\1", out)           # "Buck _1080p" -> "Buck_1080p"
+    out = re.sub(r"([_\-])\1+", r"\1", out)             # "__" -> "_"
+    return re.sub(r"\s{2,}", " ", out).strip(" _-")
 
 
 # ============================================================================ packages
@@ -129,29 +136,72 @@ def remote_folder(settings: dict, pkg: Package) -> str:
 
 
 def manifest_name(settings: dict, pkg: Package) -> str:
-    return fmt_names(settings.get("manifest_filename", "movie.json") or "movie.json",
-                     pkg.data.get("names", {})) or "movie.json"
+    name = fmt_names(settings.get("manifest_filename", "movie.json") or "movie.json",
+                     pkg.data.get("names", {}))
+    name = name.replace("/", "_").replace("\\", "_")
+    return name if name.lower().endswith(".json") and len(name) > 5 else (name or "movie") + ".json"
 
 
-def manifest_values(pkg: Package, bunny: BunnyStorage, remote: str, mname: str) -> dict:
+def _quality(v: dict) -> Optional[int]:
+    """1080 / 720 …: the version's target height (not the cropped picture height)."""
+    if v.get("quality"):
+        return int(v["quality"])
+    m = re.search(r"(\d{3,4})", str(v.get("label", "")))
+    return int(m.group(1)) if m else v.get("height")
+
+
+def _subtitle_name(s: dict) -> str:
+    name = ff.LANG_NAMES.get(str(s.get("language", "")).lower()) or s.get("label") or "Unknown"
+    if s.get("forced"):
+        name += " (Forced)"
+    elif s.get("sdh"):
+        name += " (SDH)"
+    return name
+
+
+def order_subtitles(subs: list[dict], preferred_lang: str = "eng") -> list[dict]:
+    """Main track first: full (not forced/SDH) subtitles in the preferred language, the
+    file's default track, then the rest in their original order."""
+    pref = {preferred_lang.lower()} if preferred_lang else set()
+    for group in ({"en", "eng"}, {"es", "spa"}, {"fr", "fre", "fra"}, {"de", "ger", "deu"}):
+        if pref & group:
+            pref |= group
+    if not pref:
+        pref = {"en", "eng"}
+    return [s for _i, s in sorted(enumerate(subs), key=lambda t: (
+        bool(t[1].get("forced")), str(t[1].get("language", "")).lower() not in pref,
+        bool(t[1].get("sdh")), not t[1].get("default"), t[0]))]
+
+
+def manifest_values(pkg: Package, bunny: BunnyStorage, remote: str, mname: str,
+                    preferred_lang: str = "eng") -> dict:
     d = pkg.data
+    meta = d.get("metadata", {})
     duration = float(d.get("runtime_seconds", 0))
     videos = [{"label": v["label"], "url": bunny.public_url(f"{remote}/{v['filename']}"),
-               "filename": v["filename"], "size_bytes": v.get("size_bytes"), "width": v.get("width"),
-               "height": v.get("height"), "bitrate_kbps": v.get("bitrate_kbps")} for v in d.get("videos", [])]
-    subtitles = [{"language": s["language"], "label": s["label"],
+               "quality": _quality(v), "filename": v["filename"], "size_bytes": v.get("size_bytes"),
+               "width": v.get("width"), "height": v.get("height"), "bitrate_kbps": v.get("bitrate_kbps")}
+              for v in d.get("videos", [])]
+    ordered = order_subtitles(d.get("subtitles", []), preferred_lang)
+    subtitles = [{"language": s["language"], "name": _subtitle_name(s), "label": s.get("label", ""),
                   "url": bunny.public_url(f"{remote}/{s['filename']}"), "filename": s["filename"],
-                  "default": s.get("default", False), "forced": s.get("forced", False)}
-                 for s in d.get("subtitles", [])]
+                  "default": i == 0, "forced": bool(s.get("forced"))}
+                 for i, s in enumerate(ordered)]
+    title = meta.get("title") or pkg.name
     values = {
-        **d.get("metadata", {}),
+        **meta,
+        "display_title": f"{title} ({meta['year']})" if meta.get("year") else title,
         "slug": d.get("slug", pkg.name),
         "source_filename": d.get("source", {}).get("filename", ""),
+        "duration": int(round(duration)),
         "runtime_seconds": round(duration, 3),
         "runtime_minutes": int(round(duration / 60)),
         "runtime_hms": ff.format_hms(duration),
         "videos": videos,
+        "sources": [{"url": v["url"], "contentType": "video/mp4", "quality": v["quality"]} for v in videos],
         "subtitles": subtitles,
+        "textTracks": [{"url": s["url"], "contentType": "text/vtt", "name": s["name"],
+                        "default": s["default"]} for s in subtitles],
         "subtitle_urls": [s["url"] for s in subtitles],
         "remote_folder": remote,
         "folder_url": bunny.public_url(remote) + "/",
@@ -161,6 +211,9 @@ def manifest_values(pkg: Package, bunny: BunnyStorage, remote: str, mname: str) 
     for i, v in enumerate(videos, start=1):
         for k, val in v.items():
             values[f"video_{i}_{'size' if k == 'size_bytes' else k}"] = val
+    for i, s in enumerate(subtitles, start=1):
+        for k, val in s.items():
+            values[f"subtitle_{i}_{k}"] = val
     return values
 
 
@@ -192,7 +245,7 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
         done += size
         log(f"  {f.name} ({size / 2**20:.1f} MiB) → {urls[f.name]}")
 
-    values = manifest_values(pkg, bunny, remote, mname)
+    values = manifest_values(pkg, bunny, remote, mname, settings.get("preferred_audio_language") or "eng")
     manifest = render_manifest(load_template_text(), values)
     mpath = pkg.folder / mname
     mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -212,6 +265,44 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
         log("  deleted the local video/subtitle files (package.json and manifest kept)")
     pkg.save()
     return pkg.data["upload"]
+
+
+def preview_manifest(settings: dict, template_text: str) -> tuple[dict, str]:
+    """Render the template for a sample movie exactly as an upload would (no network)."""
+    names = {"title": "Uncle Buck", "year": 1989, "slug": "uncle-buck-1989", "imdb_id": "tt0098554",
+             "tmdb_id": 2918}
+
+    def fname(tpl_key: str, default: str, **extra) -> str:
+        return fmt_names(settings.get(tpl_key) or default, {**names, **extra})
+
+    folder = fmt_names(settings.get("folder_template") or "{slug}", names)
+    pkg = Package(Path(folder), new_package_data(
+        folder=folder, slug=names["slug"], names=names, runtime_seconds=5980.0,
+        metadata={"title": "Uncle Buck", "original_title": "Uncle Buck", "year": 1989,
+                  "imdb_id": "tt0098554", "tmdb_id": 2918, "genres": ["Comedy", "Family"]},
+        source={"filename": "Uncle.Buck.1989.1080p.BluRay.mkv"},
+        videos=[{"label": "1080p", "quality": 1080, "filename": fname("file_template", "{slug}-{suffix}",
+                                                                      suffix="1080p") + ".mp4",
+                 "width": 1920, "height": 1038, "size_bytes": 2_536_000_000, "bitrate_kbps": 3390},
+                {"label": "720p", "quality": 720, "filename": fname("file_template", "{slug}-{suffix}",
+                                                                    suffix="720p") + ".mp4",
+                 "width": 1280, "height": 692, "size_bytes": 1_291_000_000, "bitrate_kbps": 1726}],
+        subtitles=[{"language": "eng", "label": "English", "default": True, "forced": False,
+                    "filename": fname("subtitle_template", "{slug}.{lang}", lang="eng") + ".vtt"}]))
+
+    class _Cdn:
+        cdn = "https://" + (settings.get("bunny_cdn_hostname") or "yourzone.b-cdn.net").replace(
+            "https://", "").replace("http://", "").rstrip("/")
+
+        def public_url(self, path: str) -> str:
+            from .bunny import _encode_path
+            return f"{self.cdn}/{_encode_path(path)}"
+
+    remote = remote_folder(settings, pkg)
+    mname = manifest_name(settings, pkg)
+    values = manifest_values(pkg, _Cdn(), remote, mname,  # type: ignore[arg-type]
+                             settings.get("preferred_audio_language") or "eng")
+    return render_manifest(template_text, values), mname
 
 
 # ============================================================================ server listing
