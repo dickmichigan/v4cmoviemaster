@@ -128,7 +128,9 @@ jobs:
           if-no-files-found: error
 
       - name: "Attach to release (made from a pushed tag: title and notes from the changelog)"
-        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        # only when the tag was pushed on its own: a release published on GitHub's website also pushes
+        # its tag, and that run must not replace the title and notes you gave it
+        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push' && steps.rel.outputs.exists != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
