@@ -395,7 +395,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   title match is wrong, fix *Search title / Year* and press *Look up*.
 * **Duplicates.** When you press *Encode* / *Encode Queue* (or a file finishes analysing while the queue runs),
   any movie whose output folder already holds an encoded movie, or that another queued movie will
-  also be saved as, gets a question: **Cancel** (leave it out; *Retry failed* puts it back),
+  also be saved as, gets a question: **Cancel** (leave it out; its card's circling arrows put it back),
   **Overwrite**, or **Make a copy**, which saves it as `Title Year (2)` in `title-year-2/`. Tick
   *Do the same for the other duplicates* to answer once for the whole batch.
 * **Shrink filename** (a tick box next to the queue buttons, on by default) saves new encodes under
@@ -406,11 +406,14 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   metadata and in the manifest stays complete ("Night of the Living Dead (1968)"). A title made only
   of vowels keeps its name.
 
-* **Trash cans.** Every movie card has a small trash can (red on hover) that does the tab's remove
-  action for just that movie: on a queue card it removes it from the queue (like *Remove*; not while
-  it's encoding), on a Library card it deletes the package from this PC (like *Delete…*), and on a
-  server card it removes the movie from the server (like *Remove from server…*, with the same
-  confirmation and safeguards).
+* **Card buttons.** In the bottom-left corner of every movie card:
+  * the **trash can** removes just that movie: from the queue (not while it's encoding; the Delete
+    key does the same for the selected cards), from this PC on a Library card (after a
+    confirmation; the server isn't touched), or from the server on a server card (with the same
+    confirmation and safeguards as *Remove from server…*);
+  * the **circling arrows** do that movie again, exactly like *▶ Encode* (or *▶ Upload* in the
+    Library): the queue line moves under it. Use them to retry a failed movie or re-encode or
+    re-upload a finished one. They're off while a queue is running.
 * **▶ Encode** encodes the selected movie; **☰ Encode Queue** encodes every *Ready* movie from the top.
   The **queue line** (a divider with the queue icon in its middle) marks where the queue stops:
   *Encode* moves it right under the chosen movie, *Encode Queue* to the bottom. Movies below the one
@@ -419,7 +422,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   ✔ when the queue has reached it (nothing else starts until the next *Encode* / *Encode Queue*), and
   goes grey when you press **Stop**. Files dropped during an *Encode Queue* run join the queue; at
   other times they're added below the line. **Stop** cancels the current movie and halts the queue.
-  **Retry failed** puts failed or cancelled movies back to *Ready*.
+  While a queue runs, a small throbber spins in the corner of the line's icon.
 * The **Log** tab shows the full log for the selected movie. Double-click a finished movie to open its
   output folder.
 * Finished movies go to the **Library**. Nothing is uploaded at this stage.
@@ -479,7 +482,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
 
   The packages on this PC are kept and go back to
   *Ready to upload*.
-* *Show files* opens a package's folder. *Delete…* removes packages from this PC only, never from
+* Double-click a package to open its folder; its trash can removes it from this PC only, never from
   the server. *Rescan* re-reads the output folder.
 
 ### Movie folders (packages)

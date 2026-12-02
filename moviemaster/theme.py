@@ -240,6 +240,7 @@ QPushButton#Remove {{ background: transparent; border: 1px solid transparent; co
                       padding: 0; min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px;
                       border-radius: 11px; font-size: 12pt; }}
 QPushButton#Remove:hover {{ color: {DANGER}; background: rgba({fr},{fg},{fb},0.15); }}
+QPushButton#CardIcon {{ background: transparent; border: none; padding: 0; }}
 QPushButton#IconBtn {{ background: transparent; border: 1px solid transparent; padding: 0;
                        min-width: 24px; max-width: 24px; min-height: 22px; max-height: 22px; border-radius: {RADIUS}px; }}
 QPushButton#IconBtn:hover {{ background: rgba({ar},{ag},{ab},0.16); border-color: rgba({ar},{ag},{ab},0.5); }}
@@ -965,36 +966,84 @@ def pulse(widget: QWidget, rgb=(240, 140, 60), times: int = 3, ms: int = 520):
     anim.start()
 
 
-def trash_icon(color: str | None = None):
-    """A small trash can (lid with handle, tapered bin with ribs), drawn so no icon files are needed."""
+def _circle(p: QPainter, color: str, size: float):
+    p.setPen(QPen(QColor(color), size / 15, Qt.PenStyle.SolidLine))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    m = size / 15 / 2 + 0.5
+    p.drawEllipse(QRectF(m, m, size - 2 * m, size - 2 * m))
+
+
+def trash_icon(color: str | None = None, size: int = 36):
+    """A small trash can inside a circle (the same size as the redo icon)."""
     from PySide6.QtGui import QIcon, QPixmap
-    px = QPixmap(30, 30)
+    px = QPixmap(size, size)
     px.fill(Qt.GlobalColor.transparent)
     p = QPainter(px)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen = QPen(QColor(color or MUTED), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawLine(QPointF(6, 8.5), QPointF(24, 8.5))                         # lid
-    p.drawPolyline(QPolygonF([QPointF(12, 8.5), QPointF(12.5, 5.5), QPointF(17.5, 5.5), QPointF(18, 8.5)]))
-    p.drawPolyline(QPolygonF([QPointF(8.5, 11.5), QPointF(10, 25), QPointF(20, 25), QPointF(21.5, 11.5)]))
-    for x in (13, 17):                                                   # ribs
-        p.drawLine(QPointF(x, 14), QPointF(x, 21.5))
+    c = color or MUTED
+    _circle(p, c, size)
+    s = size / 36
+    p.setPen(QPen(QColor(c), 2.2 * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawLine(QPointF(11 * s, 12.5 * s), QPointF(25 * s, 12.5 * s))                     # lid
+    p.drawPolyline(QPolygonF([QPointF(15.5 * s, 12.5 * s), QPointF(16 * s, 10 * s), QPointF(20 * s, 10 * s),
+                              QPointF(20.5 * s, 12.5 * s)]))
+    p.drawPolyline(QPolygonF([QPointF(13 * s, 15 * s), QPointF(14 * s, 26 * s), QPointF(22 * s, 26 * s),
+                              QPointF(23 * s, 15 * s)]))
+    for x in (16.7, 19.3):                                                               # ribs
+        p.drawLine(QPointF(x * s, 17.5 * s), QPointF(x * s, 23.5 * s))
     p.end()
     return QIcon(px)
 
 
-class TrashButton(QPushButton):
-    """The little trash can on a movie card: muted, red on hover."""
+def redo_icon(color: str | None = None, size: int = 36):
+    """Two circling arrows (do it again), drawn in a circle the size of the trash icon."""
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(size, size)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    c = QColor(color or MUTED)
+    _circle(p, c.name(), size)
+    s = size / 36
+    r = QRectF(10.5 * s, 10.5 * s, 15 * s, 15 * s)
+    p.setPen(QPen(c, 2.2 * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    import math
+    for start in (20, 200):                       # two arcs, each ending in an arrowhead
+        p.drawArc(r, start * 16, 130 * 16)
+        end = math.radians(start + 130)
+        cx, cy, rr = r.center().x(), r.center().y(), r.width() / 2
+        tip = QPointF(cx + rr * math.cos(end), cy - rr * math.sin(end))
+        # arrowhead pointing along the arc direction (counter-clockwise)
+        tang = (-math.sin(end), -math.cos(end))
+        norm = (math.cos(end), -math.sin(end))
+        a = 3.4 * s
+        p.setBrush(c)
+        p.drawPolygon(QPolygonF([
+            QPointF(tip.x() + tang[0] * a, tip.y() + tang[1] * a),
+            QPointF(tip.x() - norm[0] * a * 0.8, tip.y() - norm[1] * a * 0.8),
+            QPointF(tip.x() + norm[0] * a * 0.8, tip.y() + norm[1] * a * 0.8)]))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+    p.end()
+    return QIcon(px)
 
-    def __init__(self, tooltip: str, parent: QWidget | None = None):
+
+class CardIconButton(QPushButton):
+    """A small round icon button on a movie card (trash, redo): muted, coloured on hover."""
+    SIZE = 22
+
+    def __init__(self, kind: str, tooltip: str, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setObjectName("IconBtn")
-        self.setIconSize(QSize(15, 15))
+        self.kind = kind
+        self.setObjectName("CardIcon")
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setIconSize(QSize(self.SIZE, self.SIZE))
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(tooltip)
-        self._normal, self._hot = trash_icon(MUTED), trash_icon(DANGER_TEXT)
+        make = trash_icon if kind == "trash" else redo_icon
+        self._normal = make(MUTED)
+        self._hot = make(DANGER_TEXT if kind == "trash" else ACCENT_HI)
+        self._off = make(FAINT)
         self.setIcon(self._normal)
 
     def enterEvent(self, e):
@@ -1003,13 +1052,21 @@ class TrashButton(QPushButton):
         super().enterEvent(e)
 
     def leaveEvent(self, e):
-        self.setIcon(self._normal)
+        self.setIcon(self._normal if self.isEnabled() else self._off)
         super().leaveEvent(e)
 
     def changeEvent(self, e):
         super().changeEvent(e)
-        if e.type() == QEvent.Type.EnabledChange and not self.isEnabled():
-            self.setIcon(self._normal)
+        if e.type() == QEvent.Type.EnabledChange:
+            self.setIcon(self._normal if self.isEnabled() else self._off)
+
+
+def TrashButton(tooltip: str, parent: QWidget | None = None) -> CardIconButton:
+    return CardIconButton("trash", tooltip, parent)
+
+
+def RedoButton(tooltip: str, parent: QWidget | None = None) -> CardIconButton:
+    return CardIconButton("redo", tooltip, parent)
 
 
 def copy_icon(color: str = MUTED):
@@ -1437,6 +1494,8 @@ def paint_queue_glyph(p: QPainter, rect: QRectF, color: str, mark: str = "play")
     p.setBrush(Qt.BrushStyle.NoBrush)
     for i, (lx, y) in enumerate(((0.52, 0.22), (0.12, 0.52), (0.12, 0.80))):
         p.drawLine(QPointF(x0 + w * lx, y0 + h * y), QPointF(x0 + w * 0.92, y0 + h * y))
+    if mark == "none":
+        return
     if mark == "check":
         p.drawPolyline(QPolygonF([QPointF(x0 + w * 0.06, y0 + h * 0.22), QPointF(x0 + w * 0.18, y0 + h * 0.34),
                                   QPointF(x0 + w * 0.40, y0 + h * 0.08)]))
@@ -1459,9 +1518,10 @@ def queue_icon(color: str | None = None, mark: str = "play", size: int = 30):
 
 class QueueLine(QWidget):
     """The queue line in a card list: the queue runs down to it and stops. A horizontal rule with the
-    queue icon in a gap in the middle. ``state``: "idle" (grey), "running" (in-progress colour) or
-    "done" (green, with a checkmark: the queue reached the line)."""
-    HEIGHT = 54
+    queue icon in a gap in the middle. ``state``: "idle" (grey), "running" (in-progress colour, a
+    small throbber spins in the icon's corner) or "done" (green, with a checkmark: the queue
+    reached the line)."""
+    HEIGHT = 34
 
     def __init__(self, what: str = "encode"):
         super().__init__()
@@ -1469,6 +1529,10 @@ class QueueLine(QWidget):
         self.setFixedHeight(self.HEIGHT)
         self.what = what
         self.state = "idle"
+        self._angle = 0
+        self._timer = QTimer(self)
+        self._timer.setInterval(30)
+        self._timer.timeout.connect(self._tick)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self._tip()
 
@@ -1484,21 +1548,48 @@ class QueueLine(QWidget):
             self.state = state
             self._tip()
             self.update()
+        if state == "running" and self.isVisible():
+            self._timer.start()
+        elif state != "running":
+            self._timer.stop()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self.state == "running":
+            self._timer.start()
+
+    def hideEvent(self, e):
+        self._timer.stop()
+        super().hideEvent(e)
+
+    def _tick(self):
+        self._angle = (self._angle + 9) % 360
+        self.update()
 
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         col = {"running": RUNNING, "done": GREEN}.get(self.state, BORDER_HI)
         cy = self.height() / 2
-        gap = 22                                 # half-width of the negative space round the icon
+        gap = 16                                 # half-width of the negative space round the icon
         cx = self.width() / 2
-        pen = QPen(QColor(col), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-        p.setPen(pen)
+        p.setPen(QPen(QColor(col), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(10, cy), QPointF(cx - gap, cy))
         p.drawLine(QPointF(cx + gap, cy), QPointF(self.width() - 10, cy))
-        size = 22
-        paint_queue_glyph(p, QRectF(cx - size / 2, cy - size / 2 + 1, size, size * 0.86), col,
-                          "check" if self.state == "done" else "play")
+        size = 16
+        rect = QRectF(cx - size / 2, cy - size / 2 + 1, size, size * 0.86)
+        mark = {"done": "check", "running": "none"}.get(self.state, "play")
+        paint_queue_glyph(p, rect, col, mark)
+        if self.state == "running":              # a little throbber in the icon's corner
+            d = size * 0.42
+            r = QRectF(rect.left() - 1, rect.top() - 2, d, d)
+            track = QColor(col)
+            track.setAlpha(70)
+            p.setPen(QPen(track, 1.6))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(r)
+            p.setPen(QPen(QColor(col), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(r, int((90 - self._angle) * 16), int(-110 * 16))
         p.end()
 
 

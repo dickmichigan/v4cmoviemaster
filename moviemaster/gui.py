@@ -127,6 +127,8 @@ class JobItem(CardRow):
     ROW_HEIGHT = 114
     warnings_clicked = Signal(object)      # job
     remove_clicked = Signal(object)        # job: the card's trash can
+    redo_clicked = Signal(object)          # job: the card's circling arrows (encode it again)
+    queue_busy = False                     # set by the window: no single encode while a queue runs
 
     def __init__(self, job: Job):
         super().__init__()
@@ -143,9 +145,6 @@ class JobItem(CardRow):
         top.addWidget(self.spinner)
         self.state_slot = QHBoxLayout()
         top.addLayout(self.state_slot)
-        self.trash = theme.TrashButton("Remove from the queue")
-        self.trash.clicked.connect(lambda: self.remove_clicked.emit(self.job))
-        top.addWidget(self.trash)
         lay.addLayout(top)
         self.file = theme.ElideLabel(name="Faint")
         self.file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -160,8 +159,17 @@ class JobItem(CardRow):
         sp.setRetainSizeWhenHidden(True)        # constant row height whether or not the bar shows
         self.bar.setSizePolicy(sp)
         bar_box = QHBoxLayout()
-        bar_box.setContentsMargins(2, 6, 2, 2)  # breathing room around the progress bar
-        bar_box.addWidget(self.bar)
+        bar_box.setContentsMargins(0, 6, 2, 0)  # breathing room around the progress bar
+        bar_box.setSpacing(6)
+        # bottom-left: remove (trash) and encode again (circling arrows)
+        self.trash = theme.TrashButton("Remove from the queue")
+        self.trash.clicked.connect(lambda: self.remove_clicked.emit(self.job))
+        self.redo = theme.RedoButton("Encode this movie (again)")
+        self.redo.clicked.connect(lambda: self.redo_clicked.emit(self.job))
+        bar_box.addWidget(self.trash)
+        bar_box.addWidget(self.redo)
+        bar_box.addSpacing(4)
+        bar_box.addWidget(self.bar, 1)
         lay.addLayout(bar_box)
         self._summary_key = None
         self.setFixedHeight(self.ROW_HEIGHT)
@@ -172,6 +180,12 @@ class JobItem(CardRow):
         self.trash.setEnabled(j.state != RUNNING)    # like Remove: a running encode can't be removed
         self.trash.setToolTip("Remove from the queue" if j.state != RUNNING else
                               "Encoding: press Stop first to remove it")
+        can_redo = not JobItem.queue_busy and j.state in (READY, DONE, FAILED, CANCELLED)
+        self.redo.setEnabled(can_redo)
+        self.redo.setToolTip(("Encode this movie again" if j.state == DONE else "Encode this movie") +
+                             " (like ▶ Encode: the queue line moves under it)" if can_redo else
+                             "Wait for the queue to finish (or press Stop)" if JobItem.queue_busy else
+                             "Not ready to encode")
         if segments is not None:
             self.bar.set_segments(segments)
         meta = j.analysis.meta if j.analysis and j.analysis.meta else None
@@ -796,15 +810,6 @@ class MainWindow(QMainWindow):
 
         qb = QHBoxLayout()
         qb.setSpacing(6)
-        self.remove_btn = QPushButton("Remove")
-        self.remove_btn.clicked.connect(self.remove_selected)
-        self.clear_btn = QPushButton("Clear finished")
-        self.clear_btn.clicked.connect(self.clear_finished)
-        self.retry_btn = QPushButton("Retry failed")
-        self.retry_btn.clicked.connect(self.retry_failed)
-        for b in (self.remove_btn, self.clear_btn, self.retry_btn):
-            qb.addWidget(b)
-        qb.addStretch(1)
         self.compress_box = QCheckBox("Shrink filename")
         self.compress_box.setToolTip("Shrink filename: save encoded files under vowel-less file names, e.g.\n"
                                      "Nght f th Lvng Dd 1968_1080p.mp4 (folder, videos, subtitles and JSON alike).\n"
@@ -812,6 +817,7 @@ class MainWindow(QMainWindow):
         self.compress_box.setChecked(bool(self.settings.get("shrink_filename_encode", True)))
         self.compress_box.toggled.connect(self._compress_toggled)
         qb.addWidget(self.compress_box)
+        qb.addStretch(1)
         ll.addLayout(qb)
         run = QHBoxLayout()
         self.cancel_btn = QPushButton("Stop")
@@ -824,7 +830,7 @@ class MainWindow(QMainWindow):
         self.encode_btn.setMinimumHeight(34)
         self.encode_btn.setToolTip("Encode the selected movie. The queue line moves under it: movies between\n"
                                    "it and the line are encoded next.")
-        self.encode_btn.clicked.connect(self.start_single)
+        self.encode_btn.clicked.connect(lambda: self.start_single())
         self.start_btn = QPushButton("Encode Queue")
         self.start_btn.setObjectName("Primary")
         self.start_btn.setIcon(theme.queue_icon(theme.ACCENT_TEXT))
@@ -1198,10 +1204,15 @@ class MainWindow(QMainWindow):
         self.queue_stack.setCurrentIndex(1 if n else 0)
         running = self.thread is not None
         cur = self._current_job()
-        self.encode_btn.setEnabled(not running and cur is not None and cur.state in (READY, ANALYZING, FAILED, CANCELLED))
+        self.encode_btn.setEnabled(not running and cur is not None
+                                   and cur.state in (READY, ANALYZING, FAILED, CANCELLED, DONE))
         self.start_btn.setEnabled(not running and ready > 0)
         self.start_btn.setText("Encoding…" if running else (f"Encode Queue ({ready})" if ready else "Encode Queue"))
         self.cancel_btn.setEnabled(running)
+        if JobItem.queue_busy != running:
+            JobItem.queue_busy = running
+            for _item, w in self._items.values():
+                w.refresh()
         if not n and self._line_item is not None:      # nothing queued: the line goes too
             self.list.takeItem(self.list.row(self._line_item))
             self._line_item = self._line = None
@@ -1256,6 +1267,7 @@ class MainWindow(QMainWindow):
             w = JobItem(job)
             w.warnings_clicked.connect(self._show_warnings)
             w.remove_clicked.connect(lambda j: self._remove([j]))
+            w.redo_clicked.connect(self.redo_job)
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, id(job))
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
@@ -1448,12 +1460,20 @@ class MainWindow(QMainWindow):
         if self._line is not None:
             self._line.set_state(state)
 
-    def start_single(self):
+    def redo_job(self, job: Job):
+        """A card's circling arrows: the same as ▶ Encode on that card."""
+        row = self._row_of(job)
+        if row >= 0:
+            self.list.setCurrentRow(row)
+        self.start_single(job)
+
+    def start_single(self, job: Job | None = None):
         """▶ Encode: the selected movie now; the queue line moves under it."""
-        job = self._current_job()
+        job = job if isinstance(job, Job) else self._current_job()
         if self.thread is not None or job is None:
             return
-        if job.state in (FAILED, CANCELLED):
+        if job.state in (FAILED, CANCELLED, DONE):        # encode it (again)
+            job.result = None if job.state == DONE else job.result
             job.state, job.status, job.progress, job.error = READY, "Ready", 0.0, None
             self._refresh_job(job)
         if job.state not in (READY, ANALYZING):

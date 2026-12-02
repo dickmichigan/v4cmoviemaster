@@ -126,8 +126,13 @@ class _Row(CardRow):
         self.bar.setSizePolicy(sp)
         self.bar.hide()
         bar_box = QHBoxLayout()
-        bar_box.setContentsMargins(2, 6, 2, 2)  # breathing room around the progress bar
-        bar_box.addWidget(self.bar)
+        bar_box.setContentsMargins(0, 6, 2, 0)  # breathing room around the progress bar
+        bar_box.setSpacing(6)
+        self.icons = QHBoxLayout()              # bottom-left: trash (and redo) buttons
+        self.icons.setSpacing(6)
+        bar_box.addLayout(self.icons)
+        bar_box.addSpacing(4)
+        bar_box.addWidget(self.bar, 1)
         lay.addLayout(bar_box)
 
     def set_state(self, text: str, kind: str, tip: str = ""):
@@ -147,12 +152,17 @@ class _Row(CardRow):
 class PackageRow(_Row):
     compress_upload = True          # the Library tab's "Shrink filename" box (set by LibraryPage)
     on_trash = None                 # set by LibraryPage: called with the package (Delete…)
+    on_redo = None                  # set by LibraryPage: called with the package (▶ Upload)
+    queue_busy = False              # an upload queue is running: no single uploads
 
     def __init__(self, pkg: lib.Package):
         super().__init__()
         self.trash = theme.TrashButton("Delete this package from this PC (the server isn't touched)")
         self.trash.clicked.connect(lambda: PackageRow.on_trash and PackageRow.on_trash(self.pkg))
-        self.top_lay.addWidget(self.trash)
+        self.redo = theme.RedoButton("Upload this movie (again), like ▶ Upload")
+        self.redo.clicked.connect(lambda: PackageRow.on_redo and PackageRow.on_redo(self.pkg))
+        self.icons.addWidget(self.trash)
+        self.icons.addWidget(self.redo)
         self.pkg = pkg
         self.upload_progress: float | None = None
         self.refresh(None)
@@ -176,6 +186,8 @@ class PackageRow(_Row):
         missing = p.missing_files() if not p.data.get("local_files_removed") else []
         busy = self.upload_progress is not None
         self.trash.setEnabled(not busy)
+        self.redo.setEnabled(not PackageRow.queue_busy and not p.missing_files()
+                             and not p.data.get("local_files_removed"))
         if self.upload_progress == 0.0:          # waiting for its turn in the upload queue
             self.set_state("Queued for upload", "neutral")
             self.spinner.stop()
@@ -225,7 +237,7 @@ class ServerRow(_Row):
         self.entry = entry
         self.trash = theme.TrashButton("Remove this movie from the server")
         self.trash.clicked.connect(lambda: ServerRow.on_trash and ServerRow.on_trash(self.entry))
-        self.top_lay.addWidget(self.trash)
+        self.icons.addWidget(self.trash)
         e = entry
         self.title.setText(f"{e.title} ({e.year})" if e.year else e.title)
         self.sub.setText(f"{e.remote}/  ·  changed {_date(e.last_changed)}")
@@ -606,14 +618,6 @@ class LibraryPage(QWidget):
         ll.addWidget(self.local_stack, 1)
         lb = QHBoxLayout()
         lb.setSpacing(6)
-        self.del_btn = QPushButton("Delete…")
-        self.del_btn.setObjectName("Danger")
-        self.del_btn.clicked.connect(self.delete_selected)
-        self.pkg_folder_btn = QPushButton("Show files")
-        self.pkg_folder_btn.clicked.connect(self._show_selected_folder)
-        lb.addWidget(self.del_btn)
-        lb.addWidget(self.pkg_folder_btn)
-        lb.addStretch(1)
         self.compress_box = QCheckBox("Shrink filename")
         self.compress_box.setToolTip("Shrink filename: upload under vowel-less file names, e.g. Nght f th Lvng Dd 1968_1080p.mp4\n"
                                      "(folder, videos, subtitles and JSON alike), unless they already are. Files on this PC\n"
@@ -621,9 +625,11 @@ class LibraryPage(QWidget):
         self.compress_box.setChecked(bool(self._settings().get("shrink_filename_upload", True)))
         PackageRow.compress_upload = self.compress_box.isChecked()
         PackageRow.on_trash = lambda p: self.delete_packages([p])
+        PackageRow.on_redo = self.upload_one
         ServerRow.on_trash = lambda e: self.remove_from_server([e])
         self.compress_box.toggled.connect(self._compress_toggled)
         lb.addWidget(self.compress_box)
+        lb.addStretch(1)
         ll.addLayout(lb)
         ub = QHBoxLayout()
         self.stop_btn = QPushButton("Stop")
@@ -783,16 +789,15 @@ class LibraryPage(QWidget):
         return self._up_active or self._upload_thread is not None
 
     def _update_buttons(self):
-        sel = self._selected_packages()
         busy = self._uploading()
-        names = {p.name for p in self._upload_queue}
+        if PackageRow.queue_busy != busy:          # cards' circling arrows follow the queue
+            PackageRow.queue_busy = busy
+            self._refresh_rows()
         cur = self._row_pkg(self.local_list.currentItem())
         self.upload_btn.setEnabled(cur is not None and not busy and not cur.missing_files())
         new = sum(1 for p in self.packages if not p.upload)
         self.upload_new_btn.setEnabled(not busy and new > 0)
         self.upload_new_btn.setText("Uploading…" if busy else (f"Upload Queue ({new})" if new else "Upload Queue"))
-        self.del_btn.setEnabled(bool(sel) and not any(p.name in names for p in sel))
-        self.pkg_folder_btn.setEnabled(len(sel) == 1)
 
         self.stop_btn.setEnabled(busy)
         one = len(self._selected_server_all()) == 1
@@ -938,7 +943,10 @@ class LibraryPage(QWidget):
 
     def upload_selected(self):
         """▶ Upload: the selected movie now; the queue line moves under it."""
-        p = self._row_pkg(self.local_list.currentItem()) or next(iter(self._selected_packages()), None)
+        self.upload_one(self._row_pkg(self.local_list.currentItem()) or next(iter(self._selected_packages()), None))
+
+    def upload_one(self, p: lib.Package | None):
+        """Upload this movie now (▶ Upload, or a card's circling arrows); the line moves under it."""
         if p is None or self._uploading():
             return
         self._place_line(p.name)
