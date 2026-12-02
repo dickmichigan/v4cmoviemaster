@@ -446,6 +446,8 @@ class ServerEntry:
     manifest: Optional[dict] = None
     manifest_url: str = ""
     error: str = ""
+    local_title: str = ""            # from the local package that uploaded this folder (full metadata)
+    local_year: object = None
 
     @property
     def size_bytes(self) -> int:
@@ -453,14 +455,25 @@ class ServerEntry:
 
     @property
     def title(self) -> str:
+        """The movie's real title: its package's metadata, else the manifest's, else the folder name
+        (which may be a shrunk, vowel-less one)."""
+        if self.local_title:
+            return self.local_title
         m = self.manifest or {}
-        t = m.get("title") if isinstance(m.get("title"), str) else None
-        return t or self.folder
+        for k in MANIFEST_TITLE_KEYS:
+            if isinstance(m.get(k), str) and m[k].strip():
+                return m[k].strip()
+        return self.folder
 
     @property
     def year(self):
-        y = (self.manifest or {}).get("year")
-        return y if isinstance(y, (int, str)) and str(y).strip() else None
+        if self.local_title:
+            y = self.local_year
+        else:
+            y = (self.manifest or {}).get("year")
+        if not isinstance(y, (int, str)) or not str(y).strip():
+            return None
+        return None if f"({y})" in self.title else y        # "Title (1968)" already shows it
 
     @property
     def last_changed(self) -> str:
@@ -549,6 +562,9 @@ def removal_plan(entry: ServerEntry, settings: dict, local: list[Package] | None
     return plan
 
 
+MANIFEST_TITLE_KEYS = ("title", "display_title", "name")     # where a manifest's title may be
+
+
 def _looks_like_app_manifest(name: str, manifest) -> bool:
     """The app's manifests are '<Title> <Year>.json' (optionally ' (2)') or movie.json and hold a
     title plus video sources (the default template) or video_/subtitle_ fields."""
@@ -556,7 +572,7 @@ def _looks_like_app_manifest(name: str, manifest) -> bool:
         return False
     if name.lower() != "movie.json" and not re.fullmatch(r".+? \d{4}( \(\d+\))?\.json|[^/]+\.json", name):
         return False
-    has_title = isinstance(manifest.get("title"), str)
+    has_title = any(isinstance(manifest.get(k), str) for k in MANIFEST_TITLE_KEYS)
     has_media = isinstance(manifest.get("sources"), list) or any(
         str(k).startswith(("video_", "videos", "subtitle")) for k in manifest)
     return has_title and has_media
@@ -568,6 +584,10 @@ def list_server(settings: dict, local: list[Package] | None = None) -> list[Serv
     base = settings.get("bunny_base_path", "").strip("/")
     folders = [o["ObjectName"] for o in bunny.list_dir(base) if o.get("IsDirectory")]
     local_by_name = {p.name: p for p in (local or [])}
+    for p in local or []:                       # also the folder it was uploaded as (shrunk / copy names)
+        rf = (p.upload or {}).get("remote_folder")
+        if rf:
+            local_by_name.setdefault(rf.rstrip("/").rsplit("/", 1)[-1], p)
 
     def one(name: str) -> ServerEntry:
         remote = "/".join(p for p in (base, name) if p)
@@ -576,9 +596,12 @@ def list_server(settings: dict, local: list[Package] | None = None) -> list[Serv
             e.files = [o for o in bunny.list_dir(remote) if not o.get("IsDirectory")]
             names = {f.get("ObjectName") for f in e.files}
             pkg = local_by_name.get(name)
-            candidates = [manifest_name(settings, pkg)] if pkg else []
+            if pkg is not None:
+                e.local_title, e.local_year = pkg.title, pkg.year
+            candidates = [(pkg.upload or {}).get("manifest_file")] if pkg is not None else []
+            candidates += [manifest_name(settings, pkg)] if pkg else []
             candidates += [settings.get("manifest_filename", "movie.json"), "movie.json"]
-            mname = next((c for c in candidates if c in names), None)
+            mname = next((c for c in candidates if c and c in names), None)
             if mname is not None:
                 raw = bunny.get_bytes(f"{remote}/{mname}")
                 if raw:
