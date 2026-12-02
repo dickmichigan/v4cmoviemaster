@@ -276,6 +276,13 @@ class ServerRow(_Row):
         else:
             self.set_state("Live", "copy", e.manifest_url)
 
+    def set_deleting(self):
+        """Being removed from the server: red, with a throbber, until the list is checked again."""
+        self.set_state("Deleting…", "error", "Removing this movie's files from the server")
+        self.spinner._fixed = theme.PILLS["error"][0]
+        self.spinner.start()
+        self.trash.setEnabled(False)
+
     @staticmethod
     def _missing_files(e: lib.ServerEntry) -> list[str]:
         """Files the manifest links to (in this folder) that the folder doesn't have."""
@@ -1250,6 +1257,7 @@ class LibraryPage(QWidget):
             if sel and sel.folder == e.folder:
                 item.setSelected(True)
         self.server_list._sync_cards()
+        self._mark_deleting()                       # still being removed: keep them red
         self.server_list.verticalScrollBar().setValue(keep)
         n = len(self.server)
         total = sum(e.size_bytes for e in self.server)
@@ -1384,6 +1392,8 @@ class LibraryPage(QWidget):
             return
         base = settings.get("bunny_base_path", "").strip("/")
         jobs = [(p.entry.remote, list(p.delete), list(p.keep)) for p in doing]
+        self._deleting = {r for r, _f, _k in jobs}     # their cards go red with a throbber meanwhile
+        self._mark_deleting()
         self.remove_btn.setEnabled(False)
         self.log(f"Removing {len(jobs)} movie(s) from the server…")
 
@@ -1431,7 +1441,14 @@ class LibraryPage(QWidget):
             self.sig.removed.emit(done, errors)
         threading.Thread(target=work, daemon=True, name="server-remove").start()
 
+    def _mark_deleting(self):
+        for i in range(self.server_list.count()):
+            row = self.server_list.itemWidget(self.server_list.item(i))
+            if isinstance(row, ServerRow) and row.entry.remote in getattr(self, "_deleting", ()):
+                row.set_deleting()
+
     def _on_removed(self, done: list, errors: list):
+        self._deleting = set()
         for r in done:
             self.log(f"Removed the movie in /{r} from the server")
         for e in errors:
