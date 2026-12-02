@@ -424,7 +424,8 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   *Encode* moves it right under the chosen movie, *Encode Queue* to the bottom. Movies below the one
   being encoded and above the line go next; the ones under the line wait. Cards and the line can be
   dragged freely, also while encoding: a see-through copy of the card follows the mouse, and a bright
-  line shows where it will land. The line is caramel while the queue runs, turns green with a
+  line shows where it will land. Hold it near the top or bottom of the list to scroll (faster the
+  closer you get to the edge). The line is caramel while the queue runs, turns green with a
   ✔ when the queue has reached it (nothing else starts until the next *Encode* / *Encode Queue*), and
   goes grey when you press **Stop**. Files dropped during an *Encode Queue* run join the queue; at
   other times they're added below the line. **Stop** cancels the current movie and halts the queue.

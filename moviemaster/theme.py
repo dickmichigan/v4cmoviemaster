@@ -1696,6 +1696,8 @@ class ReorderList(QListWidget):
     it will land (in the gap between two cards)."""
     reordered = Signal()
     PREVIEW_OPACITY = 0.45
+    SCROLL_ZONE = 56          # px from the top / bottom edge where dragging starts to scroll
+    SCROLL_MAX = 22           # px per frame right at the edge (eases in further away)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1705,7 +1707,12 @@ class ReorderList(QListWidget):
         self.setDragEnabled(True)
         self.setDropIndicatorShown(False)          # drawn by us, see paintEvent
         self.setAcceptDrops(True)
+        self.setAutoScroll(False)                  # Qt's own steps in jumps: ours glides (see _scroll_tick)
         self._drop_dest = None                     # row the dragged card would land before
+        self._drag_pos = None                      # last drag position (viewport coordinates)
+        self._scroll_timer = QTimer(self)
+        self._scroll_timer.setInterval(16)         # ~60 fps
+        self._scroll_timer.timeout.connect(self._scroll_tick)
 
     # ---------------------------------------------------------------- drag preview
     def startDrag(self, actions):
@@ -1740,7 +1747,41 @@ class ReorderList(QListWidget):
             drag.exec(Qt.DropAction.MoveAction)
         finally:
             self._drag_src = None
+            self._stop_scroll()
             self._set_drop(None)
+
+    # ---------------------------------------------------------------- auto-scroll
+    def _scroll_speed(self, y: float) -> float:
+        """Pixels per frame for a drag at height ``y``: 0 outside the edge zones, easing up to
+        SCROLL_MAX at the very edge (negative = up)."""
+        h = self.viewport().height()
+        zone = min(self.SCROLL_ZONE, h / 3)
+        if y < zone:
+            return -self.SCROLL_MAX * ((zone - max(0.0, y)) / zone) ** 2
+        if y > h - zone:
+            return self.SCROLL_MAX * ((y - (h - zone)) / zone) ** 2 if y < h else self.SCROLL_MAX
+        return 0.0
+
+    def _scroll_tick(self):
+        if self._drag_pos is None:
+            self._stop_scroll()
+            return
+        speed = self._scroll_speed(self._drag_pos.y())
+        bar = self.verticalScrollBar()
+        if not speed or (speed < 0 and bar.value() <= bar.minimum()) or (speed > 0 and bar.value() >= bar.maximum()):
+            self._scroll_timer.stop()
+            return
+        self._scroll_frac = getattr(self, "_scroll_frac", 0.0) + speed
+        step = int(self._scroll_frac)
+        self._scroll_frac -= step
+        if step:
+            bar.setValue(bar.value() + step)
+            self._update_drop(self._drag_pos)      # the cards moved under the mouse
+
+    def _stop_scroll(self):
+        self._scroll_timer.stop()
+        self._drag_pos = None
+        self._scroll_frac = 0.0
 
     # ---------------------------------------------------------------- drop line
     def _dest_at(self, pos) -> int:
@@ -1764,14 +1805,22 @@ class ReorderList(QListWidget):
         if e.source() is not self:
             self._set_drop(None)
             return
-        dest = self._dest_at(e.position().toPoint())
-        rows = sorted({self.row(i) for i in self.selectedItems()})
-        noop = len(rows) == 1 and dest in (rows[0], rows[0] + 1)
-        self._set_drop(None if noop else dest)
+        pos = e.position().toPoint()
+        self._drag_pos = pos
+        self._update_drop(pos)
+        if self._scroll_speed(pos.y()) and not self._scroll_timer.isActive():
+            self._scroll_timer.start()
         e.setDropAction(Qt.DropAction.MoveAction)
         e.accept()
 
+    def _update_drop(self, pos):
+        dest = self._dest_at(pos)
+        rows = sorted({self.row(i) for i in self.selectedItems()})
+        noop = len(rows) == 1 and dest in (rows[0], rows[0] + 1)
+        self._set_drop(None if noop else dest)
+
     def dragLeaveEvent(self, e):
+        self._stop_scroll()
         self._set_drop(None)
         super().dragLeaveEvent(e)
 
@@ -1803,6 +1852,7 @@ class ReorderList(QListWidget):
         p.end()
 
     def dropEvent(self, e):
+        self._stop_scroll()
         self._set_drop(None)
         if e.source() is not self:
             e.ignore()
