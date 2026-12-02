@@ -56,12 +56,16 @@ jobs:
 
       - name: Smoke test the installer (install, start, uninstall)
         shell: pwsh
+        timeout-minutes: 10
         run: |
           $setup = (Get-ChildItem dist\V4CMovieMaster-*-setup.exe)[0].FullName
           $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
           if (-not ((Get-Content "$setup.sha256") -like "$hash *")) { throw "checksum file doesn't match" }
           $dir = "$env:RUNNER_TEMP\V4CTest"
-          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=$dir" -Wait
+          # wait for the installer itself only (Start-Process -Wait would also wait for the app it starts)
+          $inst = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=$dir" -PassThru
+          if (-not $inst.WaitForExit(300000)) { throw "the installer didn't finish in 5 minutes" }
+          if ($inst.ExitCode -ne 0) { throw "the installer failed (exit code $($inst.ExitCode))" }
           if (-not (Test-Path "$dir\V4CMovieMaster.exe")) { throw "not installed" }
           if (-not (Test-Path "$dir\unins000.exe")) { throw "no uninstaller" }
           $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\V4C Movie Master.lnk"
@@ -74,8 +78,9 @@ jobs:
           Write-Host "Installed app is running (pid $($p.Id))"
           $p | Stop-Process -Force
           Start-Sleep -Seconds 2
-          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
-          Start-Sleep -Seconds 3
+          $un = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
+          if (-not $un.WaitForExit(300000)) { throw "the uninstaller didn't finish in 5 minutes" }
+          Start-Sleep -Seconds 8              # the uninstaller hands off to a temporary copy that finishes the job
           if (Test-Path "$dir\V4CMovieMaster.exe") { throw "uninstall left the app behind" }
           if (Test-Path $lnk) { throw "uninstall left the Start menu shortcut" }
           Write-Host "Installer OK"
