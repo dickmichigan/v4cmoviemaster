@@ -54,7 +54,9 @@ run **`V4CMovieMaster.exe`**. ffmpeg comes bundled, so there's nothing else to i
 ### 2. Add your accounts
 
 Open the **Settings** tab, next to *Encode* and *Library* (or click any of the status pills along
-the top: each one jumps straight to its section). **Save settings** and **Discard changes** sit at
+the top: each one jumps straight to its section). Its sections are in two groups: the app's own
+(*General*, *Encoding presets*, *Theme*) on the left, and the tools and services (*FFmpeg*,
+*Subtitle OCR*, *OpenSubtitles*, *OMDb*, *Bunny.net*, in the same order as the pills) on the right. **Save settings** and **Discard changes** sit at
 the bottom of the page, and if you switch tabs or close the app with unsaved changes you're asked
 whether to keep them.
 Green pills are ready; orange and red ones still need something.
@@ -185,9 +187,9 @@ never touches them.
 1. Install **Python 3.10+** from python.org (tick "Add python.exe to PATH").
 2. Double-click **`run.bat`**. The first run creates a virtual environment and installs dependencies.
 3. If ffmpeg isn't found, the app offers to **download it for you** (about 90 MB, installed to
-   `%LOCALAPPDATA%\V4CMovieMaster\ffmpeg`). You can also do this any time from *Settings → General →
+   `%LOCALAPPDATA%\V4CMovieMaster\ffmpeg`). You can also do this any time from *Settings → FFmpeg →
    Download / update ffmpeg*.
-4. *(For picture subtitles)* Click **Install OCR** in the top bar, or *Settings → General → Install /
+4. *(For picture subtitles)* Click **Install OCR** in the top bar, or *Settings → Subtitle OCR → Install /
    update Tesseract*. The app downloads the UB-Mannheim build of **Tesseract OCR** and *unpacks* it
    (the installer is never run, so there's no setup wizard and no admin prompt) into
    `%LOCALAPPDATA%\V4CMovieMaster\tesseract`, using your 7-Zip or a private copy fetched from 7-Zip's
@@ -273,7 +275,9 @@ files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per ta
 
 | Tab | What to fill in |
 |---|---|
-| **General** | ffmpeg/ffprobe paths (blank = auto-detect), local output folder, default name length (*Shorten file names*), auto-start, subtitle options |
+| **General** | Local output folder, default name length (*Shorten file names*), auto-start, deleting local files after upload, which subtitles to convert, preferred audio language |
+| **FFmpeg** | ffmpeg/ffprobe paths (blank = auto-detect), *Check tools*, *Download / update ffmpeg* |
+| **Subtitle OCR** | OCR on/off for picture subtitles, Tesseract path, *Install / update Tesseract*, *Add OCR languages…* |
 | **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. New movies use the preset you last picked in a movie's preview. |
 | **OMDb** | OMDb API key (free at omdbapi.com). Without one, the title and year come from the file name. |
 | **OpenSubtitles** | API key (opensubtitles.com → profile → API consumers), plus your username and password (optional, but without a login the daily download allowance is tiny). *Download automatically* fetches the best match when a movie has no subtitles at all, in the languages listed (default `eng`). |
@@ -312,7 +316,7 @@ Blu-ray **PGS** and DVD **VobSub** tracks are decoded from the file (MKV, M2TS, 
 batch, which takes about 30–60 seconds for a typical movie. The OCR language comes from the track's
 language tag. A language that isn't installed yet is **downloaded automatically** (about 1-4 MB, from
 the official tessdata_fast set) when a track needs it. You can also add languages up front with
-*Settings → General → Add OCR languages…*. The top bar's **Subtitle OCR** indicator is green when
+*Settings → Subtitle OCR → Add OCR languages…*. The top bar's **Subtitle OCR** indicator is green when
 Tesseract is ready and orange when it's missing. Text subtitles (SRT/ASS) never need it. Subtitles positioned at the top of the screen keep that position in the VTT.
 
 OCR isn't perfect. Expect about 99% character accuracy on Blu-ray subtitles and a little less on
@@ -321,7 +325,7 @@ recordings) aren't supported.
 
 ## Using it
 
-Switch between the pages with **Encode**, **Library** and **Settings** in the top bar. The status pills next to them (ffmpeg, Subtitle OCR, Bunny.net, OMDb, OpenSubtitles) open the matching Settings tab when clicked. The Library button shows
+Switch between the pages with **Encode**, **Library** and **Settings** in the top bar. The status pills next to them (FFmpeg, Subtitle OCR, OpenSubtitles, OMDb, Bunny.net) open the matching Settings section when clicked. The Library button shows
 how many encoded movies are waiting to be uploaded.
 
 ### Encode

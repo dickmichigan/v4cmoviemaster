@@ -10,7 +10,7 @@ from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox,
-    QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget, QScrollArea, QFrame,
+    QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget, QScrollArea, QFrame, QButtonGroup,
 )
 
 from . import bitmap_subs as bs
@@ -193,10 +193,39 @@ class SettingsPage(QWidget):
         tabs.setObjectName("Cards")
         from .theme_tab import ThemeTab
         self.theme_tab = ThemeTab(self.s)
-        for widget, name in ((self._general_tab(), "General"), (self._presets_tab(), "Encoding presets"),
-                             (self._metadata_tab(), "OMDb"), (self._opensubs_tab(), "OpenSubtitles"),
-                             (self._bunny_tab(), "Bunny.net"), (self.theme_tab, "Theme")):
+        # Two groups of sections, pushed to the left and right of the header: the app's own settings,
+        # and the services and tools (in the same order as the status pills in the top bar).
+        left = [(self._general_tab(), "General"), (self._presets_tab(), "Encoding presets"),
+                (self.theme_tab, "Theme")]
+        right = [(self._ffmpeg_tab(), "FFmpeg"), (self._ocr_tab(), "Subtitle OCR"),
+                 (self._opensubs_tab(), "OpenSubtitles"), (self._metadata_tab(), "OMDb"),
+                 (self._bunny_tab(), "Bunny.net")]
+        for widget, name in left + right:
             tabs.addTab(self._scrolling(widget), name)
+        tabs.tabBar().hide()                      # replaced by the split header below
+        self._check_tools()
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(2)
+        self._section_btns: list[QPushButton] = []
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        for i, (_w, name) in enumerate(left + right):
+            if i == len(left):
+                header.addStretch(1)
+            b = QPushButton(name)
+            b.setObjectName("SectionTab")
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            b.clicked.connect(lambda _=False, i=i: tabs.setCurrentIndex(i))
+            group.addButton(b)
+            header.addWidget(b)
+            self._section_btns.append(b)
+        self._section_group = group
+        tabs.currentChanged.connect(lambda i: self._section_btns[i].setChecked(True) if 0 <= i < len(
+            self._section_btns) else None)
+        self._section_btns[0].setChecked(True)
 
         bar = QHBoxLayout()
         bar.setContentsMargins(4, 0, 4, 0)
@@ -217,6 +246,7 @@ class SettingsPage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 12, 0, 12)
         lay.setSpacing(10)
+        lay.addLayout(header)
         lay.addWidget(tabs, 1)
         lay.addLayout(bar)
         self._baseline = self._snapshot()
@@ -279,7 +309,7 @@ class SettingsPage(QWidget):
                 return
 
     # ------------------------------------------------------------------ General
-    def _general_tab(self) -> QWidget:
+    def _ffmpeg_tab(self) -> QWidget:
         w = QWidget()
         f = QFormLayout(w)
         f.setContentsMargins(*TAB_MARGINS)
@@ -300,7 +330,19 @@ class SettingsPage(QWidget):
         get.setToolTip("Downloads the latest ffmpeg + ffprobe build for this app (~90 MB)")
         get.clicked.connect(self._download_ffmpeg)
         f.addRow("", get)
+        note = QLabel("ffmpeg does the encoding and ffprobe reads the source files. Leave the paths empty to use "
+                      "the copy downloaded from inside the app, then one in ffmpeg\\bin next to the app, then PATH. "
+                      "A path here overrides them all.")
+        note.setWordWrap(True)
+        note.setObjectName("Faint")
+        f.addRow("", note)
+        return w
 
+    def _general_tab(self) -> QWidget:
+        w = QWidget()
+        f = QFormLayout(w)
+        f.setContentsMargins(*TAB_MARGINS)
+        f.setVerticalSpacing(10)
         self.output_dir = QLineEdit(self.s.get("output_dir", ""))
         f.addRow("Local output folder:", _browse_row(self.output_dir, self._pick_dir))
         self.max_name = QSpinBox()
@@ -323,6 +365,18 @@ class SettingsPage(QWidget):
         self.sidecar_subs = QCheckBox("Also convert subtitle files next to the movie (Movie.en.srt, Movie.sup, …)")
         self.sidecar_subs.setChecked(self.s.get("include_sidecar_subtitles", True))
         f.addRow("", self.sidecar_subs)
+
+        f.addRow(_section_label("AUDIO"))
+        self.audio_lang = QLineEdit(self.s.get("preferred_audio_language", ""))
+        self.audio_lang.setPlaceholderText("e.g. eng. Empty = the file's default audio track")
+        f.addRow("Preferred audio language:", self.audio_lang)
+        return w
+
+    def _ocr_tab(self) -> QWidget:
+        w = QWidget()
+        f = QFormLayout(w)
+        f.setContentsMargins(*TAB_MARGINS)
+        f.setVerticalSpacing(10)
         self.ocr_subs = QCheckBox("OCR picture subtitles (Blu-ray PGS / .sup, DVD VobSub / .idx+.sub) into .vtt")
         self.ocr_subs.setChecked(self.s.get("ocr_picture_subtitles", True))
         f.addRow("", self.ocr_subs)
@@ -345,12 +399,15 @@ class SettingsPage(QWidget):
         ocr_btns.addWidget(get_ocr, 1)
         ocr_btns.addWidget(add_lang, 1)
         f.addRow("", ocr_btns)
-
-        f.addRow(_section_label("AUDIO"))
-        self.audio_lang = QLineEdit(self.s.get("preferred_audio_language", ""))
-        self.audio_lang.setPlaceholderText("e.g. eng. Empty = the file's default audio track")
-        f.addRow("Preferred audio language:", self.audio_lang)
-        self._check_tools()
+        check = QPushButton("Check again")
+        check.clicked.connect(self._check_tools)
+        f.addRow("", check)
+        note = QLabel("Tesseract reads Blu-ray and DVD picture subtitles. It's set up by unpacking it into the app's "
+                      "folder (no installer, no admin prompt), and a language a track needs is downloaded "
+                      "automatically. Text subtitles (SRT, ASS) never need it.")
+        note.setWordWrap(True)
+        note.setObjectName("Faint")
+        f.addRow("", note)
         return w
 
     def _pick_file(self, edit: QLineEdit, flt: str):
@@ -395,14 +452,15 @@ class SettingsPage(QWidget):
             self.output_dir.setText(path)
 
     def _check_tools(self):
-        a = ff.find_tool("ffmpeg", self.ffmpeg.text().strip())
-        b = ff.find_tool("ffprobe", self.ffprobe.text().strip())
         ok = f"<span style='color:{theme.PILLS['copy'][0]}'>✔ {{}}</span>"
         bad = f"<span style='color:{theme.DANGER_TEXT}'>✘ {{}} not found</span>"
-        self.tool_status.setText("<br>".join([
-            ok.format(a) if a else bad.format("ffmpeg"),
-            ok.format(b) if b else bad.format("ffprobe"),
-        ]))
+        if hasattr(self, "tool_status"):
+            a = ff.find_tool("ffmpeg", self.ffmpeg.text().strip())
+            b = ff.find_tool("ffprobe", self.ffprobe.text().strip())
+            self.tool_status.setText("<br>".join([
+                ok.format(a) if a else bad.format("ffmpeg"),
+                ok.format(b) if b else bad.format("ffprobe"),
+            ]))
         if hasattr(self, "tess_status"):
             t = bs.find_tesseract(self.tesseract.text().strip())
             if t:

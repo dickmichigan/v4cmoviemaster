@@ -493,7 +493,7 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
                                                f"for {lang_name}"))
                     else:
                         warnings.append((WARN, f"OCR language '{lang}' not installed. {lang_name} will be read "
-                                               f"as English (Settings → General → Add OCR languages)"))
+                                               f"as English (Settings → Subtitle OCR → Add OCR languages)"))
         else:
             sp.pills.append(PillSpec(INFO, f"{fmt} → VTT"))
         sp.pills.append(PillSpec(NEUTRAL, where, tip=str(st.get("path", ""))))

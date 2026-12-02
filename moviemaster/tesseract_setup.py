@@ -78,7 +78,7 @@ def download_language(tesseract: str, lang: str, log: Callable[[str], None] = pr
         raise SetupError("Couldn't find Tesseract's tessdata folder.")
     if not os.access(d, os.W_OK):
         raise SetupError(f"Tesseract's language folder isn't writable ({d}). Install Tesseract from this app "
-                         f"(Settings → General) or run as administrator.")
+                         f"(Settings → Subtitle OCR) or run as administrator.")
     target = d / f"{lang}.traineddata"
     tmp = d / f"{lang}.traineddata.part"
     try:

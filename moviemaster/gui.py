@@ -1113,8 +1113,8 @@ class MainWindow(QMainWindow):
         _clear_layout(self.tool_pills_lay)
         s = self.settings
         ok_ff = ff.find_tool("ffmpeg", s.get("ffmpeg_path", "")) and ff.find_tool("ffprobe", s.get("ffprobe_path", ""))
-        self.tool_pills_lay.addWidget(self._tool_pill("ffmpeg", "copy" if ok_ff else "error",
-                                                      ok_ff or "ffmpeg not found", "General"))
+        self.tool_pills_lay.addWidget(self._tool_pill("FFmpeg", "copy" if ok_ff else "error",
+                                                      ok_ff or "ffmpeg not found", "FFmpeg"))
         if not ok_ff:
             get = QPushButton("Download ffmpeg")
             get.setObjectName("Primary")
@@ -1128,7 +1128,7 @@ class MainWindow(QMainWindow):
             f"Tesseract OCR found ({ocr}): picture-based subtitles (Blu-ray PGS, DVD VobSub) can be "
             f"turned into text .vtt files" if ocr else
             "Tesseract OCR not found: picture-based subtitles (Blu-ray PGS, DVD VobSub) will be skipped. "
-            "Text subtitles still work. Click Install OCR to set it up.", "General"))
+            "Text subtitles still work. Click Install OCR to set it up.", "Subtitle OCR"))
         if not ocr:
             get = QPushButton("Install OCR")
             get.setFixedHeight(22)
@@ -1136,19 +1136,19 @@ class MainWindow(QMainWindow):
             get.setToolTip("Download and set up Tesseract OCR for picture-based subtitles (~50 MB)")
             get.clicked.connect(self.install_ocr)
             self.tool_pills_lay.addWidget(get)
-        bunny = all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname"))
-        self.tool_pills_lay.addWidget(self._tool_pill("Bunny.net", "copy" if bunny else "error",
-                                                      s.get("bunny_cdn_hostname") or "Not configured", "Bunny.net"))
-        key = s.get("omdb_api_key", "").strip()
-        self.tool_pills_lay.addWidget(self._tool_pill("OMDb", "copy" if key else "warn",
-                                                      "Movie metadata from OMDb (IMDb data)" if key else
-                                                      "No OMDb API key: titles come from file names", "OMDb"))
         os_ok = bool(s.get("opensubtitles_api_key", "").strip())
         self.tool_pills_lay.addWidget(self._tool_pill("OpenSubtitles", "copy" if os_ok else "warn",
                                                       ("Missing subtitles are downloaded from OpenSubtitles"
                                                        if s.get("opensubtitles_auto", True) else
                                                        "OpenSubtitles ready: + Add subtitle stream → Download")
                                                       if os_ok else "No OpenSubtitles API key", "OpenSubtitles"))
+        key = s.get("omdb_api_key", "").strip()
+        self.tool_pills_lay.addWidget(self._tool_pill("OMDb", "copy" if key else "warn",
+                                                      "Movie metadata from OMDb (IMDb data)" if key else
+                                                      "No OMDb API key: titles come from file names", "OMDb"))
+        bunny = all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname"))
+        self.tool_pills_lay.addWidget(self._tool_pill("Bunny.net", "copy" if bunny else "error",
+                                                      s.get("bunny_cdn_hostname") or "Not configured", "Bunny.net"))
         # The pills never get squeezed: the preset drop-down gives up width instead.
         self.tool_pills.setMinimumWidth(self.tool_pills_lay.sizeHint().width())
 

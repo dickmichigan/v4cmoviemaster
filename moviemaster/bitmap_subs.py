@@ -103,7 +103,7 @@ def resolve_language(tesseract: str, lang: str, log=None) -> tuple[str, Optional
             return want, None
     if "eng" in available:
         return "eng", (f"Tesseract language data '{want}' isn't installed and couldn't be downloaded; reading "
-                       f"this track with English. Add it in Settings → General → Add OCR languages.")
+                       f"this track with English. Add it in Settings → Subtitle OCR → Add OCR languages.")
     raise OcrError("Tesseract has no language data installed.")
 
 

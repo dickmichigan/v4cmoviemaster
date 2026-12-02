@@ -314,6 +314,11 @@ QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 6px 16px; marg
                border: 1px solid transparent; border-radius: {RADIUS}px; }}
 QTabBar::tab:selected {{ color: {ACCENT_HI}; background: {CARD}; border-color: {TAB_BORDER}; }}
 QTabBar::tab:hover:!selected {{ color: {TEXT}; background: {INPUT}; }}
+/* Settings: section buttons in two groups (left / right), drawn like the tabs above. */
+QPushButton#SectionTab {{ background: transparent; color: {MUTED}; padding: 6px 16px; margin: 6px 2px 6px 0;
+                          border: 1px solid transparent; border-radius: {RADIUS}px; font-weight: 400; }}
+QPushButton#SectionTab:hover:!checked {{ color: {TEXT}; background: {INPUT}; }}
+QPushButton#SectionTab:checked {{ color: {ACCENT_HI}; background: {CARD}; border-color: {TAB_BORDER}; }}
 QGroupBox {{ border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CARD}px; margin-top: 16px; padding-top: 8px; background: {CARD}; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {MUTED}; }}
 QSplitter::handle {{ background: transparent; }}
