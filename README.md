@@ -238,7 +238,8 @@ You can also drag movie files onto the `.exe` icon to queue them.
   are the same, only the colour changes. The task-state colours are shared by every scheme:
   in progress is caramel orange-yellow (running cards, progress bars, throbbers, the tab badges),
   finished is green and failed is red.
-* **Every colour is editable**, grouped as backgrounds, inputs and lines, text, accent, buttons,
+* **Every colour is editable**, grouped as backgrounds, inputs and lines, text, accent (including
+  *Encode pills*, the near-neutral colour of pills like "1080p 3200k", with a hint of the accent), buttons,
   and the three task states (*In progress*, *Finished*, *Failed*), which each have their own
   **↺ Reset** back to the default colours. Click a swatch to pick a colour or type a hex value. The preview on the right
   updates as you go.

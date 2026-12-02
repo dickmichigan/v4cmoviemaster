@@ -278,7 +278,8 @@ class ThemeTab(QWidget):
             if w:
                 w.deleteLater()
         ar, ag, ab = theme._rgb(p["accent"])
-        for text, fg, rgb in (("1080p 3200k", theme.PILLS["encode"][0], theme.PILLS["encode"][1]),
+        enc_fg, enc_rgb = theme.encode_pill_colours(p)
+        for text, fg, rgb in (("1080p 3200k", enc_fg, enc_rgb),
                               ("2 subs", theme.PILLS["sub"][0], theme.PILLS["sub"][1]),
                               ("tt0056923", theme.mix(p["accent_hi"], p["text"], 0.15), (ar, ag, ab))):
             r, g, b = rgb

@@ -15,7 +15,8 @@ import colorsys
 
 from .theme import COFFEE_PALETTE, PALETTE_KEYS
 
-ACCENT_KEYS = {"accent", "accent_hi", "accent_dim", "accent_text", "select", "select_border", "tab_border"}
+ACCENT_KEYS = {"accent", "accent_hi", "accent_dim", "accent_text", "select", "select_border", "tab_border",
+               "encode_pill"}
 FIXED_KEYS = {"running", "running_card", "done", "done_card", "failed", "failed_card", "danger_text"}
 DEFAULT_NAME = "Midnight"     # the app's default scheme
 BASE_NAME = "Coffee"          # the scheme the others are derived from

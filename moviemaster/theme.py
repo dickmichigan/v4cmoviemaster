@@ -47,6 +47,7 @@ COFFEE_PALETTE = {
     "select": "#3b2d23",
     "select_border": "#7d5c43",
     "tab_border": "#4d3d31",
+    "encode_pill": "#e3d3c5",          # what gets encoded (1080p 3200k, ...): neutral, a hint of accent
     # buttons
     "button": "#2e2c2b",
     "button_hover": "#3a3633",
@@ -73,7 +74,8 @@ PALETTE_GROUPS = [
     ("Text", [("text", "Text"), ("muted", "Muted text"), ("faint", "Faint text")]),
     ("Accent", [("accent", "Accent"), ("accent_hi", "Accent (bright)"), ("accent_dim", "Accent (dim)"),
                 ("accent_text", "Text on accent"), ("select", "Selection"),
-                ("select_border", "Selection outline"), ("tab_border", "Selected tab outline")]),
+                ("select_border", "Selection outline"), ("tab_border", "Selected tab outline"),
+                ("encode_pill", "Encode pills")]),
     ("Buttons", [("button", "Button"), ("button_hover", "Button (hover)"), ("button_pressed", "Button (pressed)"),
                  ("button_border", "Button outline"), ("button_border_hover", "Button outline (hover)")]),
     ("In progress", [("running", "Progress colour"), ("running_card", "Card")]),
@@ -191,14 +193,20 @@ def set_palette(pal: dict | None = None) -> dict:
     g["LIST_BORDER"], g["LIST_BORDER_HI"] = grey(p["card_border"]), grey(p["card_border_hi"])
     PILLS["accent"] = (mix(p["accent_hi"], p["text"], 0.15), _rgb(p["accent"]))
     PILLS["neutral"] = (mix(p["text"], p["muted"], 0.4), _rgb(mix(p["text"], p["muted"], 0.55)))
-    # what gets encoded (1080p 3200k, H.264 x264 2-pass, ...): neutral too, a shade brighter than
-    # plain info so it still reads as its own group, but no colour of its own
-    PILLS["encode"] = (mix(p["text"], p["muted"], 0.15), _rgb(mix(p["text"], p["muted"], 0.25)))
+    # what gets encoded (1080p 3200k, H.264 x264 2-pass, ...): Settings → Theme → Encode pills, a
+    # near-neutral grey with a hint of the accent
+    PILLS["encode"] = encode_pill_colours(p)
     GO.update(go_colors(p))
     return p
 
 
 GO: dict[str, str] = {}
+
+
+def encode_pill_colours(p: dict) -> tuple[str, tuple[int, int, int]]:
+    """(text colour, outline/fill rgb) of the "encode" pills for palette ``p``."""
+    c = p.get("encode_pill") or mix(p["text"], p["muted"], 0.15)
+    return c, _rgb(mix(c, p["muted"], 0.15))
 
 
 def section_state_qss() -> str:
@@ -1023,7 +1031,9 @@ def install_card_list(lst, spacing: int = 10):
                 w.set_selected(lst.item(i).isSelected())
     lst.itemSelectionChanged.connect(sync)
     lst._sync_cards = sync          # call after adding rows that start selected
-    lst._fade = BottomFade(lst, height=18, strength=0.6)   # like the preview's, smaller and subtler
+    # like the preview's fade, but short and subtle, at both ends (only where there's more to scroll to)
+    lst._fade = BottomFade(lst, height=12, strength=0.6)
+    lst._fade_top = BottomFade(lst, height=12, strength=0.6, top=True)
 
     # Qt leaves the item spacing above the first card and below the last. When the list scrolls,
     # trim that from both ends of the scroll range, so scrolled all the way up (or down) the first
@@ -1116,15 +1126,51 @@ class ProgressBubble(QWidget):
         return self.bar.segment_progress()
 
 
+class _PulsePainter(QObject):
+    """Paints a pulse's glow onto its card, between the card's own background and its contents:
+    the card isn't restyled, so its layout and text don't move or re-render while it pulses."""
+
+    def __init__(self, widget: QWidget, rgb):
+        super().__init__(widget)
+        self.w, self.rgb, self.a = widget, rgb, 0.0
+        widget.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        if obj is self.w and ev.type() == QEvent.Type.Paint and self.a > 0.0:
+            type(obj).paintEvent(obj, ev)                   # the card as usual
+            r, g, b = self.rgb
+            p = QPainter(obj)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            rect = QRectF(obj.rect()).adjusted(1, 1, -1, -1)
+            p.setPen(QPen(QColor(r, g, b, round(255 * (0.25 + 0.75 * self.a))), 2))
+            p.setBrush(QColor(r, g, b, round(255 * 0.13 * self.a)))
+            p.drawRoundedRect(rect, RADIUS_CARD, RADIUS_CARD)
+            p.end()
+            return True                                     # children paint on top afterwards
+        return False
+
+    def done(self):
+        self.a = 0.0
+        try:
+            self.w.removeEventFilter(self)
+            self.w.update()
+        except RuntimeError:
+            pass
+        self.deleteLater()
+
+
 def pulse(widget: QWidget, rgb=(240, 140, 60), times: int = 3, ms: int = 520):
-    """Draw attention to a card: its outline and background glow ``times`` times, then go back to normal.
-    Works on QFrame cards styled by object name (Card / SubCard)."""
+    """Draw attention to a card: its outline and background glow ``times`` times, then go back to
+    normal. The glow is painted over the card's background (see _PulsePainter), never restyled."""
     from PySide6.QtCore import QVariantAnimation, QEasingCurve
-    name = widget.objectName() or "Card"
-    r, g, b = rgb
+    import math
     old = getattr(widget, "_pulse_anim", None)
     if old is not None:
         old.stop()
+        old_painter = getattr(widget, "_pulse_painter", None)
+        if old_painter is not None:
+            old_painter.done()
+    painter = _PulsePainter(widget, rgb)
     anim = QVariantAnimation(widget)
     anim.setStartValue(0.0)
     anim.setEndValue(float(times))
@@ -1132,15 +1178,12 @@ def pulse(widget: QWidget, rgb=(240, 140, 60), times: int = 3, ms: int = 520):
     anim.setEasingCurve(QEasingCurve.Type.Linear)
 
     def step(v):
-        import math
-        a = abs(math.sin(math.pi * float(v)))          # 0 -> 1 -> 0 for each pulse
-        widget.setStyleSheet(
-            f"QFrame#{name} {{ background: rgba({r},{g},{b},{0.06 + 0.12 * a:.3f}); "
-            f"border: 2px solid rgba({r},{g},{b},{0.25 + 0.75 * a:.3f}); border-radius: {RADIUS_CARD}px; }}")
+        painter.a = abs(math.sin(math.pi * float(v)))      # 0 -> 1 -> 0 for each pulse
+        widget.update()
 
     anim.valueChanged.connect(step)
-    anim.finished.connect(lambda: widget.setStyleSheet(""))
-    widget._pulse_anim = anim
+    anim.finished.connect(painter.done)
+    widget._pulse_anim, widget._pulse_painter = anim, painter
     anim.start()
 
 
@@ -1484,10 +1527,10 @@ class BottomFade(QWidget):
     opaque it gets at the very edge; ``suppress(ms)`` hides it for a while (e.g. while a card that was
     just scrolled into view is highlighted)."""
 
-    def __init__(self, scroll, color: str = BG, height: int = 30, strength: float = 1.0):
+    def __init__(self, scroll, color: str = BG, height: int = 30, strength: float = 1.0, top: bool = False):
         vp = scroll.viewport()
         super().__init__(vp)
-        self._scroll, self._color, self._strength = scroll, QColor(color), strength
+        self._scroll, self._color, self._strength, self._top = scroll, QColor(color), strength, top
         self._suppressed = False
         self._suppress_timer = QTimer(self)
         self._suppress_timer.setSingleShot(True)
@@ -1508,9 +1551,10 @@ class BottomFade(QWidget):
 
     def _sync(self, *_):
         vp = self._scroll.viewport()
-        self.setGeometry(0, vp.height() - self.height(), vp.width(), self.height())
+        self.setGeometry(0, 0 if self._top else vp.height() - self.height(), vp.width(), self.height())
         sb = self._scroll.verticalScrollBar()
-        self.setVisible(not self._suppressed and sb.maximum() > sb.minimum() and sb.value() < sb.maximum())
+        more = sb.value() > sb.minimum() if self._top else sb.value() < sb.maximum()   # content beyond this edge
+        self.setVisible(not self._suppressed and sb.maximum() > sb.minimum() and more)
         self.raise_()
 
     def suppress(self, ms: int):
@@ -1529,8 +1573,8 @@ class BottomFade(QWidget):
         clear.setAlpha(0)
         edge = QColor(self._color)
         edge.setAlphaF(self._strength)
-        g.setColorAt(0.0, clear)
-        g.setColorAt(1.0, edge)
+        g.setColorAt(0.0, edge if self._top else clear)
+        g.setColorAt(1.0, clear if self._top else edge)
         p.fillRect(self.rect(), g)
 
 
