@@ -2,6 +2,11 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.1.1 (2026-12-02)
+
+- New built-in theme: **Twilight**, Midnight with a gentle lavender lean (violet-navy greys and a
+  periwinkle accent). Settings → Theme.
+
 ## 1.1.0 (2026-12-02)
 
 - New **Updates** tab in Settings: this changelog, and a button that checks for a new version and

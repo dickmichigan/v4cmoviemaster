@@ -71,14 +71,16 @@ def derive(name: str, surface_shift: float, surface_sat: float, accent_shift: fl
 # Coffee's surfaces and caramel accent sit around 25–30°.
 _RECIPES = {
     "Midnight": (190, 1.25, 175, 1.0),      # navy greys, sky-blue accent
+    "Twilight": (212, 1.2, 198, 1.0),       # Midnight leaning lavender: violet-navy greys, periwinkle accent
     "Forest": (110, 0.9, 15, 1.05),         # green greys, golden accent
     "Plum": (265, 1.0, 305, 0.95),          # aubergine greys, rose accent
     "Slate": (180, 0.35, 150, 0.9),         # near-neutral cool greys, teal accent
 }
 
-BUILTIN: dict[str, dict] = {n: derive(n, *r) for n, r in _RECIPES.items() if n == DEFAULT_NAME}
+_FIRST = (DEFAULT_NAME, "Twilight")          # listed first: the default and its lavender twin
+BUILTIN: dict[str, dict] = {n: derive(n, *_RECIPES[n]) for n in _FIRST}
 BUILTIN[BASE_NAME] = dict(COFFEE_PALETTE)
-BUILTIN.update({n: derive(n, *r) for n, r in _RECIPES.items() if n != DEFAULT_NAME})
+BUILTIN.update({n: derive(n, *r) for n, r in _RECIPES.items() if n not in _FIRST})
 
 
 def matching(palette: dict) -> str | None:

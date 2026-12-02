@@ -258,8 +258,8 @@ You can also drag movie files onto the `.exe` icon to queue them.
   <img src="docs/screenshots/theme_tab.png" width="900" alt="Settings, Theme tab: presets, UI scale, colour fields and a live preview">
 </p>
 
-* **Presets.** Five built-in schemes: **Midnight** (the default), **Coffee**, **Forest**, **Plum** and
-  **Slate**. They're all made from Coffee by changing each colour's hue and saturation while keeping its
+* **Presets.** Six built-in schemes: **Midnight** (the default), **Twilight** (Midnight leaning
+  slightly lavender), **Coffee**, **Forest**, **Plum** and **Slate**. They're all made from Coffee by changing each colour's hue and saturation while keeping its
   exact *luminance* (perceived brightness), so every light/dark relationship and all the contrast
   are the same, only the colour changes. The task-state colours are shared by every scheme:
   in progress is caramel orange-yellow (running cards, progress bars, throbbers, the tab badges),
@@ -283,7 +283,7 @@ You can also drag movie files onto the `.exe` icon to queue them.
   a restart, which the app offers to do for you.
 
 <p align="center">
-  <img src="docs/screenshots/themes.png" width="900" alt="The five built-in schemes: Coffee, Midnight, Forest, Plum and Slate">
+  <img src="docs/screenshots/themes.png" width="900" alt="The six built-in schemes: Midnight, Twilight, Coffee, Forest, Plum and Slate">
 </p>
 
 ## Saved logins (presets)
