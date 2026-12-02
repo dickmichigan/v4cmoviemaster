@@ -1994,3 +1994,95 @@ class ReorderList(QListWidget):
         from PySide6.QtCore import QModelIndex
         if 0 <= src < self.count() and dest not in (src, src + 1):
             self.model().moveRows(QModelIndex(), src, 1, QModelIndex(), max(0, min(dest, self.count())))
+
+
+class RobertBackground(QWidget):
+    """The optional "Robert" backdrop (Settings → Theme): a newsprint-halftone negative of the app
+    icon (assets/robert_bg.png, made by tools/make_robert_background.py), drawn over the whole window
+    at 10 % opacity with the Screen blend mode, tinted with the theme's accent. Screen only ever
+    lightens, and black does nothing, so the dots show on every panel and card in the theme's own
+    colour while every control stays readable. Mouse clicks pass straight through.
+
+    It fills the window's height and its centre sits on the right-hand rule-of-thirds line."""
+    OPACITY = 0.10
+    X_ANCHOR = 2 / 3
+
+    def __init__(self, host: QWidget):
+        super().__init__(host)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._src = None              # the greyscale halftone (QImage)
+        self._scaled = None           # (height, tint) -> tinted QPixmap at window height
+        self._key = None
+        host.installEventFilter(self)
+        self.setGeometry(host.rect())
+        self.raise_()
+
+    @staticmethod
+    def image_path():
+        from .icon import assets_dir
+        return assets_dir() / "robert_bg.png"
+
+    def _source(self):
+        if self._src is None:
+            from PySide6.QtGui import QImage
+            img = QImage(str(self.image_path()))
+            self._src = img.convertToFormat(QImage.Format.Format_RGB32) if not img.isNull() else img
+        return self._src
+
+    def tint(self) -> str:
+        return mix(ACCENT_HI, TEXT, 0.25)
+
+    def _pixmap(self):
+        from PySide6.QtGui import QImage, QPixmap
+        src = self._source()
+        h = self.height()
+        if src.isNull() or h <= 0:
+            return None
+        key = (h, self.tint(), self.devicePixelRatioF())
+        if key != self._key:
+            dpr = key[2]
+            img = src.scaledToHeight(max(1, round(h * dpr)), Qt.TransformationMode.SmoothTransformation)
+            tinted = QImage(img.size(), QImage.Format.Format_RGB32)
+            tinted.fill(QColor(key[1]))
+            p = QPainter(tinted)
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Multiply)   # tint × dots
+            p.drawImage(0, 0, img)
+            p.end()
+            pm = QPixmap.fromImage(tinted)
+            pm.setDevicePixelRatio(dpr)
+            self._scaled, self._key = pm, key
+        return self._scaled
+
+    def restyle(self):
+        """The theme changed: re-tint."""
+        self._key = None
+        self.update()
+
+    def eventFilter(self, obj, ev):
+        et = ev.type()
+        if et == QEvent.Type.Resize:
+            self.setGeometry(obj.rect())
+        elif et == QEvent.Type.ChildAdded and ev.child() is not self:
+            QTimer.singleShot(0, self._to_top)      # stay above anything added later
+        return False
+
+    def _to_top(self):
+        try:
+            self.raise_()
+        except RuntimeError:
+            pass
+
+    def paintEvent(self, e):
+        pm = self._pixmap()
+        if pm is None:
+            return
+        w = pm.width() / pm.devicePixelRatio()
+        x = round(self.width() * self.X_ANCHOR - w / 2)
+        p = QPainter(self)
+        p.setClipRegion(e.region())
+        p.setOpacity(self.OPACITY)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
+        p.drawPixmap(x, 0, pm)
+        p.end()

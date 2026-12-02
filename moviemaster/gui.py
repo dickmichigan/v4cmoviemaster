@@ -692,6 +692,9 @@ class MainWindow(QMainWindow):
 
         central = QWidget()
         self.setCentralWidget(central)
+        self._central = central
+        self.robert = None                        # Settings → Theme → Robert background
+        self._update_robert()
         root = QVBoxLayout(central)
         root.setContentsMargins(12, 12, 12, 0)      # the top bar floats as its own card
         root.setSpacing(0)
@@ -1148,6 +1151,19 @@ class MainWindow(QMainWindow):
                  clickable=True, shield=shield)
         p.clicked.connect(lambda tab=tab: QTimer.singleShot(0, lambda: self.open_settings(tab)))
         return p
+
+    def _update_robert(self):
+        """Show or hide the Robert background (Settings → Theme)."""
+        on = bool(self.settings.get("robert_background", True))
+        if on and self.robert is None:
+            if not theme.RobertBackground.image_path().exists():
+                return
+            self.robert = theme.RobertBackground(self._central)
+            self.robert.show()
+        elif not on and self.robert is not None:
+            self.robert.hide()
+            self.robert.deleteLater()
+            self.robert = None
 
     def _bunny_admin_state(self) -> str | None:
         """Is the Bunny.net account (admin) API key accepted? Answered from this session's cache;
@@ -1825,6 +1841,7 @@ class MainWindow(QMainWindow):
             old_look = (theme.full_palette(self.settings.get("theme_palette")), self.settings.get("ui_scale") or 1.0)
             self.settings = copy.deepcopy(new)
             new_look = (theme.full_palette(self.settings.get("theme_palette")), self.settings.get("ui_scale") or 1.0)
+            self._update_robert()
             if new_look != old_look:
                 QTimer.singleShot(0, lambda: self._look_changed(old_look, new_look))
             save_settings(self.settings)
@@ -1856,6 +1873,8 @@ class MainWindow(QMainWindow):
         if colours:
             theme.apply(QApplication.instance(), self.settings.get("theme_palette") or {})
             self.overlay.restyle()
+            if self.robert is not None:
+                self.robert.restyle()
             theme.go_icons(self.encode_btn, theme.play_icon, soft=True)
             theme.go_icons(self.start_btn, theme.queue_icon, soft=False)
             theme.go_icons(self.library.upload_btn, theme.play_icon, soft=True)

@@ -107,6 +107,10 @@ class ThemeTab(QWidget):
         scale_row.addWidget(self.scale)
         scale_row.addWidget(_label("Makes everything bigger or smaller. Applies after a restart.", "Faint"), 1)
         left.addLayout(scale_row)
+        self.robert = QCheckBox("Robert background")
+        self.robert.setToolTip("A faint newsprint picture of Robert behind the whole app, in the theme's colour")
+        self.robert.setChecked(bool(settings.get("robert_background", True)))
+        left.addWidget(self.robert)
 
         grid_host = QWidget()
         grid_host.setObjectName("Hinted")
@@ -420,4 +424,5 @@ class ThemeTab(QWidget):
     def settings_values(self) -> dict:
         default = theme.DEFAULT_PALETTE
         return {"theme_palette": {k: v for k, v in self.pal.items() if v != default[k]},
-                "theme_name": self.name or "Custom", "ui_scale": float(self.scale.currentData())}
+                "theme_name": self.name or "Custom", "ui_scale": float(self.scale.currentData()),
+                "robert_background": self.robert.isChecked()}

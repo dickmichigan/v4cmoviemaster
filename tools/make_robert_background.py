@@ -1,0 +1,67 @@
+"""Builds moviemaster/assets/robert_bg.png, the app's optional "Robert" background, from the app
+icon (moviemaster/assets/icon.png). Run it again after changing the icon:
+
+    python tools/make_robert_background.py
+
+Steps: standard Lanczos scaling (no AI upscaling) to 1440 px tall -> negative -> black and white ->
+posterized -> film grain -> a 45-degree newsprint halftone dot screen -> a little speckle. The
+result is greyscale: black means "no effect" and the white dots are what the app blends over the
+window (tinted with the theme's colours; see theme.RobertBackground). Needs Pillow and numpy (both
+only for this script, not for the app).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageFilter, ImageOps
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "moviemaster" / "assets" / "icon.png"
+DST = ROOT / "moviemaster" / "assets" / "robert_bg.png"
+
+HEIGHT = 1440          # "1440p"
+LEVELS = 5             # posterize bands
+CELL = 7.0             # halftone cell size in px (at 1440p)
+ANGLE = 45.0           # classic newsprint screen angle
+GRAIN = 0.10           # film grain before screening (0..1 of full range)
+SPECKLE = 0.012        # stray ink specks after screening (share of pixels)
+SEED = 1440            # fixed: the same output every time
+
+
+def build(src: Path = SRC, dst: Path = DST) -> Path:
+    rng = np.random.default_rng(SEED)
+    im = Image.open(src).convert("RGBA")
+    w = round(im.width * HEIGHT / im.height)
+    im = im.resize((w, HEIGHT), Image.Resampling.LANCZOS)            # standard scaling
+
+    alpha = np.asarray(im.getchannel("A"), dtype=np.float32) / 255.0
+    rgb = ImageOps.invert(im.convert("RGB"))                           # negative
+    grey = ImageOps.autocontrast(rgb.convert("L"), cutoff=1)            # black and white
+    grey = grey.filter(ImageFilter.GaussianBlur(1.2))
+    g = np.asarray(grey, dtype=np.float32) / 255.0
+
+    g = np.round(g * (LEVELS - 1)) / (LEVELS - 1)                       # posterize
+    g = np.clip(g + rng.normal(0.0, GRAIN, g.shape), 0.0, 1.0)          # grain
+
+    # halftone: a dot per cell of a 45-degree grid, its area proportional to the brightness
+    yy, xx = np.mgrid[0:g.shape[0], 0:g.shape[1]].astype(np.float32)
+    a = np.deg2rad(ANGLE)
+    u = (xx * np.cos(a) + yy * np.sin(a)) / CELL
+    v = (-xx * np.sin(a) + yy * np.cos(a)) / CELL
+    du, dv = u - np.floor(u) - 0.5, v - np.floor(v) - 0.5
+    dist = np.sqrt(du * du + dv * dv)                                   # 0 at the cell centre
+    radius = np.sqrt(np.clip(g, 0.0, 1.0) / np.pi) * 1.05                # dot area = brightness
+    ink = np.clip((radius - dist) * CELL * 1.6 + 0.5, 0.0, 1.0)         # soft-edged (antialiased) dots
+
+    speck = rng.random(g.shape) < SPECKLE                               # paper fibres / dust
+    ink = np.where(speck, 1.0 - ink * 0.6, ink)
+    out = (ink * alpha * 255.0).round().astype(np.uint8)                # nothing outside the figure
+    Image.fromarray(out, "L").save(dst, optimize=True)
+    return dst
+
+
+if __name__ == "__main__":
+    p = build()
+    print(f"wrote {p} ({p.stat().st_size // 1024} KiB)")
