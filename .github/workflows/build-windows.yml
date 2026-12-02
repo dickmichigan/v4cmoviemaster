@@ -95,8 +95,28 @@ jobs:
           if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match the app version $v" }
 
       - name: Release notes from the changelog
-        if: startsWith(github.ref, 'refs/tags/v')
         run: python tools/release_notes.py release_notes.md
+
+      - name: Find this version's release on GitHub
+        id: rel
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = python -c "from moviemaster import __version__; print(__version__)"
+          $tag = "v$v"
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          try {
+            $r = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json" } `
+                 -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag"
+          } catch { $r = $null }
+          if ($r -eq $null) { "exists=false" >> $env:GITHUB_OUTPUT; Write-Host "No release $tag yet"; exit 0 }
+          $hasSetup = @($r.assets | Where-Object { $_.name -like "*-setup.exe" }).Count -gt 0
+          "exists=true" >> $env:GITHUB_OUTPUT
+          "needs_files=$((-not $hasSetup).ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          "empty_body=$(([string]::IsNullOrWhiteSpace($r.body)).ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          Write-Host "Release $tag exists; installer attached: $hasSetup"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -121,12 +141,32 @@ jobs:
             dist/V4CMovieMaster-*-win64.zip
             dist/V4CMovieMaster-*.sha256
 
-      - name: "Attach to release (published on GitHub: keep its title and notes)"
-        if: github.event_name == 'release'
+      # A release made on GitHub's website (this run, or a later push of the same version while it still
+      # has no installer): attach the files, keep its title, fill in the notes only if it has none.
+      - name: "Attach to the release (keep its title; it has notes)"
+        if: >-
+          !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) &&
+          steps.rel.outputs.exists == 'true' && steps.rel.outputs.empty_body != 'true' &&
+          (github.event_name == 'release' || steps.rel.outputs.needs_files == 'true')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ steps.rel.outputs.tag }}
           overwrite_files: true
+          files: |
+            dist/V4CMovieMaster-*-setup.exe
+            dist/V4CMovieMaster-*-win64.zip
+            dist/V4CMovieMaster-*.sha256
+
+      - name: "Attach to the release (keep its title; notes from the changelog)"
+        if: >-
+          !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) &&
+          steps.rel.outputs.exists == 'true' && steps.rel.outputs.empty_body == 'true' &&
+          (github.event_name == 'release' || steps.rel.outputs.needs_files == 'true')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.rel.outputs.tag }}
+          overwrite_files: true
+          body_path: release_notes.md
           files: |
             dist/V4CMovieMaster-*-setup.exe
             dist/V4CMovieMaster-*-win64.zip

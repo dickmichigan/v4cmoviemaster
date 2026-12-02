@@ -23,7 +23,7 @@ def main(out: str = "release_notes.md") -> int:
             "Already installed? The app updates itself (Settings → Updates → *Update on launch*).\n\n"
             f"Prefer not to install? Unzip **V4CMovieMaster-{v}-win64.zip** and run `V4CMovieMaster.exe`.\n")
     Path(out).write_text(text, encoding="utf-8")
-    print(text)
+    print(f"wrote {out} ({len(items)} items)")      # ASCII only: the Windows console can't print "→"
     return 0
 
 
