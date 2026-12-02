@@ -2,6 +2,10 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.1.4 (2026-12-02)
+
+- Title: even calmer bronze bands, with a little more warmth back in the colour.
+
 ## 1.1.3 (2026-12-02)
 
 - Softer title: the bronze gradient is calmer and a little less saturated.
