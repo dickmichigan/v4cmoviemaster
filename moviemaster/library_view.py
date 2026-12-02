@@ -153,12 +153,14 @@ class PackageRow(_Row):
     compress_upload = True          # the Library tab's "Shrink filename" box (set by LibraryPage)
     on_trash = None                 # set by LibraryPage: called with the package (Delete…)
     on_redo = None                  # set by LibraryPage: called with the package (▶ Upload)
+    on_cancel = None                # set by LibraryPage: cancel this package's running upload
     queue_busy = False              # an upload queue is running: no single uploads
+    uploading_name = None           # the package being uploaded right now (its trash becomes an X)
 
     def __init__(self, pkg: lib.Package):
         super().__init__()
         self.trash = theme.TrashButton("Delete this package from this PC (the server isn't touched)")
-        self.trash.clicked.connect(lambda: PackageRow.on_trash and PackageRow.on_trash(self.pkg))
+        self.trash.clicked.connect(self._trash_clicked)
         self.redo = theme.RedoButton("Upload this movie (again), like ▶ Upload")
         self.redo.clicked.connect(lambda: PackageRow.on_redo and PackageRow.on_redo(self.pkg))
         self.icons.addWidget(self.trash)
@@ -166,6 +168,16 @@ class PackageRow(_Row):
         self.pkg = pkg
         self.upload_progress: float | None = None
         self.refresh(None)
+
+    def _active(self) -> bool:
+        """This package's upload is the one running right now."""
+        return self.upload_progress is not None and self.pkg.name == PackageRow.uploading_name
+
+    def _trash_clicked(self):
+        if self._active():
+            PackageRow.on_cancel and PackageRow.on_cancel(self.pkg)
+        else:
+            PackageRow.on_trash and PackageRow.on_trash(self.pkg)
 
     def refresh(self, server: "ServerState | None"):
         p = self.pkg
@@ -185,7 +197,12 @@ class PackageRow(_Row):
         up = p.upload
         missing = p.missing_files() if not p.data.get("local_files_removed") else []
         busy = self.upload_progress is not None
-        self.trash.setEnabled(not busy)
+        if self._active():                       # the trash can becomes an X: cancel this upload
+            self.trash.set_kind("cancel", "Cancel this upload (the queue moves on to the next movie)")
+            self.trash.setEnabled(True)
+        else:
+            self.trash.set_kind("trash", "Delete this package from this PC (the server isn't touched)")
+            self.trash.setEnabled(not busy)
         self.redo.setEnabled(not PackageRow.queue_busy and not p.missing_files()
                              and not p.data.get("local_files_removed"))
         if self.upload_progress == 0.0:          # waiting for its turn in the upload queue
@@ -639,6 +656,7 @@ class LibraryPage(QWidget):
         PackageRow.compress_upload = self.compress_box.isChecked()
         PackageRow.on_trash = lambda p: self.delete_packages([p])
         PackageRow.on_redo = self.upload_one
+        PackageRow.on_cancel = lambda p: self.cancel_current_upload()
         ServerRow.on_trash = lambda e: self.remove_from_server([e])
         self.compress_box.toggled.connect(self._compress_toggled)
         lb.addWidget(self.compress_box)
@@ -839,6 +857,10 @@ class LibraryPage(QWidget):
         # Your order (cards dragged around, the queue line) is kept; new packages come in at the top.
         kept = [n for n in self._order if n in by_name or n == theme.LINE_KEY]
         order = [p.name for p in self.packages if p.name not in self._order] + kept
+        if self.packages and theme.LINE_KEY not in order:
+            order.append(theme.LINE_KEY)               # the neutral queue line, at the bottom by default
+        if not self.packages:
+            order = []                                  # nothing to queue: no line on its own
         self._order = order
         for name in order:
             if name == theme.LINE_KEY:
@@ -1028,6 +1050,7 @@ class LibraryPage(QWidget):
             if self._run["done"] + 1 > self._run["total"]:
                 self._run["total"] = self._run["done"] + 1      # a card dragged into the queue
             self._upload_queue = [p]
+            PackageRow.uploading_name = p.name       # its card's trash can becomes an X (cancel)
             self._set_progress(p.name, 0.0)
             settings = dict(s)
             o = opts[name]
@@ -1132,6 +1155,13 @@ class LibraryPage(QWidget):
         """Upload this package under compressed names? (The Library tab's Shrink filename box.)"""
         return bool(self._settings().get("shrink_filename_upload", True))
 
+    def cancel_current_upload(self):
+        """A card's X: cancel the upload that's running and move on to the next in the queue
+        (Stop ends the whole queue instead)."""
+        if self._uploading():
+            self._cancel.set()                # _up_stopped stays False, so the queue continues
+            self.log(f"Cancelling the upload of {PackageRow.uploading_name}; moving on to the next…")
+
     def stop_uploads(self):
         self._up_stopped = True
         if self._uploading():
@@ -1187,6 +1217,9 @@ class LibraryPage(QWidget):
     def _on_uploads_finished(self):
         """One package's upload thread is done: on to the next one in the queue."""
         self._upload_thread = None
+        PackageRow.uploading_name = None
+        if not self._up_stopped:
+            self._cancel.clear()              # a card's X cancelled just that upload: carry on
         for p in self._upload_queue:     # never started (stopped)
             self._set_progress(p.name, None)
         self._upload_queue = []

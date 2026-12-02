@@ -127,6 +127,7 @@ class JobItem(CardRow):
     ROW_HEIGHT = 125
     warnings_clicked = Signal(object)      # job
     remove_clicked = Signal(object)        # job: the card's trash can
+    cancel_clicked = Signal(object)        # job: the card's X (cancel the running encode)
     redo_clicked = Signal(object)          # job: the card's circling arrows (encode it again)
     queue_busy = False                     # set by the window: no single encode while a queue runs
 
@@ -163,7 +164,7 @@ class JobItem(CardRow):
         bar_box.setSpacing(6)
         # bottom-left: remove (trash) and encode again (circling arrows)
         self.trash = theme.TrashButton("Remove from the queue")
-        self.trash.clicked.connect(lambda: self.remove_clicked.emit(self.job))
+        self.trash.clicked.connect(self._trash_clicked)
         self.redo = theme.RedoButton("Encode this movie (again)")
         self.redo.clicked.connect(lambda: self.redo_clicked.emit(self.job))
         bar_box.addWidget(self.trash)
@@ -175,11 +176,17 @@ class JobItem(CardRow):
         self.setFixedHeight(self.ROW_HEIGHT)
         self.refresh()
 
+    def _trash_clicked(self):
+        (self.cancel_clicked if self.job.state == RUNNING else self.remove_clicked).emit(self.job)
+
     def refresh(self, summary=None, segments=None):
         j = self.job
-        self.trash.setEnabled(j.state != RUNNING)    # like Remove: a running encode can't be removed
-        self.trash.setToolTip("Remove from the queue" if j.state != RUNNING else
-                              "Encoding: press Stop first to remove it")
+        if j.state == RUNNING:                       # the trash can becomes an X: cancel this encode
+            self.trash.set_kind("cancel", "Cancel this encode (the queue moves on to the next movie)")
+            self.trash.setEnabled(True)
+        else:
+            self.trash.set_kind("trash", "Remove from the queue")
+            self.trash.setEnabled(True)
         can_redo = not JobItem.queue_busy and j.state in (READY, DONE, FAILED, CANCELLED)
         self.redo.setEnabled(can_redo)
         self.redo.setToolTip(("Encode this movie again" if j.state == DONE else "Encode this movie") +
@@ -833,7 +840,7 @@ class MainWindow(QMainWindow):
         self.list.reordered.connect(self._sync_order)
         self.list.itemSelectionChanged.connect(
             lambda: self.del_sel_btn.setVisible(len(self._selected_jobs()) > 1))
-        self._line_item = None                    # the queue line's row (created on the first start)
+        self._line_item = None                    # the queue line's row (created with the first movie)
         self._line = None
         self._line_at = None                      # how many movies sit above the line
         self._anchor = None                       # the movie the queue continues from
@@ -1359,15 +1366,14 @@ class MainWindow(QMainWindow):
             w = JobItem(job)
             w.warnings_clicked.connect(self._show_warnings)
             w.remove_clicked.connect(lambda j: self._remove([j]))
+            w.cancel_clicked.connect(self.cancel_job)
             w.redo_clicked.connect(self.redo_job)
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, id(job))
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
-            line_row = self.list.row(self._line_item) if self._line_item is not None else -1
-            if self.thread is not None and line_row == self.list.count() - 1:
-                self.list.insertItem(line_row, item)     # "Encode Queue" is running: join the queue
-            else:
-                self.list.addItem(item)
+            if self._line_item is None:              # the neutral queue line, at the bottom by default
+                self._place_line(None)
+            self.list.insertItem(self.list.row(self._line_item), item)   # new movies go above the line
             self.list.setItemWidget(item, w)
             self._items[id(job)] = (item, w)
             self._sync_order()
@@ -1614,6 +1620,12 @@ class MainWindow(QMainWindow):
             self.worker.stop_after_current = True
             self.worker.cancel.set()
             self.log_app("Stopping…")
+
+    def cancel_job(self, job: Job):
+        """The card's X: cancel this encode but let the queue carry on to the next movie."""
+        if self.worker and job.state == RUNNING:
+            self.worker.cancel.set()          # not stop_after_current: the loop picks the next job
+            self.log_job(job, "Cancelling this movie; moving on to the next in the queue…")
 
     def _on_stage(self, job: Job, status: str, p: float):
         job.status, job.progress = status, p

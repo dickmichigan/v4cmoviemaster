@@ -1165,6 +1165,23 @@ def shield_icon(color: str | None = None, size: int = 30):
     return QIcon(px)
 
 
+def cancel_icon(color: str | None = None, size: int = 36):
+    """An X inside a circle (cancel the running encode / upload); matches the trash and redo icons."""
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(size, size)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    c = color or MUTED
+    _circle(p, c, size)
+    s = size / 36
+    p.setPen(QPen(QColor(c), 2.4 * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawLine(QPointF(13.5 * s, 13.5 * s), QPointF(22.5 * s, 22.5 * s))
+    p.drawLine(QPointF(22.5 * s, 13.5 * s), QPointF(13.5 * s, 22.5 * s))
+    p.end()
+    return QIcon(px)
+
+
 def trash_icon(color: str | None = None, size: int = 36):
     """A small trash can inside a circle (the same size as the redo icon)."""
     from PySide6.QtGui import QIcon, QPixmap
@@ -1232,11 +1249,24 @@ class CardIconButton(QPushButton):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(tooltip)
-        make = trash_icon if kind == "trash" else redo_icon
+        self._build(kind)
+
+    _MAKERS = {"trash": "trash_icon", "redo": "redo_icon", "cancel": "cancel_icon"}
+
+    def _build(self, kind: str):
+        make = globals()[self._MAKERS[kind]]
         self._normal = make(MUTED)
-        self._hot = make(DANGER_TEXT if kind == "trash" else ACCENT_HI)
+        self._hot = make(ACCENT_HI if kind == "redo" else DANGER_TEXT)
         self._off = make(FAINT)
         self.setIcon(self._normal)
+
+    def set_kind(self, kind: str, tooltip: str | None = None):
+        """Switch the icon in place (e.g. trash <-> cancel while a job runs)."""
+        if kind != self.kind:
+            self.kind = kind
+            self._build(kind)
+        if tooltip is not None:
+            self.setToolTip(tooltip)
 
     def enterEvent(self, e):
         if self.isEnabled():
@@ -1940,15 +1970,24 @@ class ReorderList(QListWidget):
         self._scroll_frac = 0.0
 
     # ---------------------------------------------------------------- drop line
+    DROP_STICK = 10       # px the pointer must pass a card's middle by before the drop gap changes
+
     def _dest_at(self, pos) -> int:
-        target = self.indexAt(pos)
-        if not target.isValid():
-            if self.count() and pos.y() < self.visualRect(self.model().index(0, 0)).top():
-                return 0
-            return self.count()
-        dest = target.row()
-        if pos.y() > self.visualRect(target).center().y():
-            dest += 1
+        """The gap (row index to insert before) nearest the pointer: everything above a card's
+        middle drops before it, everything below after it, so the gaps between cards (and the empty
+        space below the last one) all count. While a gap is already marked it's a little sticky, so
+        the line doesn't flicker when the pointer hovers near a boundary."""
+        y = pos.y()
+        n = self.count()
+        centres = [self.visualRect(self.model().index(r, 0)).center().y() for r in range(n)]
+        dest = next((r for r, c in enumerate(centres) if y < c), n)
+        cur = self._drop_dest
+        if cur is not None and cur != dest and 0 <= cur <= n:
+            # keep the current gap unless the pointer has clearly crossed into the next one
+            lo = centres[cur - 1] - self.DROP_STICK if cur > 0 else float("-inf")
+            hi = centres[cur] + self.DROP_STICK if cur < n else float("inf")
+            if lo <= y <= hi:
+                return cur
         return dest
 
     def _set_drop(self, dest):
@@ -2010,6 +2049,7 @@ class ReorderList(QListWidget):
 
     def dropEvent(self, e):
         self._stop_scroll()
+        dest = self._dest_at(e.position().toPoint())   # (sticky) the gap the line is showing
         self._set_drop(None)
         if e.source() is not self:
             e.ignore()
@@ -2018,7 +2058,6 @@ class ReorderList(QListWidget):
         if not rows:
             e.ignore()
             return
-        dest = self._dest_at(e.position().toPoint())
         from PySide6.QtCore import QModelIndex
         src = rows[0]
         if len(rows) == 1 and dest not in (src, src + 1):
