@@ -1999,13 +1999,16 @@ class ReorderList(QListWidget):
 class RobertBackground(QWidget):
     """The optional "Robert" backdrop (Settings → Theme): a newsprint-halftone negative of the app
     icon (assets/robert_bg.png, made by tools/make_robert_background.py), drawn over the whole window
-    at 10 % opacity with the Screen blend mode, tinted with the theme's accent. Screen only ever
+    at 5 % opacity with the Screen blend mode, tinted with the theme's accent. Screen only ever
     lightens, and black does nothing, so the dots show on every panel and card in the theme's own
     colour while every control stays readable. Mouse clicks pass straight through.
 
-    It fills the window's height and its centre sits on the right-hand rule-of-thirds line."""
-    OPACITY = 0.10
-    X_ANCHOR = 2 / 3
+    It's 85 % of the window's height, a little right of the right-hand rule-of-thirds line, and
+    sits low (its bottom edge runs just off the bottom of the window)."""
+    OPACITY = 0.05
+    SCALE = 0.85              # of the window's height
+    X_ANCHOR = 0.72           # where its centre sits, as a share of the window's width
+    Y_TOP = 0.20              # where its top sits, as a share of the window's height
 
     def __init__(self, host: QWidget):
         super().__init__(host)
@@ -2037,7 +2040,7 @@ class RobertBackground(QWidget):
     def _pixmap(self):
         from PySide6.QtGui import QImage, QPixmap
         src = self._source()
-        h = self.height()
+        h = round(self.height() * self.SCALE)
         if src.isNull() or h <= 0:
             return None
         key = (h, self.tint(), self.devicePixelRatioF())
@@ -2080,9 +2083,10 @@ class RobertBackground(QWidget):
             return
         w = pm.width() / pm.devicePixelRatio()
         x = round(self.width() * self.X_ANCHOR - w / 2)
+        y = round(self.height() * self.Y_TOP)
         p = QPainter(self)
         p.setClipRegion(e.region())
         p.setOpacity(self.OPACITY)
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
-        p.drawPixmap(x, 0, pm)
+        p.drawPixmap(x, y, pm)
         p.end()
