@@ -402,14 +402,14 @@ class PreviewPanel(QWidget):
         self._wide_min = g.minimumSize().width() + 2
         zone = _ResizeWatch(self._place_adjust_buttons)
         zl = QVBoxLayout(zone)
-        zl.setContentsMargins(16, 8, 16, 14)
+        zl.setContentsMargins(8, 8, 8, 8)            # lines up with the scrolling cards and the scroll bar
         zl.addWidget(card)
         pl.addWidget(zone)
         self.body.addStretch(1)
 
     def _place_adjust_buttons(self, zone_width: int):
         """Reset / Apply sit beside the audio row, or on a row of their own when that's too narrow."""
-        wide = zone_width - 32 - 30 >= self._wide_min      # zone and card margins
+        wide = zone_width - 16 - 30 >= self._wide_min      # zone and card margins
         if wide == self._btns_wide:
             return
         self._btns_wide = wide

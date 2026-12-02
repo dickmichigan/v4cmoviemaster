@@ -191,6 +191,9 @@ def set_palette(pal: dict | None = None) -> dict:
     g["LIST_BORDER"], g["LIST_BORDER_HI"] = grey(p["card_border"]), grey(p["card_border_hi"])
     PILLS["accent"] = (mix(p["accent_hi"], p["text"], 0.15), _rgb(p["accent"]))
     PILLS["neutral"] = (mix(p["text"], p["muted"], 0.4), _rgb(mix(p["text"], p["muted"], 0.55)))
+    # what gets encoded (1080p 3200k, H.264 x264 2-pass, ...): neutral too, a shade brighter than
+    # plain info so it still reads as its own group, but no colour of its own
+    PILLS["encode"] = (mix(p["text"], p["muted"], 0.15), _rgb(mix(p["text"], p["muted"], 0.25)))
     GO.update(go_colors(p))
     return p
 
