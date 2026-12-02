@@ -355,6 +355,9 @@ def _arrow_images(muted: str | None = None, accent_text: str | None = None) -> t
     return paths[0], paths[1], paths[2]
 
 
+_POLISHER_EVENTS = frozenset((QEvent.Type.Show, QEvent.Type.Resize, QEvent.Type.Polish))
+
+
 class _InputPolisher(QObject):
     """Spin boxes keep their text in an internal line edit that stylesheets can't pad, so their numbers
     sat ~9px further left than text in other fields. Give that inner edit the same left margin and the
@@ -366,6 +369,8 @@ class _InputPolisher(QObject):
 
     def eventFilter(self, obj, ev):
         et = ev.type()
+        if et not in _POLISHER_EVENTS:            # fast exit: this filter sees every event in the app
+            return False
         if et in (QEvent.Type.Show, QEvent.Type.Resize) and isinstance(obj, QWidget) and obj.isWindow() \
                 and obj.windowType() in (Qt.WindowType.Popup, Qt.WindowType.ToolTip):
             # Menus, drop-downs, pill editors and tooltips are separate windows: their rounded QSS
@@ -376,7 +381,7 @@ class _InputPolisher(QObject):
             path = QPainterPath()
             path.addRoundedRect(QRectF(obj.rect()), r, r)
             obj.setMask(QRegion(path.toFillPolygon().toPolygon()))
-        if ev.type() == QEvent.Type.Polish and isinstance(obj, QAbstractSpinBox):
+        if et == QEvent.Type.Polish and isinstance(obj, QAbstractSpinBox):
             inner = obj.findChild(QLineEdit)
             if inner is not None:
                 inner.setTextMargins(9, 0, 0, 0)

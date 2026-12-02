@@ -180,6 +180,7 @@ class SettingsPage(QWidget):
     bar at the bottom that's always visible. ``saved`` carries the new settings dict."""
     saved = Signal(dict)
     discarded = Signal()
+    _tools_checked = Signal(int, object)          # from the background tool check
 
     def __init__(self, settings: dict, parent=None):
         super().__init__(parent)
@@ -187,6 +188,7 @@ class SettingsPage(QWidget):
         self.presets = copy.deepcopy(self.s["presets"])
         self._current_preset = -1
         self.result_settings = None
+        self._tools_checked.connect(self._show_tools)
 
         tabs = QTabWidget()
         self.tabs = tabs
@@ -254,8 +256,15 @@ class SettingsPage(QWidget):
         from PySide6.QtCore import QTimer
         self._watch = QTimer(self)                 # cheap "unsaved changes" indicator
         self._watch.setInterval(700)
-        self._watch.timeout.connect(self._update_status)
+        self._watch.timeout.connect(self._update_status)   # runs only while the page is shown
+
+    def showEvent(self, e):
+        super().showEvent(e)
         self._watch.start()
+
+    def hideEvent(self, e):
+        self._watch.stop()
+        super().hideEvent(e)
 
     @staticmethod
     def _scrolling(widget: QWidget) -> QScrollArea:
@@ -452,25 +461,45 @@ class SettingsPage(QWidget):
             self.output_dir.setText(path)
 
     def _check_tools(self):
+        """Look for ffmpeg/ffprobe/Tesseract in the background (it starts programs, which is slow on
+        Windows) and fill in the status lines when done."""
+        import threading
+        ff_paths = (self.ffmpeg.text().strip(), self.ffprobe.text().strip()) if hasattr(self, "tool_status") else None
+        tess_path = self.tesseract.text().strip() if hasattr(self, "tess_status") else None
+        if ff_paths is not None:
+            self.tool_status.setText(f"<span style='color:{theme.MUTED}'>Checking…</span>")
+        if tess_path is not None:
+            self.tess_status.setText(f"<span style='color:{theme.MUTED}'>Checking…</span>")
+        self._check_id = getattr(self, "_check_id", 0) + 1
+        req = self._check_id
+
+        def work():
+            res = {}
+            if ff_paths is not None:
+                res["ff"] = (ff.find_tool("ffmpeg", ff_paths[0]), ff.find_tool("ffprobe", ff_paths[1]))
+            if tess_path is not None:
+                tess = bs.find_tesseract(tess_path)
+                res["tess"] = (tess, sorted(bs.tesseract_languages(tess) - {"osd"}) if tess else [])
+            self._tools_checked.emit(req, res)
+        threading.Thread(target=work, daemon=True, name="check-tools").start()
+
+    def _show_tools(self, req: int, res: dict):
+        if req != getattr(self, "_check_id", 0):
+            return                                   # an older check finishing late
         ok = f"<span style='color:{theme.PILLS['copy'][0]}'>✔ {{}}</span>"
         bad = f"<span style='color:{theme.DANGER_TEXT}'>✘ {{}} not found</span>"
-        if hasattr(self, "tool_status"):
-            a = ff.find_tool("ffmpeg", self.ffmpeg.text().strip())
-            b = ff.find_tool("ffprobe", self.ffprobe.text().strip())
-            self.tool_status.setText("<br>".join([
-                ok.format(a) if a else bad.format("ffmpeg"),
-                ok.format(b) if b else bad.format("ffprobe"),
-            ]))
-        if hasattr(self, "tess_status"):
-            t = bs.find_tesseract(self.tesseract.text().strip())
-            if t:
-                langs = sorted(bs.tesseract_languages(t) - {"osd"})
-                self.tess_status.setText(ok.format(t) + f"<br><span style='color:{theme.MUTED}'>OCR languages: "
+        if "ff" in res:
+            a, b = res["ff"]
+            self.tool_status.setText("<br>".join([ok.format(a) if a else bad.format("ffmpeg"),
+                                                  ok.format(b) if b else bad.format("ffprobe")]))
+        if "tess" in res:
+            tess, langs = res["tess"]
+            if tess:
+                self.tess_status.setText(ok.format(tess) + f"<br><span style='color:{theme.MUTED}'>OCR languages: "
                                          f"{', '.join(langs) or 'none'}</span>")
             else:
-                self.tess_status.setText(
-                    bad.format("Tesseract") + " - needed only for picture subtitles. "
-                    "Click Install / update Tesseract below.")
+                self.tess_status.setText(bad.format("Tesseract") + " - needed only for picture subtitles. "
+                                         "Click Install / update Tesseract below.")
 
     # ------------------------------------------------------------------ Presets
     def _presets_tab(self) -> QWidget:

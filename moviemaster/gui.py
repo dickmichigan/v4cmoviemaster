@@ -664,6 +664,9 @@ class DropOverlay(QWidget):
         self.lb.setStyleSheet(f"font-size: 16pt; font-weight: 600; color: {theme.ACCENT_HI}; background: transparent;")
 
 
+_DRAG_EVENTS = frozenset((QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop, QEvent.Type.DragLeave))
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -723,6 +726,7 @@ class MainWindow(QMainWindow):
             self._badge_timers.append(tm)
         self.nav_settings = theme.NavButton("Settings")
         self.nav_settings.clicked.connect(lambda: self.show_page(2))
+        self.nav_settings.installEventFilter(self)   # hover: start building the page before the click
         tl.addWidget(self.nav_settings)
         self.nav_encode.setChecked(True)
         tl.addSpacing(18)
@@ -884,8 +888,8 @@ class MainWindow(QMainWindow):
             for n, b in enumerate((self.nav_encode, self.nav_library)):
                 b.setChecked(False)
             return
-        if i == 2 and cur != 2 and (self.settings_page is None or not self.settings_page.is_dirty()):
-            self._build_settings_page()          # fresh from the saved settings
+        if i == 2 and cur != 2:
+            self._ensure_settings_page()
         self.pages.setCurrentIndex(i)
         self.nav_encode.setChecked(i == 0)
         self.nav_library.setChecked(i == 1)
@@ -1024,7 +1028,12 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ drag & drop
     def eventFilter(self, obj, ev):
         t = ev.type()
-        if t in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop, QEvent.Type.DragLeave):
+        if t not in _DRAG_EVENTS:                 # fast exit: this filter sees every event in the app
+            if t == QEvent.Type.Enter and obj is getattr(self, "nav_settings", None) \
+                    and self.pages.currentIndex() != 2:
+                QTimer.singleShot(0, self._ensure_settings_page)
+            return False
+        if t in _DRAG_EVENTS:
             w = obj if isinstance(obj, QWidget) else None
             if w is None or w.window() is not self:
                 return False
@@ -1540,9 +1549,14 @@ class MainWindow(QMainWindow):
         self._update_tool_pills()
 
     # ------------------------------------------------------------------ settings page
+    def _settings_key(self) -> str:
+        import json
+        return json.dumps(self.settings, sort_keys=True, default=str)
+
     def _build_settings_page(self):
         old = self.settings_page
         page = SettingsPage(self.settings, self.settings_host)
+        page._source = self._settings_key()       # what it was built from: reused while this holds
         page.saved.connect(self._settings_saved)
         page.discarded.connect(self._settings_discarded)
         if old is not None:
@@ -1552,6 +1566,13 @@ class MainWindow(QMainWindow):
             page.tabs.setCurrentIndex(tab)
         self.settings_lay.addWidget(page)
         self.settings_page = page
+
+    def _ensure_settings_page(self):
+        """Build the Settings page once and keep it. It's rebuilt only when the saved settings were
+        changed somewhere else since (and it has no unsaved edits of its own)."""
+        page = self.settings_page
+        if page is None or (getattr(page, "_source", None) != self._settings_key() and not page.is_dirty()):
+            self._build_settings_page()
 
     def _leave_settings(self) -> bool:
         """Leaving the Settings page: unsaved changes? Save / Discard / Stay. True = may leave."""
@@ -1579,6 +1600,7 @@ class MainWindow(QMainWindow):
         self._apply_settings(new)
         if self.settings_page is not None:
             self.settings_page.mark_saved()
+            self.settings_page._source = self._settings_key()
 
     def open_settings(self, tab: str | None = None):
         """Show the Settings tab (optionally at one section, e.g. from a status pill)."""
