@@ -9,7 +9,7 @@ from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRec
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
                            QPolygonF, QRegion)
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QGraphicsEffect, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QGraphicsEffect, QListWidget, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
                                QSizePolicy, QWidget)
 
 # ---------------------------------------------------------------- palette
@@ -1407,3 +1407,141 @@ def secure_field(edit: QLineEdit) -> QLineEdit:
     edit.installEventFilter(guard)
     edit._secret_guard = guard
     return edit
+
+
+# ---------------------------------------------------------------- queue: icons, line, reorderable list
+def play_icon(color: str | None = None, size: int = 30):
+    """A play triangle."""
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(size, size)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(QColor(color or TEXT), size / 14, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                  Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(QColor(color or TEXT))
+    s = size / 30
+    p.drawPolygon(QPolygonF([QPointF(9 * s, 6 * s), QPointF(24 * s, 15 * s), QPointF(9 * s, 24 * s)]))
+    p.end()
+    return QIcon(px)
+
+
+def paint_queue_glyph(p: QPainter, rect: QRectF, color: str, mark: str = "play"):
+    """Three menu lines with a small mark in the top-left corner: a play arrow ("play") or a
+    checkmark ("check")."""
+    c = QColor(color)
+    w, h = rect.width(), rect.height()
+    x0, y0 = rect.left(), rect.top()
+    pen = QPen(c, max(1.4, w / 12), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for i, (lx, y) in enumerate(((0.52, 0.22), (0.12, 0.52), (0.12, 0.80))):
+        p.drawLine(QPointF(x0 + w * lx, y0 + h * y), QPointF(x0 + w * 0.92, y0 + h * y))
+    if mark == "check":
+        p.drawPolyline(QPolygonF([QPointF(x0 + w * 0.06, y0 + h * 0.22), QPointF(x0 + w * 0.18, y0 + h * 0.34),
+                                  QPointF(x0 + w * 0.40, y0 + h * 0.08)]))
+    else:
+        p.setBrush(c)
+        p.drawPolygon(QPolygonF([QPointF(x0 + w * 0.10, y0 + h * 0.06), QPointF(x0 + w * 0.36, y0 + h * 0.22),
+                                 QPointF(x0 + w * 0.10, y0 + h * 0.38)]))
+
+
+def queue_icon(color: str | None = None, mark: str = "play", size: int = 30):
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(size, size)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    paint_queue_glyph(p, QRectF(size * 0.12, size * 0.16, size * 0.76, size * 0.68), color or TEXT, mark)
+    p.end()
+    return QIcon(px)
+
+
+class QueueLine(QWidget):
+    """The queue line in a card list: the queue runs down to it and stops. A horizontal rule with the
+    queue icon in a gap in the middle. ``state``: "idle" (grey), "running" (in-progress colour) or
+    "done" (green, with a checkmark: the queue reached the line)."""
+    HEIGHT = 54
+
+    def __init__(self, what: str = "encode"):
+        super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setFixedHeight(self.HEIGHT)
+        self.what = what
+        self.state = "idle"
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self._tip()
+
+    def _tip(self):
+        verb = "encoded" if self.what == "encode" else "uploaded"
+        self.setToolTip({"done": f"Queue finished here. Movies below the line weren't {verb}.",
+                         "running": f"The queue stops here: movies above it are {verb} in order, the "
+                                    f"ones below wait. Drag it, or the cards, to change that."}.get(
+            self.state, f"Queue line: movies above it are {verb} when the queue starts. Drag to move it."))
+
+    def set_state(self, state: str):
+        if state != self.state:
+            self.state = state
+            self._tip()
+            self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        col = {"running": RUNNING, "done": GREEN}.get(self.state, BORDER_HI)
+        cy = self.height() / 2
+        gap = 22                                 # half-width of the negative space round the icon
+        cx = self.width() / 2
+        pen = QPen(QColor(col), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.drawLine(QPointF(10, cy), QPointF(cx - gap, cy))
+        p.drawLine(QPointF(cx + gap, cy), QPointF(self.width() - 10, cy))
+        size = 22
+        paint_queue_glyph(p, QRectF(cx - size / 2, cy - size / 2 + 1, size, size * 0.86), col,
+                          "check" if self.state == "done" else "play")
+        p.end()
+
+
+LINE_KEY = "__queue_line__"
+
+
+class ReorderList(QListWidget):
+    """A card list whose rows (cards and the queue line) can be dragged into a new order. Rows are
+    moved through the model, so each row keeps its card widget. ``reordered`` fires after a move."""
+    reordered = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QAbstractItemView
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setDragEnabled(True)
+        self.setDropIndicatorShown(True)
+        self.setAcceptDrops(True)
+
+    def dropEvent(self, e):
+        if e.source() is not self:
+            e.ignore()
+            return
+        rows = sorted({self.row(i) for i in self.selectedItems()})
+        if not rows:
+            e.ignore()
+            return
+        pos = e.position().toPoint()
+        target = self.indexAt(pos)
+        dest = self.count() if not target.isValid() else target.row()
+        if target.isValid() and pos.y() > self.visualRect(target).center().y():
+            dest += 1
+        from PySide6.QtCore import QModelIndex
+        src = rows[0]
+        if len(rows) == 1 and dest not in (src, src + 1):
+            self.model().moveRows(QModelIndex(), src, 1, QModelIndex(), dest)
+            self.reordered.emit()
+        e.setDropAction(Qt.DropAction.IgnoreAction)   # the move is done: don't let Qt remove the row
+        e.accept()
+
+    def move_row(self, src: int, dest: int):
+        """Move a row programmatically (dest counts rows before the move, like moveRows)."""
+        from PySide6.QtCore import QModelIndex
+        if 0 <= src < self.count() and dest not in (src, src + 1):
+            self.model().moveRows(QModelIndex(), src, 1, QModelIndex(), max(0, min(dest, self.count())))

@@ -532,6 +532,17 @@ class LibraryPage(QWidget):
         self._upload_queue: list[lib.Package] = []
         self._run = {"total": 0, "done": 0, "errors": 0}
         self._upload_thread: threading.Thread | None = None
+        # upload queue: custom card order (package names + the line), and the running queue's state
+        self._order: list[str] = []
+        self._line_state = "idle"
+        self._line_item = None
+        self._up_active = False          # an upload queue is running
+        self._up_anchor = None           # package name the queue continues from
+        self._up_first = None            # the movie a single Upload was started on (uploaded or not)
+        self._up_explicit = None         # a fixed list of names (older callers / tests)
+        self._up_tried: set = set()
+        self._up_opts: dict = {}
+        self._up_stopped = False
         self._cancel = threading.Event()
         self._listing = False
         self._relist = False
@@ -580,14 +591,17 @@ class LibraryPage(QWidget):
                                         "Encode movies on the Encode tab. Each finished movie becomes a "
                                         "package here, ready to upload.")
         self.local_stack.addWidget(self.local_empty)
-        self.local_list = QListWidget()
+        self.local_list = theme.ReorderList()      # cards and the queue line can be dragged
         self.local_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.local_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.local_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.local_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         theme.install_card_list(self.local_list)
         self.local_list.itemSelectionChanged.connect(self._update_buttons)
-        self.local_list.itemDoubleClicked.connect(lambda it: _open_folder(self._row_pkg(it).folder))
+        self.local_list.itemDoubleClicked.connect(
+            lambda it: self._row_pkg(it) is not None and _open_folder(self._row_pkg(it).folder))
+        self.local_list.reordered.connect(self._sync_local_order)
+        self.local_list.currentRowChanged.connect(lambda _r: self._update_buttons())
         self.local_stack.addWidget(self.local_list)
         ll.addWidget(self.local_stack, 1)
         lb = QHBoxLayout()
@@ -615,16 +629,24 @@ class LibraryPage(QWidget):
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setObjectName("Danger")
         self.stop_btn.clicked.connect(self.stop_uploads)
-        self.upload_new_btn = QPushButton("Upload all new")
-        self.upload_new_btn.setToolTip("Upload every package that hasn't been uploaded yet")
-        self.upload_new_btn.clicked.connect(self.upload_new)
-        self.upload_btn = QPushButton("Upload selected")
-        self.upload_btn.setObjectName("Primary")
+        self.upload_btn = QPushButton("Upload")
+        self.upload_btn.setIcon(theme.play_icon(theme.TEXT))
+        self.upload_btn.setIconSize(QSize(16, 16))
         self.upload_btn.setMinimumHeight(34)
+        self.upload_btn.setToolTip("Upload the selected movie. The queue line moves under it: movies between\n"
+                                   "it and the line that aren't uploaded yet go next.")
         self.upload_btn.clicked.connect(self.upload_selected)
+        self.upload_new_btn = QPushButton("Upload Queue")
+        self.upload_new_btn.setObjectName("Primary")
+        self.upload_new_btn.setIcon(theme.queue_icon(theme.ACCENT_TEXT))
+        self.upload_new_btn.setIconSize(QSize(18, 18))
+        self.upload_new_btn.setMinimumHeight(34)
+        self.upload_new_btn.setToolTip("Upload every movie that isn't uploaded yet, from the top. The queue line "
+                                       "moves to the bottom.")
+        self.upload_new_btn.clicked.connect(self.upload_new)
         ub.addWidget(self.stop_btn)
-        ub.addWidget(self.upload_new_btn)
-        ub.addWidget(self.upload_btn, 1)
+        ub.addWidget(self.upload_btn)
+        ub.addWidget(self.upload_new_btn, 1)
         ll.addLayout(ub)
         split.addWidget(left)
 
@@ -736,11 +758,13 @@ class LibraryPage(QWidget):
         out.mkdir(parents=True, exist_ok=True)
         _open_folder(out)
 
-    def _row_pkg(self, item: QListWidgetItem) -> lib.Package:
-        return self.local_list.itemWidget(item).pkg
+    def _row_pkg(self, item: QListWidgetItem) -> lib.Package | None:
+        w = self.local_list.itemWidget(item) if item is not None else None
+        return getattr(w, "pkg", None)
 
     def _selected_packages(self) -> list[lib.Package]:
-        return [self._row_pkg(i) for i in self.local_list.selectedItems()]
+        items = sorted(self.local_list.selectedItems(), key=self.local_list.row)
+        return [p for p in (self._row_pkg(i) for i in items) if p is not None]
 
     def _selected_server(self) -> lib.ServerEntry | None:
         items = self.server_list.selectedItems()
@@ -756,16 +780,17 @@ class LibraryPage(QWidget):
         return {e.folder for e in self.server} if self.server is not None else None
 
     def _uploading(self) -> bool:
-        return self._upload_thread is not None
+        return self._up_active or self._upload_thread is not None
 
     def _update_buttons(self):
         sel = self._selected_packages()
         busy = self._uploading()
         names = {p.name for p in self._upload_queue}
-        self.upload_btn.setEnabled(bool(sel) and not busy)
-        self.upload_btn.setText(f"Upload selected ({len(sel)})" if sel and not busy else
-                                ("Uploading…" if busy else "Upload selected"))
-        self.upload_new_btn.setEnabled(not busy and any(not p.upload for p in self.packages))
+        cur = self._row_pkg(self.local_list.currentItem())
+        self.upload_btn.setEnabled(cur is not None and not busy and not cur.missing_files())
+        new = sum(1 for p in self.packages if not p.upload)
+        self.upload_new_btn.setEnabled(not busy and new > 0)
+        self.upload_new_btn.setText("Uploading…" if busy else (f"Upload Queue ({new})" if new else "Upload Queue"))
         self.del_btn.setEnabled(bool(sel) and not any(p.name in names for p in sel))
         self.pkg_folder_btn.setEnabled(len(sel) == 1)
 
@@ -781,21 +806,36 @@ class LibraryPage(QWidget):
     # ------------------------------------------------------------------ local packages
     def reload_local(self):
         selected = {p.name for p in self._selected_packages()}
+        cur_pkg = self._row_pkg(self.local_list.currentItem())
+        current = cur_pkg.name if cur_pkg is not None else None
         self.packages = lib.scan(self._settings().get("output_dir", ""))
         progress = {name: row.upload_progress for name, (_i, row) in self._rows.items()}
         keep = self.local_list.verticalScrollBar().value()
         self.local_list.clear()
         self._rows.clear()
+        self._line_item = None
         state = self._server_state()
-        for p in self.packages:
+        by_name = {p.name: p for p in self.packages}
+        # Your order (cards dragged around, the queue line) is kept; new packages come in at the top.
+        kept = [n for n in self._order if n in by_name or n == theme.LINE_KEY]
+        order = [p.name for p in self.packages if p.name not in self._order] + kept
+        self._order = order
+        for name in order:
+            if name == theme.LINE_KEY:
+                self._add_line_row()
+                continue
+            p = by_name[name]
             row = PackageRow(p)
             row.upload_progress = progress.get(p.name)
             row.refresh(state)
             item = QListWidgetItem()
+            item.setData(Qt.ItemDataRole.UserRole, p.name)
             item.setSizeHint(QSize(100, _Row.HEIGHT))
             self.local_list.addItem(item)
             self.local_list.setItemWidget(item, row)
             self._rows[p.name] = (item, row)
+            if p.name == current:
+                self.local_list.setCurrentItem(item)
             if p.name in selected:
                 item.setSelected(True)
         self.local_list._sync_cards()
@@ -843,53 +883,160 @@ class LibraryPage(QWidget):
         self._render_server()
 
     # ------------------------------------------------------------------ uploading
+    # ------------------------------------------------------------------ upload queue + line
+    def _add_line_row(self):
+        self._line_item = QListWidgetItem()
+        self._line_item.setData(Qt.ItemDataRole.UserRole, theme.LINE_KEY)
+        self._line_item.setSizeHint(QSize(100, theme.QueueLine.HEIGHT))
+        self.local_list.addItem(self._line_item)
+        line = theme.QueueLine("upload")
+        line.set_state(self._line_state)
+        self.local_list.setItemWidget(self._line_item, line)
+
+    def _set_line_state(self, state: str):
+        self._line_state = state
+        if self._line_item is not None:
+            self.local_list.itemWidget(self._line_item).set_state(state)
+
+    def _sync_local_order(self):
+        """After a drag: the list is the new order (cards and the queue line)."""
+        order = []
+        for r in range(self.local_list.count()):
+            it = self.local_list.item(r)
+            if it is self._line_item:
+                order.append(theme.LINE_KEY)
+            else:
+                p = self._row_pkg(it)
+                if p is not None:
+                    order.append(p.name)
+        self._order = order
+
+    def _place_line(self, after: str | None):
+        """Put the upload queue line under the package ``after`` (or at the bottom)."""
+        order = [n for n in self._order if n != theme.LINE_KEY]
+        if after in order:
+            order.insert(order.index(after) + 1, theme.LINE_KEY)
+        else:
+            order.append(theme.LINE_KEY)
+        self._order = order
+        self.reload_local()
+
+    def _upload_range(self) -> list[str]:
+        """Package names the running queue may still take: from the one it continues from down to
+        the queue line (or a fixed list given by an older caller)."""
+        if self._up_explicit is not None:
+            return list(self._up_explicit)
+        names = self._order
+        stop = names.index(theme.LINE_KEY) if theme.LINE_KEY in names else len(names)
+        start = names.index(self._up_anchor) if self._up_anchor in names[:stop] else 0
+        return [n for n in names[start:stop] if n != theme.LINE_KEY]
+
+    def _eligible(self, p: lib.Package) -> bool:
+        if p.data.get("local_files_removed") or p.missing_files():
+            return False
+        return p.name == self._up_first or self._up_explicit is not None or not p.upload
+
     def upload_selected(self):
-        self._enqueue(self._selected_packages())
+        """▶ Upload: the selected movie now; the queue line moves under it."""
+        p = self._row_pkg(self.local_list.currentItem()) or next(iter(self._selected_packages()), None)
+        if p is None or self._uploading():
+            return
+        self._place_line(p.name)
+        self._up_anchor, self._up_first, self._up_explicit = p.name, p.name, None
+        self._start_uploads()
 
     def upload_new(self):
-        self._enqueue([p for p in self.packages if not p.upload])
+        """☰▶ Upload Queue: every movie not uploaded yet, from the top; the line moves to the bottom."""
+        if self._uploading():
+            return
+        self._place_line(None)
+        self._up_anchor, self._up_first, self._up_explicit = None, None, None
+        self._start_uploads()
 
     def _enqueue(self, pkgs: list[lib.Package]):
-        if not pkgs:
+        """Upload exactly these packages, in this order (kept for scripts and older callers)."""
+        if not pkgs or self._uploading():
             return
+        self._up_anchor, self._up_first, self._up_explicit = None, None, [p.name for p in pkgs]
+        self._start_uploads()
+
+    def _start_uploads(self):
         s = self._settings()
         if not all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname")):
             QMessageBox.warning(self, "Bunny.net", "Set the storage zone, password and CDN hostname in "
                                 "Settings → Bunny.net first.")
             return
-        opts = self._resolve_upload_duplicates(pkgs, s)
-        pkgs = [p for p in pkgs if p.name in opts]
-        if not pkgs:
+        by_name = {p.name: p for p in self.packages}
+        todo = [by_name[n] for n in self._upload_range() if n in by_name and self._eligible(by_name[n])]
+        if not todo:
+            self.log("Nothing to upload between here and the queue line.")
             return
-        self._upload_queue = list(pkgs)
-        self._run = {"total": len(pkgs), "done": 0, "errors": 0}
-        self.activity.emit(len(pkgs), 0.0)
-        for p in pkgs:
-            self._set_progress(p.name, 0.0)
+        self._up_active, self._up_stopped = True, False
+        self._up_tried, self._up_opts = set(), {}
         self._cancel.clear()
-        settings = dict(s)
-        queue = list(pkgs)
+        self._run = {"total": len(todo), "done": 0, "errors": 0}
+        self.activity.emit(len(todo), 0.0)
+        self._set_line_state("running")
+        self.log(f"Uploading {len(todo)} package{'s' if len(todo) > 1 else ''}…")
+        self._update_buttons()
+        self._upload_next()
 
-        def work():
-            for p in queue:
-                if self._cancel.is_set():
-                    break
+    def _upload_next(self):
+        """Start the next package between the current one and the queue line (asked about
+        duplicates when its turn comes), or finish."""
+        if not self._up_active:
+            return
+        if self._cancel.is_set():
+            self._finish_uploads()
+            return
+        by_name = {p.name: p for p in self.packages}
+        s = dict(self._settings())
+        for name in self._upload_range():
+            p = by_name.get(name)
+            if p is None or name in self._up_tried or not self._eligible(p):
+                continue
+            self._up_tried.add(name)
+            opts = self._resolve_upload_duplicates([p], s)
+            if name not in opts:               # cancelled at the duplicate question
+                self._run_step()
+                continue
+            if self._up_explicit is None:
+                self._up_anchor = name
+            if self._run["done"] + 1 > self._run["total"]:
+                self._run["total"] = self._run["done"] + 1      # a card dragged into the queue
+            self._upload_queue = [p]
+            self._set_progress(p.name, 0.0)
+            settings = dict(s)
+            o = opts[name]
+
+            def work(p=p, o=o, settings=settings):
                 try:
                     rec = lib.upload_package(p, settings, self.sig.log.emit,
-                                             lambda v, n=p.name: self.sig.progress.emit(n, v), self._cancel,
-                                             *opts[p.name])
+                                             lambda v, n=p.name: self.sig.progress.emit(n, v), self._cancel, *o)
                     self.sig.uploaded.emit(p.name, rec)
                 except ff.Cancelled:
                     self.sig.failed.emit(p.name, "Cancelled")
-                    break
                 except Exception as e:
                     self.sig.failed.emit(p.name, str(e))
-            self.sig.uploads_finished.emit()
+                self.sig.uploads_finished.emit()
 
-        self._upload_thread = threading.Thread(target=work, daemon=True, name="upload")
-        self._upload_thread.start()
-        self.log(f"Uploading {len(pkgs)} package{'s' if len(pkgs) > 1 else ''}…")
+            self._upload_thread = threading.Thread(target=work, daemon=True, name="upload")
+            self._upload_thread.start()
+            self._update_buttons()
+            return
+        self._finish_uploads()
+
+    def _finish_uploads(self):
+        stopped = self._cancel.is_set() or self._up_stopped
+        self._up_active = False
+        self._up_explicit = None
+        if self._run["total"]:
+            self.activity_finished.emit(self._run["errors"], self._run["total"])
+        self._run = {"total": 0, "done": 0, "errors": 0}
+        # Reached the queue line: it turns green until the next start (stopped: grey again).
+        self._set_line_state("idle" if stopped else "done")
         self._update_buttons()
+        self.log("Uploads stopped." if stopped else "Uploads finished.")
 
     @staticmethod
     def upload_folder(p: lib.Package, compress: bool, copy: int, s: dict) -> str:
@@ -963,6 +1110,7 @@ class LibraryPage(QWidget):
         return bool(self._settings().get("shrink_filename_upload", True))
 
     def stop_uploads(self):
+        self._up_stopped = True
         if self._uploading():
             self._cancel.set()
             self.log("Stopping upload…")
@@ -1014,15 +1162,12 @@ class LibraryPage(QWidget):
             self.activity.emit(max(0, r["total"] - r["done"]), min(1.0, r["done"] / r["total"]))
 
     def _on_uploads_finished(self):
+        """One package's upload thread is done: on to the next one in the queue."""
         self._upload_thread = None
-        if self._run["total"]:
-            self.activity_finished.emit(self._run["errors"], self._run["total"])
-        self._run = {"total": 0, "done": 0, "errors": 0}
         for p in self._upload_queue:     # never started (stopped)
             self._set_progress(p.name, None)
         self._upload_queue = []
-        self._update_buttons()
-        self.log("Uploads finished.")
+        self._upload_next()
 
     # ------------------------------------------------------------------ server
     def auto_refresh(self):

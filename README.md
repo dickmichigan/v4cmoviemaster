@@ -103,10 +103,14 @@ and the manifest stays complete.
   <img src="docs/screenshots/saved_as.png" width="740" alt="The preview header: title, IMDb ID, genres, search fields and the Saved as line">
 </p>
 
-### 4. Start the queue
+### 4. Encode
 
-Press **Start queue**. Movies encode one after another, each with a progress bar split into its
-steps (one segment per video, one for subtitles). The movie being encoded is caramel, finished ones
+Press **▶ Encode** to encode the selected movie, or **☰ Encode Queue** to encode every Ready movie
+from the top. A **queue line** marks where the queue stops: *Encode* puts it right under the chosen
+movie, *Encode Queue* at the bottom. Movies between the one encoding and the line go next, so drag
+cards (or the line itself) to change what's included. When the queue reaches the line it turns green
+with a ✔, and nothing more starts until you start it again. Each movie gets a progress bar split
+into its steps (one segment per video, one for subtitles). The movie being encoded is caramel, finished ones
 turn green and failed ones red (uploads in the Library use the same colours).
 
 If a movie has been encoded before, you're asked what to do: leave it out, overwrite it, or keep
@@ -132,7 +136,8 @@ fills up too, so you can keep an eye on it from anywhere.
 ### 5. Upload from the Library
 
 Open the **Library** tab. On the left is everything you've encoded; on the right, what's already on
-your Bunny.net storage zone. Select movies and press **Upload selected** (or **Upload all new**).
+your Bunny.net storage zone. Select a movie and press **▶ Upload**, or **☰ Upload Queue** for every
+movie that isn't uploaded yet; the same kind of queue line as on the Encode tab marks where it stops.
 When a movie is live, its card turns green, and the copy icon on the server card copies its JSON
 link. Folders that already exist on the server get the same Cancel / Overwrite / Make a copy
 question. With **Shrink filename** ticked (on by default) movies are uploaded under vowel-less
@@ -388,7 +393,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   edits, such as resolution or encoder, and added or removed streams are kept. **↺ Reset to preset** puts the
   defaults back to the master preset from *Settings → Encoding presets*. If the
   title match is wrong, fix *Search title / Year* and press *Look up*.
-* **Duplicates.** When you press *Start queue* (or a file finishes analysing while the queue runs),
+* **Duplicates.** When you press *Encode* / *Encode Queue* (or a file finishes analysing while the queue runs),
   any movie whose output folder already holds an encoded movie, or that another queued movie will
   also be saved as, gets a question: **Cancel** (leave it out; *Retry failed* puts it back),
   **Overwrite**, or **Make a copy**, which saves it as `Title Year (2)` in `title-year-2/`. Tick
@@ -406,9 +411,15 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   it's encoding), on a Library card it deletes the package from this PC (like *Delete…*), and on a
   server card it removes the movie from the server (like *Remove from server…*, with the same
   confirmation and safeguards).
-* **Start queue** encodes every *Ready* movie one after another. Files dropped while it runs are picked
-  up too. **Stop** cancels the current job and halts the queue. **Retry failed** puts failed or
-  cancelled jobs back to *Ready*.
+* **▶ Encode** encodes the selected movie; **☰ Encode Queue** encodes every *Ready* movie from the top.
+  The **queue line** (a divider with the queue icon in its middle) marks where the queue stops:
+  *Encode* moves it right under the chosen movie, *Encode Queue* to the bottom. Movies below the one
+  being encoded and above the line go next; the ones under the line wait. Cards and the line can be
+  dragged freely, also while encoding. The line is caramel while the queue runs, turns green with a
+  ✔ when the queue has reached it (nothing else starts until the next *Encode* / *Encode Queue*), and
+  goes grey when you press **Stop**. Files dropped during an *Encode Queue* run join the queue; at
+  other times they're added below the line. **Stop** cancels the current movie and halts the queue.
+  **Retry failed** puts failed or cancelled movies back to *Ready*.
 * The **Log** tab shows the full log for the selected movie. Double-click a finished movie to open its
   output folder.
 * Finished movies go to the **Library**. Nothing is uploaded at this stage.
@@ -420,8 +431,11 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   (green), *Incomplete on server* (uploaded, but the server copy now has a problem),
   *Gone from server* (uploaded once, but the folder has since disappeared from the server),
   *On server (not from here)*, or *Files missing*.
-* **Upload selected** or **Upload all new** sends packages to Bunny.net one after another, with
-  progress on each row. **Stop** cancels. When a movie's folder already exists on the server
+* **▶ Upload** uploads the selected movie and puts the queue line under it; **☰ Upload Queue** uploads
+  every movie that isn't uploaded yet, from the top, with the line at the bottom. As on the Encode tab,
+  the movies between the one uploading and the line go next (already uploaded ones are skipped), cards
+  and the line can be dragged (your order is kept), and the line turns green when the queue reaches
+  it. Each row shows its progress. **Stop** cancels. When a movie's folder already exists on the server
   (including your own earlier upload of it), you're asked: **Cancel** (leave it out),
   **Overwrite**, or **Make a copy**, which uploads it as `title-year-2/` with `Title Year (2)`
   file names.

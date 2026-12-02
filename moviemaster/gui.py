@@ -776,7 +776,7 @@ class MainWindow(QMainWindow):
         el.addLayout(bl)
         el.addStretch(2)
         self.queue_stack.addWidget(empty)
-        self.list = QListWidget()
+        self.list = theme.ReorderList()            # cards and the queue line can be dragged
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -784,6 +784,13 @@ class MainWindow(QMainWindow):
         theme.install_card_list(self.list)
         self.list.currentRowChanged.connect(self._selection_changed)
         self.list.itemDoubleClicked.connect(self._open_item)
+        self.list.reordered.connect(self._sync_order)
+        self._line_item = None                    # the queue line's row (created on the first start)
+        self._line = None
+        self._line_at = None                      # how many movies sit above the line
+        self._anchor = None                       # the movie the queue continues from
+        self._anchor_pos = 0
+        self._stopping = False
         self.queue_stack.addWidget(self.list)
         ll.addWidget(self.queue_stack, 1)
 
@@ -811,11 +818,22 @@ class MainWindow(QMainWindow):
         self.cancel_btn.setObjectName("Danger")
         self.cancel_btn.clicked.connect(self.stop)
         self.cancel_btn.setEnabled(False)
-        self.start_btn = QPushButton("Start queue")
+        self.encode_btn = QPushButton("Encode")
+        self.encode_btn.setIcon(theme.play_icon(theme.TEXT))
+        self.encode_btn.setIconSize(QSize(16, 16))
+        self.encode_btn.setMinimumHeight(34)
+        self.encode_btn.setToolTip("Encode the selected movie. The queue line moves under it: movies between\n"
+                                   "it and the line are encoded next.")
+        self.encode_btn.clicked.connect(self.start_single)
+        self.start_btn = QPushButton("Encode Queue")
         self.start_btn.setObjectName("Primary")
+        self.start_btn.setIcon(theme.queue_icon(theme.ACCENT_TEXT))
+        self.start_btn.setIconSize(QSize(18, 18))
         self.start_btn.setMinimumHeight(34)
-        self.start_btn.clicked.connect(self.start)
+        self.start_btn.setToolTip("Encode every Ready movie from the top. The queue line moves to the bottom.")
+        self.start_btn.clicked.connect(lambda: self.start())
         run.addWidget(self.cancel_btn)
+        run.addWidget(self.encode_btn)
         run.addWidget(self.start_btn, 1)
         ll.addLayout(run)
         split.addWidget(left)
@@ -935,11 +953,15 @@ class MainWindow(QMainWindow):
                 b.clear()
 
     def _encode_run(self) -> list[Job]:
-        """The jobs in the current (or last) queue run, including files added while it runs."""
+        """The jobs in the current (or last) queue run: the ones it took, plus the ones still between
+        it and the queue line (cards dragged in or out are counted as they are now)."""
         if self.thread is not None:
-            for j in self.jobs:
+            with self._lock:
+                rng = list(self._queue_range())
+            for j in rng:
                 if j.state in (READY, ANALYZING, RUNNING) and j not in self._run_jobs:
                     self._run_jobs.append(j)
+            self._run_jobs = [j for j in self._run_jobs if j.state not in (READY, ANALYZING) or j in rng]
         return [j for j in self._run_jobs if j in self.jobs]
 
     def _update_encode_badge(self):
@@ -1175,9 +1197,15 @@ class MainWindow(QMainWindow):
         self.count_lbl.setVisible(bool(n))
         self.queue_stack.setCurrentIndex(1 if n else 0)
         running = self.thread is not None
+        cur = self._current_job()
+        self.encode_btn.setEnabled(not running and cur is not None and cur.state in (READY, ANALYZING, FAILED, CANCELLED))
         self.start_btn.setEnabled(not running and ready > 0)
-        self.start_btn.setText("Working…" if running else (f"Start queue ({ready})" if ready else "Start queue"))
+        self.start_btn.setText("Encoding…" if running else (f"Encode Queue ({ready})" if ready else "Encode Queue"))
         self.cancel_btn.setEnabled(running)
+        if not n and self._line_item is not None:      # nothing queued: the line goes too
+            self.list.takeItem(self.list.row(self._line_item))
+            self._line_item = self._line = None
+            self._sync_order()
 
     def _summary_for(self, job: Job):
         if job.analysis is None:
@@ -1229,16 +1257,22 @@ class MainWindow(QMainWindow):
             w.warnings_clicked.connect(self._show_warnings)
             w.remove_clicked.connect(lambda j: self._remove([j]))
             item = QListWidgetItem()
+            item.setData(Qt.ItemDataRole.UserRole, id(job))
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
-            self.list.addItem(item)
+            line_row = self.list.row(self._line_item) if self._line_item is not None else -1
+            if self.thread is not None and line_row == self.list.count() - 1:
+                self.list.insertItem(line_row, item)     # "Encode Queue" is running: join the queue
+            else:
+                self.list.addItem(item)
             self.list.setItemWidget(item, w)
             self._items[id(job)] = (item, w)
+            self._sync_order()
             added.append(job)
             self._analyze(job)
         if added:
             self.log_app(f"Added {len(added)} file(s).")
             if self.list.currentRow() < 0 or len(added) == len(self.jobs):
-                self.list.setCurrentRow(self.jobs.index(added[0]))
+                self.list.setCurrentRow(self._row_of(added[0]))
         self._update_counts()
 
     def _analyze(self, job: Job):
@@ -1319,40 +1353,134 @@ class MainWindow(QMainWindow):
         """Warning pill on a queue card: select that movie and point at its warnings."""
         if job not in self.jobs:
             return
-        row = self.jobs.index(job)
+        row = self._row_of(job)
         if self.list.currentRow() != row:
             self.list.setCurrentRow(row)
         self.tabs.setCurrentIndex(0)
         self.preview.scroll_to_warnings()
 
     def _selection_changed(self, row: int):
-        job = self.jobs[row] if 0 <= row < len(self.jobs) else None
+        item = self.list.item(row) if row >= 0 else None
+        if item is not None and item is self._line_item:
+            return                                # the queue line: keep showing the last movie
+        job = self._job_of(item)
+        self._update_counts()
         self.preview.show_job(job)
         self.log_view.clear()
         self.log_view.setPlainText("\n".join(job.log if job else self.app_log))
         self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
 
+    def _queue_range(self) -> list[Job]:
+        """The movies the running queue may still pick: from the one it continues from down to the
+        queue line (call with self._lock held)."""
+        stop = self._line_at if self._line_at is not None else len(self.jobs)
+        if self._anchor in self.jobs:
+            start = self.jobs.index(self._anchor)
+        else:
+            start = min(self._anchor_pos, len(self.jobs))
+        return self.jobs[start:stop]
+
     def _next_job(self) -> Job | None:
+        """Called by the worker thread: the next Ready movie below the current one and above the
+        queue line (cards and the line can be dragged meanwhile)."""
         while True:
             with self._lock:
-                for j in self.jobs:
+                rng = self._queue_range()
+                for j in rng:
                     if j.state == READY:
                         j.state = RUNNING
                         j.status = "Starting"
                         j.progress = 0.0
                         j.error = None
+                        self._anchor, self._anchor_pos = j, self.jobs.index(j)
                         return j
-                waiting = any(j.state == ANALYZING for j in self.jobs)
+                waiting = any(j.state == ANALYZING for j in rng)
             if not waiting or (self.worker and self.worker.stop_after_current):
                 return None
             time.sleep(0.3)
 
+    # ------------------------------------------------------------------ queue line + order
+    def _job_of(self, item) -> Job | None:
+        if item is None:
+            return None
+        entry = self._items.get(item.data(Qt.ItemDataRole.UserRole))
+        return entry[1].job if entry else None
+
+    def _row_of(self, job: Job) -> int:
+        entry = self._items.get(id(job))
+        return self.list.row(entry[0]) if entry else -1
+
+    def _current_job(self) -> Job | None:
+        return self._job_of(self.list.currentItem())
+
+    def _sync_order(self):
+        """The list (after a drag, add or remove) is the truth: rebuild the queue order and the
+        line's position from it."""
+        order, line_at = [], None
+        for r in range(self.list.count()):
+            it = self.list.item(r)
+            if it is self._line_item:
+                line_at = len(order)
+                continue
+            j = self._job_of(it)
+            if j is not None:
+                order.append(j)
+        with self._lock:
+            self.jobs[:] = order
+            self._line_at = line_at
+        self._update_encode_badge()
+
+    def _place_line(self, after: Job | None):
+        """Put the queue line under ``after`` (or at the bottom)."""
+        if self._line_item is None:
+            self._line = theme.QueueLine("encode")
+            self._line_item = QListWidgetItem()
+            self._line_item.setData(Qt.ItemDataRole.UserRole, theme.LINE_KEY)
+            self._line_item.setSizeHint(QSize(100, theme.QueueLine.HEIGHT))
+            self.list.addItem(self._line_item)
+            self.list.setItemWidget(self._line_item, self._line)
+        src = self.list.row(self._line_item)
+        dest = self._row_of(after) + 1 if after is not None else self.list.count()
+        self.list.move_row(src, dest)
+        self._sync_order()
+
+    def _set_line_state(self, state: str):
+        if self._line is not None:
+            self._line.set_state(state)
+
+    def start_single(self):
+        """▶ Encode: the selected movie now; the queue line moves under it."""
+        job = self._current_job()
+        if self.thread is not None or job is None:
+            return
+        if job.state in (FAILED, CANCELLED):
+            job.state, job.status, job.progress, job.error = READY, "Ready", 0.0, None
+            self._refresh_job(job)
+        if job.state not in (READY, ANALYZING):
+            return
+        self._place_line(job)
+        with self._lock:
+            self._anchor, self._anchor_pos = job, self.jobs.index(job)
+        if job.state == READY:
+            self._check_duplicates([job])
+        if job.state in (READY, ANALYZING):
+            self._start_worker()
+
     def start(self):
+        """☰▶ Encode Queue: every Ready movie from the top; the queue line moves to the bottom."""
         if self.thread is not None or not any(j.state in (READY, ANALYZING) for j in self.jobs):
             return
+        self._place_line(None)
+        with self._lock:
+            self._anchor, self._anchor_pos = None, 0
         self._check_duplicates([j for j in self.jobs if j.state == READY])
         if not any(j.state in (READY, ANALYZING) for j in self.jobs):
             return
+        self._start_worker()
+
+    def _start_worker(self):
+        self._stopping = False
+        self._set_line_state("running")
         self.thread = QThread()
         self.worker = Worker(self._next_job, lambda: dict(self.settings))
         self.worker.moveToThread(self.thread)
@@ -1369,6 +1497,7 @@ class MainWindow(QMainWindow):
         self._update_counts()
 
     def stop(self):
+        self._stopping = True
         if self.worker:
             self.worker.stop_after_current = True
             self.worker.cancel.set()
@@ -1409,7 +1538,9 @@ class MainWindow(QMainWindow):
             self.thread.wait()
         self.thread = None
         self.worker = None
-        self.log_app("Queue finished.")
+        # Reached the queue line: it turns green until the next start. (Stopped: back to grey.)
+        self._set_line_state("idle" if self._stopping else "done")
+        self.log_app("Queue stopped." if self._stopping else "Queue finished.")
         run = [j for j in self._run_jobs if j in self.jobs]
         if run:
             failed = sum(1 for j in run if j.state == FAILED)
@@ -1423,8 +1554,8 @@ class MainWindow(QMainWindow):
                 self.preview.refresh()
 
     def _selected_jobs(self) -> list[Job]:
-        rows = sorted({self.list.row(i) for i in self.list.selectedItems()})
-        return [self.jobs[r] for r in rows if 0 <= r < len(self.jobs)]
+        items = sorted(self.list.selectedItems(), key=self.list.row)
+        return [j for j in (self._job_of(i) for i in items) if j is not None]
 
     def _remove(self, jobs: list[Job]):
         for j in jobs:
@@ -1432,8 +1563,7 @@ class MainWindow(QMainWindow):
                 continue
             item, _w = self._items.pop(id(j))
             self.list.takeItem(self.list.row(item))
-            with self._lock:
-                self.jobs.remove(j)
+        self._sync_order()
         self._selection_changed(self.list.currentRow())
         self._update_counts()
 
@@ -1525,7 +1655,9 @@ class MainWindow(QMainWindow):
                 self._refresh_job(j)
 
     def _open_item(self, item: QListWidgetItem):
-        job = self.jobs[self.list.row(item)]
+        job = self._job_of(item)
+        if job is None:
+            return
         folder = job.result["folder"] if job.result else str(Path(job.path).parent)
         if sys.platform == "win32":
             os.startfile(folder)  # type: ignore[attr-defined]
