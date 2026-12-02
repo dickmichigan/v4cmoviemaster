@@ -33,14 +33,6 @@ X264_PRESET = "slower"
 X264_PRESET_FAST = "medium"
 NVENC_PRESET, NVENC_PRESET_FAST = "p6", "p4"
 
-# Made for streaming: players can only start decoding at a keyframe, so after a seek they need the
-# whole stretch from the previous one. x264's default (one every 250 frames, ~10 s) made seeking
-# stall; a keyframe every 2 s (plus scene cuts) is the usual for web video. The bitrate is also
-# capped (VBV) so busy scenes can't burst to 5-6x the average and stall the download after a seek.
-GOP_SECONDS = 2.0
-MAXRATE_X = 1.5        # peak bitrate as a multiple of the target
-BUFSIZE_X = 2.0        # VBV buffer as a multiple of the target (about 1.3 s at the peak rate)
-
 def kbps_to_gib(kbps: float, seconds: float) -> float:
     return kbps * 1000 * seconds / 8 / 2**30
 
@@ -343,19 +335,15 @@ def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, p
     if plan.filters:
         vargs += ["-vf", ",".join(plan.filters)]
     vargs += ["-fps_mode", "cfr", "-r", str(src.fps)]
-    fps = float(src.fps) if src.fps else 24.0
-    gop = max(12, round(fps * GOP_SECONDS))
-    vargs += ["-g", str(gop), "-keyint_min", str(max(1, round(fps)))]       # see GOP_SECONDS
-    maxrate, bufsize = f"{round(br * MAXRATE_X)}k", f"{round(br * BUFSIZE_X)}k"
     if v.get("encoder", "libx264") == "h264_nvenc":
         vargs += ["-c:v", "h264_nvenc", "-preset", NVENC_PRESET if slow else NVENC_PRESET_FAST, "-tune", "hq", "-rc", "vbr",
-                  "-b:v", f"{br}k", "-maxrate", maxrate, "-bufsize", bufsize,
+                  "-b:v", f"{br}k", "-maxrate", f"{br * 2}k", "-bufsize", f"{br * 2}k",
                   "-profile:v", "high"]
         if v.get("two_pass", True):
             vargs += ["-multipass", "fullres"]
     else:
         vargs += ["-c:v", "libx264", "-preset", X264_PRESET if slow else X264_PRESET_FAST,
-                  "-b:v", f"{br}k", "-maxrate", maxrate, "-bufsize", bufsize, "-profile:v", "high"]
+                  "-b:v", f"{br}k", "-profile:v", "high"]
     extra = (v.get("extra_video_args") or "").strip()
     if extra:
         from .ffmpeg_tools import split_args
