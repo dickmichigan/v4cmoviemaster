@@ -249,6 +249,8 @@ class SettingsPage(QWidget):
     discarded = Signal()
     _tools_checked = Signal(int, object)          # from the background tool check
     key_checked = Signal()                         # Test connection checked a Bunny.net API key
+    update_check = Signal()                        # Updates tab: "Check for updates" pressed
+    update_install = Signal()                      # Updates tab: "Update and restart…" pressed
 
     def __init__(self, settings: dict, parent=None):
         super().__init__(parent)
@@ -266,13 +268,16 @@ class SettingsPage(QWidget):
         # Two groups of sections, pushed to the left and right of the header: the app's own settings,
         # and the services and tools (in the same order as the status pills in the top bar).
         left = [(self._general_tab(), "General"), (self._presets_tab(), "Encoding presets"),
-                (self.theme_tab, "Theme")]
+                (self.theme_tab, "Theme"), (self._updates_tab(), "Updates")]
         right = [(self._ffmpeg_tab(), "FFmpeg"), (self._ocr_tab(), "Subtitle OCR"),
                  (self._opensubs_tab(), "OpenSubtitles"), (self._metadata_tab(), "OMDb"),
                  (self._bunny_tab(), "Bunny.net")]
         for widget, name in left + right:
             tabs.addTab(self._scrolling(widget), name)
         tabs.tabBar().hide()                      # replaced by the split header below
+        # the update-badge toggle is in General and in Updates: one setting, two boxes
+        self.notify_updates.toggled.connect(self.notify_updates2.setChecked)
+        self.notify_updates2.toggled.connect(self.notify_updates.setChecked)
         self._check_tools()
 
         header = QHBoxLayout()
@@ -284,7 +289,12 @@ class SettingsPage(QWidget):
         for i, (_w, name) in enumerate(left + right):
             if i == len(left):
                 header.addStretch(1)
-            b = QPushButton(name)
+            if name == "Updates":                # holds the "update waiting" badge
+                b = theme.NavButton(name, "SectionTab")
+                self._update_badge = theme.TabBadge(16)
+                b.add_badge(self._update_badge)
+            else:
+                b = QPushButton(name)
             b.setObjectName("SectionTab")
             b.setProperty("group", "app" if i < len(left) else "tool")
             b.setCheckable(True)
@@ -355,6 +365,121 @@ class SettingsPage(QWidget):
                 b.style().polish(b)
             if name == "Bunny.net":
                 _TabShield.set(b, shield)
+
+    # ------------------------------------------------------------------ Updates
+    def _updates_tab(self) -> QWidget:
+        from . import __version__
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(*TAB_MARGINS)
+        v.setSpacing(10)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        ver = QLabel(f"V4C Movie Master <b>{__version__}</b>")
+        ver.setTextFormat(Qt.TextFormat.RichText)
+        top.addWidget(ver)
+        top.addStretch(1)
+        self.update_btn = QPushButton("Check for updates")
+        self.update_btn.setMinimumWidth(170)
+        self.update_btn.clicked.connect(self._update_btn_clicked)
+        top.addWidget(self.update_btn)
+        v.addLayout(top)
+        self.update_status = QLabel("")
+        self.update_status.setObjectName("Muted")
+        self.update_status.setWordWrap(True)
+        self.update_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        v.addWidget(self.update_status)
+        self.notify_updates2 = QCheckBox("Show a badge on the Settings tab when an update is waiting")
+        self.notify_updates2.setToolTip("The same setting as in General. The app never pops up about updates; "
+                                        "you check here whenever you like.")
+        self.notify_updates2.setChecked(self.s.get("notify_updates", True))
+        v.addWidget(self.notify_updates2)
+        v.addWidget(_section_label("CHANGELOG"))
+        from PySide6.QtWidgets import QTextBrowser
+        self.changelog = QTextBrowser()
+        self.changelog.setOpenExternalLinks(True)
+        self.changelog.setObjectName("Changelog")
+        self.changelog.setFrameShape(QFrame.Shape.NoFrame)
+        self.changelog.setStyleSheet("QTextBrowser#Changelog { background: transparent; }")
+        v.addWidget(self.changelog, 1)
+        self._update_info = None
+        self.show_update(None)
+        return w
+
+    def _update_btn_clicked(self):
+        info = self._update_info
+        if info is not None and info.available:
+            self.update_install.emit()
+        else:
+            self.update_check.emit()
+
+    def set_update_busy(self, text: str):
+        self.update_btn.setEnabled(False)
+        self.update_status.setText(text)
+
+    def show_update(self, info, checked_at: str = "", pending: dict | None = None):
+        """``info``: an updater.UpdateInfo from a check (None = not checked in this session);
+        ``pending``: the update found earlier and not installed yet ({"version", "sha"})."""
+        from . import __version__, updater
+        self._update_info = info
+        self.update_btn.setEnabled(True)
+        new_text = ""
+        if info is not None and not info.supported:
+            self.update_btn.setText("Check for updates")
+            self.update_btn.setEnabled(False)
+            status = info.note
+        elif info is not None and info.error:
+            self.update_btn.setText("Check for updates")
+            status = f"Couldn't check for updates: {info.error}"
+        elif info is not None and info.available:
+            self.update_btn.setText("Update and restart…")
+            what = f"Version {info.remote_version}" if info.remote_version and \
+                updater.version_tuple(info.remote_version) > updater.version_tuple(__version__) else "An update"
+            status = (f"{what} is available ({info.behind} change{'s' if info.behind != 1 else ''} "
+                      f"since this copy).")
+            new_text = info.remote_changelog
+        elif info is not None:
+            self.update_btn.setText("Check for updates")
+            status = "You're up to date." + (f" Checked {checked_at}." if checked_at else "")
+        else:
+            self.update_btn.setText("Check for updates")
+            pv = (pending or {}).get("version") or ""
+            status = (f"An update{(' to ' + pv) if pv else ''} is waiting. Press Check for updates to "
+                      "see what's new." if pending else "Not checked yet.")
+        self.update_status.setText(status)
+        self.changelog.setHtml(self._changelog_html(new_text))
+
+    @staticmethod
+    def _changelog_html(remote_text: str = "") -> str:
+        """The changelog (GitHub's newer one when an update is available), newest first; versions
+        newer than this copy are marked New."""
+        import html
+        import re as _re
+        from . import __version__, updater
+        mine = updater.version_tuple(__version__)
+        releases = updater.parse_changelog(remote_text) or updater.parse_changelog(updater.local_changelog())
+        if not releases:
+            return f"<p style='color:{theme.MUTED}'>No changelog found.</p>"
+        out = []
+        for r in releases:
+            new = updater.version_tuple(r.version) > mine
+            tag = (f" <span style='color:{theme.ACCENT}; font-weight:600'>&nbsp;New</span>" if new else "")
+            here = (f" <span style='color:{theme.MUTED}'>&nbsp;(this copy)</span>"
+                    if updater.version_tuple(r.version) == mine else "")
+            date = f" <span style='color:{theme.MUTED}; font-weight:400'>· {html.escape(r.date)}</span>" if r.date else ""
+            out.append(f"<h3 style='margin:14px 0 4px 0'>{html.escape(r.version)}{date}{tag}{here}</h3><ul style='margin-top:0'>")
+            for it in r.items:
+                t = html.escape(it)
+                t = _re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+                out.append(f"<li style='margin-bottom:4px'>{t}</li>")
+            out.append("</ul>")
+        return "".join(out)
+
+    def set_update_badge(self, on: bool, tip: str = ""):
+        if on:
+            self._update_badge.set_update(tip)
+        else:
+            self._update_badge.clear()
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -462,6 +587,11 @@ class SettingsPage(QWidget):
         self.speed_mb = QCheckBox("Show upload speed in megabytes per second (MB/s) instead of megabits (Mbps)")
         self.speed_mb.setChecked(self.s.get("speed_in_megabytes", False))
         f.addRow("", self.speed_mb)
+        self.notify_updates = QCheckBox("Show a badge on the Settings tab when an update is waiting")
+        self.notify_updates.setToolTip("The same setting as in Updates. The app never pops up about updates; "
+                                       "check for them in Settings → Updates.")
+        self.notify_updates.setChecked(self.s.get("notify_updates", True))
+        f.addRow("", self.notify_updates)
         # duplicates: what to do without asking (the duplicate dialog's "Always" boxes set these too)
         from .naming_dialogs import DUP_CHOICES
         self.dup_combos = {}
@@ -1046,6 +1176,7 @@ class SettingsPage(QWidget):
             "auto_start": self.auto_start.isChecked(),
             "delete_local_after_upload": self.delete_local.isChecked(),
             "speed_in_megabytes": self.speed_mb.isChecked(),
+            "notify_updates": self.notify_updates.isChecked(),
             **{k: c.currentData() for k, c in self.dup_combos.items()},
             "extract_subtitles": self.extract_subs.isChecked(),
             "include_sidecar_subtitles": self.sidecar_subs.isChecked(),

@@ -1450,6 +1450,8 @@ class TabBadge(QWidget):
             progress, with the number of files still to process in the middle.
     done  : the circle grows to fill the throbber's space and turns green with a checkmark.
     error : the same size, red with an exclamation mark (``kind="error"`` badges only show this).
+    update: an accent-coloured circle with an up arrow cut out of it (``set_update()``): a new
+            version is waiting (Settings → Updates).
     """
 
     def __init__(self, size: int = 24, kind: str = "status", parent: QWidget | None = None):
@@ -1482,6 +1484,13 @@ class TabBadge(QWidget):
         self._grow = 0.0
         self.setToolTip(tip)
         self._run()
+
+    def set_update(self, tip: str = ""):
+        self.state = "update"
+        self._timer.stop()
+        self.setToolTip(tip)
+        self.show()
+        self.update()
 
     def clear(self):
         self.state = "idle"
@@ -1546,6 +1555,20 @@ class TabBadge(QWidget):
             p.setPen(QColor(PANEL))              # "negative space": the number in the bar's dark colour
             p.drawText(QPointF(x, y), txt)
             return
+        if self.state == "update":
+            r = outer - 0.5
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(ACCENT))
+            p.drawEllipse(c, r, r)
+            w = max(1.8, s / 9)
+            p.setPen(QPen(QColor(BG), w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                          Qt.PenJoinStyle.RoundJoin))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            top, bot, arm = c.y() - s * 0.24, c.y() + s * 0.24, s * 0.2
+            p.drawLine(QPointF(c.x(), top + w * 0.3), QPointF(c.x(), bot))
+            p.drawPolyline(QPolygonF([QPointF(c.x() - arm, top + arm), QPointF(c.x(), top),
+                                      QPointF(c.x() + arm, top + arm)]))
+            return
         if self.state not in ("done", "error"):
             return
         t = 1 - (1 - self._grow) ** 3        # ease out
@@ -1581,12 +1604,12 @@ class NavButton(QPushButton):
 
     GAP = 4
 
-    def __init__(self, text: str):
+    def __init__(self, text: str, object_name: str = "Nav", pad: int = 16):
         super().__init__(text)
-        self.setObjectName("Nav")
+        self.setObjectName(object_name)
         self.setCheckable(True)
         self._badges: list[TabBadge] = []
-        self._pad = 16
+        self._base_pad = self._pad = pad
 
     def add_badge(self, badge: "TabBadge"):
         badge.setParent(self)
@@ -1603,10 +1626,10 @@ class NavButton(QPushButton):
     def _relayout(self):
         shown = [b for b in self._badges if not b.isHidden()]
         need = (sum(b.width() for b in shown) + self.GAP * (len(shown) - 1) + 8) if shown else 0
-        pad = 16 + max(0, need - 4)
+        pad = self._base_pad + max(0, need - 4)
         if pad != self._pad:
             self._pad = pad
-            self.setStyleSheet(f"QPushButton#Nav {{ padding-right: {pad}px; }}")
+            self.setStyleSheet(f"QPushButton#{self.objectName()} {{ padding-right: {pad}px; }}")
             self.updateGeometry()
         self._place()
 

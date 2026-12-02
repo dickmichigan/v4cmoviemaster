@@ -191,11 +191,30 @@ picture subtitles) installs with one click from the top bar's **Install OCR** bu
 1. Download **`tools/Setup V4C Movie Master.bat`** and double-click it, once. It installs Git and
    Python with winget if they're missing, then clones this repo into a **V4C Movie Master** folder
    on your Desktop and starts the app.
-2. From then on, double-click **`Update and Run.bat`** in that folder. It runs `git pull`, updates the
-   Python dependencies if needed, and starts the newest version.
+2. From then on, update from inside the app (*Settings → Updates*, see [Updates](#updates)), or
+   double-click **`Update and Run.bat`** in that folder. It runs `git pull`, updates the Python
+   dependencies if needed, and starts the newest version.
 
 Your settings, the downloaded ffmpeg and your encoded movies live outside this folder, so updating
 never touches them.
+
+### Updates
+
+*Settings → Updates* shows the version you have and the changelog. **Check for updates** looks at
+GitHub. If there's a newer version, it shows what's new (marked **New** in the changelog) and asks
+whether to update and restart. If something is running (encodes, analysis, uploads, removals
+from the server, or unsaved settings), that question lists what a restart would stop first.
+Updating downloads the new version (`git pull`), refreshes the Python packages when they changed,
+and starts the app again. If files in the app folder were edited, git won't overwrite them and the
+app says so instead.
+
+The app never pops up about updates on its own. In the background (at start and every 6 hours) it
+only checks quietly, and when a new version is waiting it puts a small **up-arrow badge** on the
+Settings tab and on *Updates*. The badge stays until that update is installed. You can switch it
+off with *Show a badge on the Settings tab when an update is waiting*, in General or in Updates
+(one setting, two boxes). With it off, the app doesn't check in the background at all. Updating
+from the app needs the auto-updating folder above. The packaged `.exe` build points you to the
+releases page instead.
 
 ### Run from source
 
@@ -297,13 +316,14 @@ files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per ta
 
 | Tab | What to fill in |
 |---|---|
-| **General** | Local output folder, auto-start, deleting local files after upload, upload speed in Mbps or MB/s, what to do when a movie is already encoded / already on the server (*Ask each time*, *Skip*, *Overwrite* or *Make a copy*; the **Always** box under a button in that question sets it too; with a rule set, the question still appears and you have 30 seconds to choose before the rule is applied to the rest of that batch), which subtitles to convert, preferred audio language |
+| **General** | Local output folder, auto-start, deleting local files after upload, upload speed in Mbps or MB/s, the update badge (the same setting as in Updates), what to do when a movie is already encoded / already on the server (*Ask each time*, *Skip*, *Overwrite* or *Make a copy*; the **Always** box under a button in that question sets it too; with a rule set, the question still appears and you have 30 seconds to choose before the rule is applied to the rest of that batch), which subtitles to convert, preferred audio language |
 | **FFmpeg** | ffmpeg/ffprobe paths (blank = auto-detect), *Check tools*, *Download / update ffmpeg* |
 | **Subtitle OCR** | OCR on/off for picture subtitles, Tesseract path, *Install / update Tesseract*, *Add OCR languages…* |
 | **Encoding presets** | Each preset defines up to **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. New movies use the preset you last picked in a movie's preview. Built in: *1080p + 720p* (x264 or NVENC) and *Basic*: one 1080p stream at 2400k with stereo 128k audio and no subtitle tracks (no OpenSubtitles lookups). Every preset matches the source: a bitrate above the source's is lowered to it (video to the nearest 100k, audio to the nearest usual AAC rate), and streams that would come out at the same resolution (a 720p source with the 1080p + 720p preset) are encoded once. A bitrate you set on a stream yourself is kept. |
 | **OMDb** | OMDb API key (free at omdbapi.com). Without one, the title and year come from the file name. |
 | **OpenSubtitles** | API key (opensubtitles.com → profile → API consumers), plus your username and password (optional, but without a login the daily download allowance is tiny). *Download automatically* fetches the best match when a movie has no subtitles at all, in the languages listed (default `eng`). |
 | **Theme** | Colour scheme (built-in presets or your own), every colour, and UI scale. See [Themes and UI scale](#themes-and-ui-scale). |
+| **Updates** | The version you have, the changelog (from 1.0), and **Check for updates**. See [Updates](#updates). |
 | **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder. Optionally add your **account API key** (bunny.net → Account settings → API key) so removed or replaced movies are also cleared from the CDN cache. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
 
 Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifest template is stored in
@@ -646,6 +666,8 @@ moviemaster/bunny.py        bunny.net storage uploads + public URLs
 moviemaster/manifest.py     JSON template rendering
 moviemaster/config.py       defaults, presets, settings persistence
 moviemaster/taskbar.py      taskbar progress bar and "finished" flash (Windows; Linux docks via D-Bus)
+moviemaster/updater.py      update check and install (git fetch / pull, restart)
+moviemaster/assets/CHANGELOG.md  the changelog shown in Settings → Updates
 moviemaster/desktop.py      everything OS-specific: app identity, opening folders, tool installs, fonts
 moviemaster/icon.py         app icon (moviemaster/assets/icon.png) for the window and the .exe
 docs/screenshots/           the pictures in this README

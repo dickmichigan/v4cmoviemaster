@@ -805,6 +805,8 @@ class MainWindow(QMainWindow):
             tm.timeout.connect(lambda i=i: self._clear_badges(i, only_finished=True))
             self._badge_timers.append(tm)
         self.nav_settings = theme.NavButton("Settings")
+        self.update_badge = theme.TabBadge(20)          # up arrow: an update is waiting (Settings → Updates)
+        self.nav_settings.add_badge(self.update_badge)
         self.nav_settings.clicked.connect(lambda: self.show_page(2))
         self.nav_settings.installEventFilter(self)   # hover: start building the page before the click
         tl.addWidget(self.nav_settings)
@@ -994,6 +996,7 @@ class MainWindow(QMainWindow):
         self._library_count(sum(1 for p in self.library.packages if not p.upload))
         self.log_app("Ready. Drop movie files anywhere on the window.")
         QTimer.singleShot(400, self._first_run_ffmpeg_check)
+        self._init_updates()
 
     # ------------------------------------------------------------------ pages
     def show_page(self, i: int):
@@ -1970,6 +1973,9 @@ class MainWindow(QMainWindow):
         self.settings_lay.addWidget(page)
         self.settings_page = page
         page.set_section_states(self._tool_states, self._bunny_shield)
+        page.update_check.connect(lambda: self.check_for_updates(manual=True))
+        page.update_install.connect(self.install_update)
+        self._show_update_state()
 
     def _ensure_settings_page(self):
         """Build the Settings page once and keep it. It's rebuilt only when the saved settings were
@@ -2002,7 +2008,8 @@ class MainWindow(QMainWindow):
 
     # Settings that are changed outside the Settings page (toggles on the Encode / Library tabs, the
     # preset picked in a preview): a Settings page built earlier mustn't put back its older copy.
-    LIVE_KEYS = ("shrink_filename_encode", "shrink_filename_upload", "slow_encoding", "active_preset")
+    LIVE_KEYS = ("shrink_filename_encode", "shrink_filename_upload", "slow_encoding", "active_preset",
+                 "update_pending")
 
     def _settings_saved(self, new: dict):
         new = dict(new)
@@ -2010,10 +2017,14 @@ class MainWindow(QMainWindow):
         for k in self.LIVE_KEYS:
             if k in self.settings and (k != "active_preset" or self.settings[k] in names):
                 new[k] = self.settings[k]
+        was_on = self.settings.get("notify_updates", True)
         self._apply_settings(new)
         if self.settings_page is not None:
             self.settings_page.mark_saved()
             self.settings_page._source = self._settings_key()
+        self._show_update_state()                  # the badge toggle may have changed
+        if self.settings.get("notify_updates", True) and not was_on:
+            self.check_for_updates(manual=False)
 
     def open_settings(self, tab: str | None = None):
         """Show the Settings tab (optionally at one section, e.g. from a status pill)."""
@@ -2099,7 +2110,180 @@ class MainWindow(QMainWindow):
             QProcess.startDetached(sys.executable, [] if frozen else [os.path.abspath(sys.argv[0])])
             QApplication.instance().quit()
 
+    # ------------------------------------------------------------------ updates
+    # Never a popup unless you asked: a quiet check (at start and every few hours, only while the
+    # badge is switched on) just sets the up-arrow badge on Settings and on Settings → Updates.
+    UPDATE_EVERY_MS = 6 * 3600 * 1000
+
+    def _init_updates(self):
+        self._update_info = None              # the last check's result (this session)
+        self._update_checked_at = ""
+        self._update_checking = False
+        self._updating = False                # installing / restarting: closing mustn't ask anything
+        self._update_installed = True         # is the remembered pending update already in this copy?
+        self._update_sig = _UpdateSignals()
+        self._update_sig.checked.connect(self._update_checked)
+        self._update_sig.installed.connect(self._update_installed_done)
+        self._update_sig.pending.connect(self._pending_known)
+        pend = self.settings.get("update_pending") or {}
+        if pend.get("sha"):                   # remembered from an earlier check: still waiting?
+            def known():
+                from . import updater
+                self._update_sig.pending.emit(updater.is_installed(pend["sha"]))
+            threading.Thread(target=known, daemon=True, name="update-pending").start()
+        self._update_timer = QTimer(self)
+        self._update_timer.setInterval(self.UPDATE_EVERY_MS)
+        self._update_timer.timeout.connect(lambda: self.check_for_updates(manual=False))
+        self._update_timer.start()
+        QTimer.singleShot(15000, lambda: self.check_for_updates(manual=False))
+
+    def _pending_known(self, installed: bool):
+        self._update_installed = installed
+        if installed and (self.settings.get("update_pending") or {}).get("sha"):
+            self.settings["update_pending"] = {}          # it's in: the badge goes for good
+            save_settings(self.settings)
+        self._show_update_state()
+
+    def update_waiting(self) -> dict:
+        """The update found on GitHub and not installed yet ({"sha", "version"}), else {}."""
+        pend = self.settings.get("update_pending") or {}
+        return pend if pend.get("sha") and not self._update_installed else {}
+
+    def _show_update_state(self):
+        pend = self.update_waiting()
+        on = bool(pend) and self.settings.get("notify_updates", True)
+        v = pend.get("version") or ""
+        tip = f"Update{(' to ' + v) if v else ''} available: Settings → Updates"
+        if on:
+            self.update_badge.set_update(tip)
+        else:
+            self.update_badge.clear()
+        page = self.settings_page
+        if page is not None:
+            page.set_update_badge(on, tip)
+            if not self._update_checking and not self._updating:
+                page.show_update(self._update_info, self._update_checked_at, pend)
+
+    def check_for_updates(self, manual: bool = False):
+        """``manual``: the Check button (shows the result, offers to install). Otherwise a quiet
+        background check, only while the badge is on; it never shows anything but the badge."""
+        if self._update_checking or self._updating:
+            return
+        if not manual and not self.settings.get("notify_updates", True):
+            return
+        self._update_checking = True
+        if manual and self.settings_page is not None:
+            self.settings_page.set_update_busy("Checking for updates…")
+
+        def work():
+            from . import updater
+            self._update_sig.checked.emit(updater.check(fetch=True), manual)
+        threading.Thread(target=work, daemon=True, name="update-check").start()
+
+    def _update_checked(self, info, manual: bool):
+        from datetime import datetime
+        self._update_checking = False
+        if manual or info.available or not info.error:
+            self._update_info = info
+            self._update_checked_at = datetime.now().strftime("%H:%M")
+        if info.supported and not info.error:
+            new = {"sha": info.remote_sha, "version": info.remote_version} if info.available else {}
+            if new != (self.settings.get("update_pending") or {}):
+                self.settings["update_pending"] = new
+                save_settings(self.settings)
+            self._update_installed = not info.available
+        self._show_update_state()
+        if manual and info.available:
+            self.install_update()                 # you asked: offer it right away
+
+    def _busy_work(self) -> list[str]:
+        """What an update restart would interrupt."""
+        out = []
+        running = sum(1 for j in self.jobs if j.state == RUNNING)
+        if self.thread is not None:
+            out.append(f"the encode queue ({running or 1} movie{'s' if running > 1 else ''} encoding)")
+        if any(j.state == ANALYZING for j in self.jobs):
+            out.append("movies still being analyzed")
+        if self.library._uploading():
+            out.append("the upload queue")
+        if getattr(self.library, "_deleting", None):
+            out.append("removing movies from the server")
+        if self.settings_page is not None and self.settings_page.is_dirty():
+            out.append("unsaved changes in Settings (they'd be lost)")
+        return out
+
+    def install_update(self):
+        """Ask (with what it would interrupt), then download, install and restart."""
+        from html import escape
+        info = self._update_info
+        if self._updating or info is None or not info.available:
+            return
+        v = info.remote_version
+        heading = f"Update to version {escape(v)} and restart?" if v and v != __version__ else \
+            "Install the update and restart?"
+        text = (f"<b>{heading}</b><br><br>{info.behind} change{'s' if info.behind != 1 else ''} since this "
+                "copy. The changelog is in Settings → Updates.")
+        busy = self._busy_work()
+        if busy:
+            text += ("<br><br><span style='color:%s'>⚠ Restarting will stop:</span><br>" % theme.PILLS["warn"][0]
+                     + "<br>".join(f"&nbsp;&nbsp;• {escape(b)}" for b in busy)
+                     + "<br><br>Stopped encodes start over next time; finished movies are kept.")
+        box = QMessageBox(QMessageBox.Icon.Question if not busy else QMessageBox.Icon.Warning, "Update", text,
+                          parent=self)
+        box.setTextFormat(Qt.TextFormat.RichText)
+        go = box.addButton("Update and restart" if not busy else "Stop and update", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(go if not busy else None)
+        box.exec()
+        if box.clickedButton() is not go:
+            return
+        self._updating = True
+        if self.settings_page is not None:
+            self.settings_page.set_update_busy("Installing the update…")
+        self.log_app("Installing the update…")
+
+        def work():
+            from . import updater
+            try:
+                ver = updater.apply(log=lambda m: None)
+                self._update_sig.installed.emit(ver, "")
+            except Exception as e:
+                self._update_sig.installed.emit("", str(e))
+        threading.Thread(target=work, daemon=True, name="update-install").start()
+
+    def _update_installed_done(self, version: str, error: str):
+        from . import updater
+        if error:
+            self._updating = False
+            self.log_app(f"✘ Update failed: {error}")
+            self._show_update_state()
+            if self.settings_page is not None:
+                self.settings_page.update_status.setText(f"The update couldn't be installed: {error}")
+            QMessageBox.warning(self, "Update", f"The update couldn't be installed.\n\n{error}")
+            return
+        self.log_app(f"Updated to {version}. Restarting…")
+        env = dict(os.environ)
+        if _SCALE_FROM_SETTINGS:
+            env.pop("QT_SCALE_FACTOR", None)      # the new copy reads the UI scale from Settings again
+        try:
+            updater.restart(env)
+        except Exception as e:
+            self._updating = False
+            QMessageBox.warning(self, "Update", f"Version {version} is installed, but the app couldn't "
+                                f"restart itself ({e}). Close it and open it again.")
+            return
+        self.close()
+
     def closeEvent(self, e):
+        if getattr(self, "_updating", False):     # update installed: stop everything, no questions
+            self.library.stop_uploads()
+            if self.thread is not None:
+                self.stop()
+                self.thread.quit()
+                self.thread.wait(5000)
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            e.accept()
+            return
         if self.pages.currentIndex() == 2 and not self._leave_settings():
             e.ignore()
             return
@@ -2124,6 +2308,15 @@ class MainWindow(QMainWindow):
         e.accept()
 
 
+_SCALE_FROM_SETTINGS = False      # main() set QT_SCALE_FACTOR itself (a restart mustn't inherit it)
+
+
+class _UpdateSignals(QObject):
+    checked = Signal(object, bool)        # UpdateInfo, manual
+    installed = Signal(str, str)          # new version, error
+    pending = Signal(bool)                # the remembered update is already installed
+
+
 def main():
     from . import desktop
     desktop.set_app_identity()            # Windows: group under the app's own taskbar button
@@ -2137,8 +2330,10 @@ def main():
     except Exception:
         pass
     scale = float(startup.get("ui_scale") or 1.0) * theme.SCALE_BASE   # "100 %" = 95 % of Qt's size
+    global _SCALE_FROM_SETTINGS
     if abs(scale - 1.0) > 0.001 and "QT_SCALE_FACTOR" not in os.environ:
         os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"     # Settings → Theme → UI scale (needs a restart)
+        _SCALE_FROM_SETTINGS = True
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     desktop.set_app_identity(app)         # Linux: the desktop-file id docks match the window by
