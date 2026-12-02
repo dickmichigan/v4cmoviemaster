@@ -657,8 +657,14 @@ _DRAG_EVENTS = frozenset((QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Ty
 
 
 class MainWindow(QMainWindow):
+    _admin_checked = Signal()                     # background Bunny.net account-key check finished
+
     def __init__(self):
         super().__init__()
+        self._keys_checking: set[str] = set()
+        self._tool_states: dict[str, str] = {}
+        self._bunny_shield = False
+        self._admin_checked.connect(self._update_tool_pills)
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.setMinimumSize(1100, 560)
         self._fit_to_screen()
@@ -1119,15 +1125,36 @@ class MainWindow(QMainWindow):
                     w += Pill(full).sizeHint().width() - p.sizeHint().width()
         return w
 
-    def _tool_pill(self, text: str, kind: str, tip: str, tab: str) -> Pill:
+    def _tool_pill(self, text: str, kind: str, tip: str, tab: str, shield: bool = False) -> Pill:
         """A status pill in the top bar; clicking it opens that part of Settings."""
         full = text
         if self._compact_pills:
             text = self.SHORT_NAMES.get(text, text)
         p = Pill(text, kind, (f"{full}: " if text != full else "") + f"{tip}\nClick to open Settings → {tab}",
-                 clickable=True)
+                 clickable=True, shield=shield)
         p.clicked.connect(lambda tab=tab: QTimer.singleShot(0, lambda: self.open_settings(tab)))
         return p
+
+    def _bunny_admin_state(self) -> str | None:
+        """Is the Bunny.net account (admin) API key accepted? Answered from this session's cache;
+        the first time, it's checked in the background and the pills are redrawn when it's known."""
+        from .bunny import BunnyStorage
+        try:
+            b = BunnyStorage(self.settings)
+            state = b.cached_key_state()
+        except Exception:
+            return None
+        if state is None and b.api_key not in self._keys_checking:
+            self._keys_checking.add(b.api_key)
+
+            def work(b=b):
+                try:
+                    b.check_api_key()
+                except Exception:
+                    pass
+                self._admin_checked.emit()
+            threading.Thread(target=work, daemon=True).start()
+        return state
 
     def _update_tool_pills(self):
         _clear_layout(self.tool_pills_lay)
@@ -1167,8 +1194,19 @@ class MainWindow(QMainWindow):
                                                       "Movie metadata from OMDb (IMDb data)" if key else
                                                       "No OMDb API key: titles come from file names", "OMDb"))
         bunny = all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname"))
-        self.tool_pills_lay.addWidget(self._tool_pill("Bunny.net", "copy" if bunny else "error",
-                                                      s.get("bunny_cdn_hostname") or "Not configured", "Bunny.net"))
+        shield = bunny and self._bunny_admin_state() == "ok"
+        tip = s.get("bunny_cdn_hostname") or "Not configured"
+        if shield:
+            tip += "\nAccount API key connected: removed movies are cleared from the CDN cache straight away"
+        self.tool_pills_lay.addWidget(self._tool_pill("Bunny.net", "copy" if bunny else "error", tip, "Bunny.net",
+                                                      shield=shield))
+        self._tool_states = {
+            "FFmpeg": "copy" if ok_ff else "error", "Subtitle OCR": "copy" if ocr else "warn",
+            "OpenSubtitles": "copy" if os_ok else "warn", "OMDb": "copy" if key else "warn",
+            "Bunny.net": "copy" if bunny else "error"}
+        self._bunny_shield = shield
+        if self.settings_page is not None:
+            self.settings_page.set_section_states(self._tool_states, shield)
         # The pills never get squeezed: the preset drop-down gives up width instead.
         self.tool_pills.setMinimumWidth(self.tool_pills_lay.sizeHint().width())
 
@@ -1701,6 +1739,7 @@ class MainWindow(QMainWindow):
         page._source = self._settings_key()       # what it was built from: reused while this holds
         page.saved.connect(self._settings_saved)
         page.discarded.connect(self._settings_discarded)
+        page.key_checked.connect(self._update_tool_pills)
         if old is not None:
             tab = old.tabs.currentIndex()
             old.hide()
@@ -1708,6 +1747,7 @@ class MainWindow(QMainWindow):
             page.tabs.setCurrentIndex(tab)
         self.settings_lay.addWidget(page)
         self.settings_page = page
+        page.set_section_states(self._tool_states, self._bunny_shield)
 
     def _ensure_settings_page(self):
         """Build the Settings page once and keep it. It's rebuilt only when the saved settings were

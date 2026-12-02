@@ -5,10 +5,10 @@ from __future__ import annotations
 import copy
 import json
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QFont, QFontDatabase, QIcon
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox,
     QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget, QScrollArea, QFrame, QButtonGroup,
 )
@@ -181,6 +181,7 @@ class SettingsPage(QWidget):
     saved = Signal(dict)
     discarded = Signal()
     _tools_checked = Signal(int, object)          # from the background tool check
+    key_checked = Signal()                         # Test connection checked a Bunny.net API key
 
     def __init__(self, settings: dict, parent=None):
         super().__init__(parent)
@@ -218,6 +219,7 @@ class SettingsPage(QWidget):
                 header.addStretch(1)
             b = QPushButton(name)
             b.setObjectName("SectionTab")
+            b.setProperty("group", "app" if i < len(left) else "tool")
             b.setCheckable(True)
             b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             b.clicked.connect(lambda _=False, i=i: tabs.setCurrentIndex(i))
@@ -228,6 +230,7 @@ class SettingsPage(QWidget):
         tabs.currentChanged.connect(lambda i: self._section_btns[i].setChecked(True) if 0 <= i < len(
             self._section_btns) else None)
         self._section_btns[0].setChecked(True)
+        self._section_names = [name for _w, name in left + right]
 
         bar = QHBoxLayout()
         bar.setContentsMargins(4, 0, 4, 0)
@@ -257,6 +260,27 @@ class SettingsPage(QWidget):
         self._watch = QTimer(self)                 # cheap "unsaved changes" indicator
         self._watch.setInterval(700)
         self._watch.timeout.connect(self._update_status)   # runs only while the page is shown
+
+    def set_section_states(self, states: dict, shield: bool = False):
+        """Colour the tool / service tabs like their pills in the top bar (``states``: tab name ->
+        pill kind "copy" / "warn" / "error"); Bunny.net gets a shield when its account API key works."""
+        for name, b in zip(self._section_names, self._section_btns):
+            if b.property("group") != "tool":
+                continue
+            state = states.get(name, "")
+            if b.property("state") != state:
+                b.setProperty("state", state)
+                b.style().unpolish(b)
+                b.style().polish(b)
+            if name == "Bunny.net":
+                if shield:
+                    b.setIcon(theme.shield_icon(theme.PILLS["copy"][0]))
+                    b.setIconSize(QSize(14, 14))
+                    b.setLayoutDirection(Qt.LayoutDirection.RightToLeft)   # icon after the text
+                    b.setToolTip("Storage and account API key both connected")
+                else:
+                    b.setIcon(QIcon())
+                    b.setToolTip("")
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -867,11 +891,39 @@ class SettingsPage(QWidget):
             self.bunny_api.setText(v.get("bunny_api_key", ""))
 
     def _test_bunny(self):
+        """Test both credentials: the storage password (uploads) and the account API key (cache)."""
         from .bunny import BunnyStorage
+        from .naming_dialogs import ConnectionDialog
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            QMessageBox.information(self, "Bunny.net", BunnyStorage(self._collect()).test_connection())
-        except Exception as e:
-            QMessageBox.warning(self, "Bunny.net", self._redact(str(e)))
+            try:
+                b = BunnyStorage(self._collect())
+            except Exception as e:
+                b, storage = None, ("rejected", self._redact(str(e)))
+            if b is not None:
+                if not b.password:
+                    storage = ("none", "Not set. Uploads and the server list need it.")
+                else:
+                    try:
+                        storage = ("ok", b.test_connection())
+                    except Exception as e:
+                        storage = ("rejected", self._redact(str(e)))
+                try:
+                    k = b.check_api_key(timeout=10)
+                except Exception:
+                    k = "unknown"
+                api = (k, {"ok": "Accepted. Removed or replaced movies are cleared from the CDN cache straight away.",
+                           "rejected": "Rejected by bunny.net. Check Account settings → API key.",
+                           "none": "Not set (optional). Removed movies keep playing from the CDN cache "
+                                   "until it runs out.",
+                           "unknown": "Couldn't reach bunny.net to check it."}[k])
+            else:
+                api = ("unknown", "Not checked.")
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.key_checked.emit()
+        ConnectionDialog(self, [("Storage password", *storage), ("Account API key", *api)],
+                         shield=storage[0] == "ok" and api[0] == "ok").exec()
 
     # ------------------------------------------------------------------ Manifest
     # ------------------------------------------------------------------ Save

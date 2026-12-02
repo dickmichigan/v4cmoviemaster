@@ -82,6 +82,68 @@ def next_copy(taken: set[str], make_folder) -> int:
     return n
 
 
+def status_colour(state: str) -> str:
+    """ok = green, rejected = red, none = amber, anything else (unknown) = grey."""
+    return {"ok": theme.GREEN, "rejected": theme.RED, "none": theme.PILLS["warn"][0]}.get(state, theme.MUTED)
+
+
+def status_strip(state: str, text: str) -> QLabel:
+    """A rounded, tinted message box in the colour of ``state``."""
+    colour = status_colour(state)
+    r, g, b = theme._rgb(colour)
+    strip = QLabel(text)
+    strip.setWordWrap(True)
+    strip.setTextFormat(Qt.TextFormat.RichText)
+    strip.setStyleSheet(f"QLabel {{ color: {colour}; background: rgba({r},{g},{b},0.12); border: 1px solid "
+                        f"rgba({r},{g},{b},0.45); border-radius: {theme.RADIUS_CARD}px; padding: 7px 10px; }}")
+    return strip
+
+
+class ConnectionDialog(QDialog):
+    """Result of Settings → Bunny.net → Test connection: one colour-coded box per credential.
+
+    ``rows`` are (name, state, text); state as in status_strip. ``shield``: both work, so the
+    heading gets the shield shown on the Bunny.net pill and tab."""
+
+    def __init__(self, parent, rows: list[tuple[str, str, str]], shield: bool = False):
+        super().__init__(parent)
+        self.setWindowTitle("Bunny.net")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setSpacing(8)
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        h = QLabel("Connection test")
+        h.setStyleSheet("font-size: 12pt; font-weight: 600;")
+        head.addWidget(h)
+        if shield:
+            icon = QLabel()
+            icon.setObjectName("shield")
+            icon.setPixmap(theme.shield_icon(theme.PILLS["copy"][0]).pixmap(18, 18))
+            icon.setToolTip("Storage and account API key both connected")
+            head.addWidget(icon)
+        head.addStretch(1)
+        lay.addLayout(head)
+        self.strips = {}
+        for name, state, text in rows:
+            label = QLabel(name)
+            label.setStyleSheet(f"font-weight: 600; color: {status_colour(state)}; margin-top: 4px;")
+            lay.addWidget(label)
+            strip = status_strip(state, text)
+            strip.setObjectName(f"{name}:{state}")
+            self.strips[name] = state
+            lay.addWidget(strip)
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        ok = QPushButton("OK")
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept)
+        btns.addWidget(ok)
+        lay.addLayout(btns)
+        self.setMinimumWidth(440)
+        self.setMaximumWidth(600)
+
+
 class DeleteDialog(QDialog):
     """Short, colour-coded confirmation for removing movies from the server.
 
@@ -103,13 +165,7 @@ class DeleteDialog(QDialog):
         body.setWordWrap(True)
         lay.addWidget(body)
         state, text = cache
-        colour = {"ok": theme.GREEN, "rejected": theme.RED, "none": theme.PILLS["warn"][0]}.get(state, theme.MUTED)
-        r, g, b = theme._rgb(colour)
-        strip = QLabel(text)
-        strip.setWordWrap(True)
-        strip.setTextFormat(Qt.TextFormat.RichText)
-        strip.setStyleSheet(f"QLabel {{ color: {colour}; background: rgba({r},{g},{b},0.12); border: 1px solid "
-                            f"rgba({r},{g},{b},0.45); border-radius: {theme.RADIUS_CARD}px; padding: 7px 10px; }}")
+        strip = status_strip(state, text)
         strip.setObjectName(f"cache_{state}")
         lay.addWidget(strip)
         if footnote:

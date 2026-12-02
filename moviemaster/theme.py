@@ -180,6 +180,19 @@ def set_palette(pal: dict | None = None) -> dict:
 GO: dict[str, str] = {}
 
 
+def section_state_qss() -> str:
+    """Settings section tabs for the tools and services wear their top-bar pill's colour
+    (``state`` property = the pill kind): a tinted outline and fill, brighter on hover / selected."""
+    out = []
+    for kind in ("copy", "warn", "error"):
+        fg, (r, g, b) = PILLS[kind]
+        sel = f'QPushButton#SectionTab[state="{kind}"]'
+        out.append(f"{sel} {{ border-color: rgba({r},{g},{b},0.55); background: rgba({r},{g},{b},0.07); }}\n"
+                   f"{sel}:hover:!checked {{ background: rgba({r},{g},{b},0.17); }}\n"
+                   f"{sel}:checked {{ border-color: rgba({r},{g},{b},0.95); background: rgba({r},{g},{b},0.13); }}\n")
+    return "".join(out)
+
+
 def go_colors(p: dict) -> dict:
     """The "ready" greens for the Encode / Upload buttons (filled "Go" and tinted "GoSoft").
     Built from the finished-task green, so they stay green in every colour scheme."""
@@ -217,6 +230,7 @@ def build_qss(pal: dict | None = None) -> str:
     SCROLL_HOVER = mix(BORDER_HI, TEXT, 0.15)
     PRIMARY_DISABLED_TEXT = mix(ACCENT_DIM, ACCENT_TEXT, 0.6)
     G = go_colors(p)
+    SECTION_STATES = section_state_qss()
     up, down, check = _arrow_images(MUTED, ACCENT_TEXT)
     return f"""
 * {{ outline: 0; }}
@@ -346,10 +360,10 @@ QTabBar::tab:selected {{ color: {ACCENT_HI}; background: {CARD}; border-color: {
 QTabBar::tab:hover:!selected {{ color: {TEXT}; background: {INPUT}; }}
 /* Settings: section buttons in two groups (left / right), drawn like the tabs above. */
 QPushButton#SectionTab {{ background: transparent; color: {MUTED}; padding: 6px 16px; margin: 6px 2px 6px 0;
-                          border: 1px solid transparent; border-radius: {RADIUS}px; font-weight: 400; }}
+                          border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px; font-weight: 400; }}
 QPushButton#SectionTab:hover:!checked {{ color: {TEXT}; background: {INPUT}; }}
 QPushButton#SectionTab:checked {{ color: {ACCENT_HI}; background: {CARD}; border-color: {TAB_BORDER}; }}
-QGroupBox {{ border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CARD}px; margin-top: 16px; padding-top: 8px; background: {CARD}; }}
+{SECTION_STATES}QGroupBox {{ border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CARD}px; margin-top: 16px; padding-top: 8px; background: {CARD}; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {MUTED}; }}
 QSplitter::handle {{ background: transparent; }}
 QMessageBox, QInputDialog, QProgressDialog {{ background: {PANEL}; }}
@@ -455,8 +469,9 @@ class Pill(QLabel):
     clicked = Signal()
 
     def __init__(self, text: str, kind: str = "neutral", tooltip: str = "", small: bool = False,
-                 clickable: bool = False, edited: bool = False):
+                 clickable: bool = False, edited: bool = False, shield: bool = False):
         super().__init__(text)
+        self._shield = shield
         fg, (r, g, b) = PILLS.get(kind, PILLS["neutral"])
         h = 18 if small else 22
         self.setFixedHeight(h)
@@ -469,7 +484,7 @@ class Pill(QLabel):
         self._bw, self._rgb, self._edited = bw, (r, g, b), edited
         self._hover = False
         self.setStyleSheet(f"QLabel {{ color: {fg}; background: transparent; border: {bw}px solid transparent;"
-                           f" padding: 0 {7 if small else 9}px; font-size: {8 if small else 9}pt; font-weight: 600; }}")
+                           f" padding: 0 {(7 if small else 9) + (15 if shield else 0)}px 0 {7 if small else 9}px; font-size: {8 if small else 9}pt; font-weight: 600; }}")
         if clickable:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setAttribute(Qt.WidgetAttribute.WA_Hover)
@@ -506,6 +521,10 @@ class Pill(QLabel):
         p.setPen(QPen(QColor(r, g, b, round(line_a * 255)), self._bw))
         p.setBrush(QColor(r, g, b, round(fill_a * 255)))
         p.drawRoundedRect(rect, rad, rad)
+        if self._shield:
+            sh = self.height() * 0.56
+            paint_shield(p, QRectF(self.width() - self._bw - 7 - sh * 0.9, (self.height() - sh) / 2, sh * 0.9, sh),
+                         PILLS["copy"][0])
         p.end()
         super().paintEvent(e)
 
@@ -1000,6 +1019,40 @@ def _circle(p: QPainter, color: str, size: float):
     p.setBrush(Qt.BrushStyle.NoBrush)
     m = size / 15 / 2 + 0.5
     p.drawEllipse(QRectF(m, m, size - 2 * m, size - 2 * m))
+
+
+def paint_shield(p: QPainter, rect: QRectF, color: str):
+    """A small shield with a checkmark: full (admin) API access is connected."""
+    c = QColor(color)
+    w, h = rect.width(), rect.height()
+    x0, y0 = rect.left(), rect.top()
+    path = QPainterPath()
+    path.moveTo(x0 + w * 0.5, y0 + h * 0.04)
+    path.lineTo(x0 + w * 0.92, y0 + h * 0.2)
+    path.cubicTo(x0 + w * 0.92, y0 + h * 0.62, x0 + w * 0.74, y0 + h * 0.84, x0 + w * 0.5, y0 + h * 0.97)
+    path.cubicTo(x0 + w * 0.26, y0 + h * 0.84, x0 + w * 0.08, y0 + h * 0.62, x0 + w * 0.08, y0 + h * 0.2)
+    path.closeSubpath()
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    fill = QColor(c)
+    fill.setAlphaF(0.28)
+    p.setPen(QPen(c, max(1.2, w / 11), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(fill)
+    p.drawPath(path)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPolyline(QPolygonF([QPointF(x0 + w * 0.32, y0 + h * 0.5), QPointF(x0 + w * 0.46, y0 + h * 0.64),
+                              QPointF(x0 + w * 0.70, y0 + h * 0.36)]))
+    p.restore()
+
+
+def shield_icon(color: str | None = None, size: int = 30):
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(size, size)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    paint_shield(p, QRectF(size * 0.1, size * 0.06, size * 0.8, size * 0.88), color or GREEN)
+    p.end()
+    return QIcon(px)
 
 
 def trash_icon(color: str | None = None, size: int = 36):

@@ -211,6 +211,13 @@ class BunnyStorage:
             raise BunnyError(f"Clearing the CDN cache failed: HTTP {r.status_code} {r.text[:200]}")
         return url
 
+    def cached_key_state(self) -> str | None:
+        """check_api_key()'s answer if it's already known this session (no request), else None."""
+        if not self.api_key:
+            return "none"
+        import hashlib
+        return _key_checks.get(hashlib.sha256(self.api_key.encode()).hexdigest())
+
     def check_api_key(self, timeout: float = 4.0) -> str:
         """Can this key purge the cache? "ok", "rejected", "none" (no key) or "unknown" (bunny.net
         couldn't be reached). One small read-only request, remembered for the session."""

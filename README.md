@@ -56,7 +56,9 @@ run **`V4CMovieMaster.exe`**. ffmpeg comes bundled, so there's nothing else to i
 Open the **Settings** tab, next to *Encode* and *Library* (or click any of the status pills along
 the top: each one jumps straight to its section). Its sections are in two groups: the app's own
 (*General*, *Encoding presets*, *Theme*) on the left, and the tools and services (*FFmpeg*,
-*Subtitle OCR*, *OpenSubtitles*, *OMDb*, *Bunny.net*, in the same order as the pills) on the right. **Save settings** and **Discard changes** sit at
+*Subtitle OCR*, *OpenSubtitles*, *OMDb*, *Bunny.net*, in the same order as the pills) on the right. The
+right-hand tabs are outlined in their pill's colour (green ready, orange optional and missing, red
+needed and missing). **Save settings** and **Discard changes** sit at
 the bottom of the page, and if you switch tabs or close the app with unsaved changes you're asked
 whether to keep them.
 Green pills are ready; orange and red ones still need something.
@@ -67,7 +69,7 @@ Green pills are ready; orange and red ones still need something.
 
 | Tab | What you need | Required? |
 |---|---|---|
-| **Bunny.net** | Your storage zone name and its **password** (*Storage → your zone → FTP & API Access*), its region, and the **CDN hostname** of the pull zone linked to it. *Test connection* checks it. | Yes, to upload |
+| **Bunny.net** | Your storage zone name and its **password** (*Storage → your zone → FTP & API Access*), its region, and the **CDN hostname** of the pull zone linked to it. *Test connection* checks both the storage password and the optional account API key, each in green (works), red (rejected), orange (not set) or grey (couldn't check). | Yes, to upload |
 | **OMDb** | A free API key from [omdbapi.com](https://www.omdbapi.com/apikey.aspx). | Recommended |
 | **OpenSubtitles** | A free API key, plus your username and password, from [opensubtitles.com](https://www.opensubtitles.com/en/consumers). | Optional |
 
@@ -331,7 +333,7 @@ recordings) aren't supported.
 
 ## Using it
 
-Switch between the pages with **Encode**, **Library** and **Settings** in the top bar. The status pills next to them (FFmpeg, Subtitle OCR, OpenSubtitles, OMDb, Bunny.net) open the matching Settings section when clicked. The Library button shows
+Switch between the pages with **Encode**, **Library** and **Settings** in the top bar. The status pills next to them (FFmpeg, Subtitle OCR, OpenSubtitles, OMDb, Bunny.net) open the matching Settings section when clicked. A small shield on the Bunny.net pill (and its Settings tab) means the storage *and* the account API key are both connected, so removed movies are cleared from the CDN cache straight away. The Library button shows
 how many encoded movies are waiting to be uploaded.
 
 ### Encode
