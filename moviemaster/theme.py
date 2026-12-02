@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import tempfile
 from pathlib import Path
 
@@ -346,7 +348,8 @@ QListWidget#Plain::item:hover {{ background: {INPUT_HI}; }}
 QListWidget#Plain::item:selected {{ background: {SELECT}; border-color: {SELECT_BORDER}; color: {TEXT}; }}
 /* Card lists: each row widget paints its own whole card (so state colours fill it edge to edge). */
 /* An inset, rounded box holding the cards (same look as the preview box), with even padding. */
-QListWidget#CardList {{ background: {BG}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; padding: 8px; }}
+QListWidget#CardList {{ background: {BG}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px;
+                        padding: 8px 3px 8px 3px; }}
 QListWidget#CardList QWidget#qt_scrollarea_viewport {{ background: transparent; }}
 QListWidget#CardList::item, QListWidget#CardList::item:hover, QListWidget#CardList::item:selected {{
     background: transparent; border: none; margin: 0; padding: 0; }}
@@ -363,11 +366,11 @@ QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
 QScrollBar::handle:horizontal {{ background: {BORDER_HI}; border-radius: 3px; min-width: 30px; }}
 /* Card lists: a rounded track exactly as tall as the visible part of the list (it starts and ends
    where scrolled cards are cut off) and halfway between the cards and the box's edge. */
-QListWidget#CardList QScrollBar:vertical {{ width: 9px; margin: 0 0 0 3px; background: {SCROLL_TRACK};
+QListWidget#CardList QScrollBar:vertical {{ width: 14px; margin: 0 5px 0 3px; background: {SCROLL_TRACK};
                                              border-radius: 3px; }}
 QListWidget#CardList QScrollBar::handle:vertical {{ border-radius: 3px; min-height: 36px; }}
 /* Encode preview: same look; 8 px to the cards on the left and to the panel's edge on the right. */
-QScrollArea#PreviewScroll QScrollBar:vertical {{ width: 20px; margin: 8px 6px 8px 8px; background: {SCROLL_TRACK};
+QScrollArea#PreviewScroll QScrollBar:vertical {{ width: 24px; margin: 8px 8px 8px 10px; background: {SCROLL_TRACK};
                                                 border-radius: 3px; }}
 QScrollArea#PreviewScroll QScrollBar::handle:vertical {{ border-radius: 3px; min-height: 36px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
@@ -434,7 +437,7 @@ class _SmoothWheel(QObject):
     ~60 fps, so fast spinning keeps accelerating smoothly. Touchpads (already smooth), Ctrl/Shift
     wheel, line-based text views and areas that can't scroll any further are left to Qt (an area at
     its end passes the wheel on to the one around it)."""
-    EASE = 0.22                # share of the remaining distance covered per frame
+    DURATION = 0.36            # seconds each notch glides for (ease-out); more notches extend it
     MIN_STEP = 48              # px per notch at least
 
     def eventFilter(self, obj, ev):
@@ -481,6 +484,7 @@ class _SmoothWheel(QObject):
         moving = st["timer"].isActive() and bar.value() == st["last"]
         if not moving:
             st["pos"] = st["target"] = float(bar.value())
+        st["start"], st["t0"] = st["pos"], time.monotonic()        # glide on from where it is
         step = max(self.MIN_STEP, bar.singleStep() * QApplication.wheelScrollLines())
         target = min(float(bar.maximum()), max(float(bar.minimum()), st["target"] - dy / 120 * step))
         if target == st["target"] and not moving:
@@ -497,8 +501,10 @@ class _SmoothWheel(QObject):
             st["timer"].stop()
             return
         target = min(float(bar.maximum()), max(float(bar.minimum()), st["target"]))
-        pos = st["pos"] + (target - st["pos"]) * self.EASE
-        if abs(target - pos) < 0.6:
+        t = min(1.0, (time.monotonic() - st["t0"]) / self.DURATION)
+        ease = 1.0 - (1.0 - t) ** 3                                  # ease-out cubic: gentle stop
+        pos = st["start"] + (target - st["start"]) * ease
+        if t >= 1.0:
             pos = target
             st["timer"].stop()
         st["pos"] = pos
@@ -1022,9 +1028,11 @@ def install_card_list(lst, spacing: int = 10):
 
     def trim(lo: int, hi: int):
         gap = lst.spacing()
-        if lo == 0 and hi >= 2 * gap > 0:          # Qt's own range (ours never starts at 0)
-            bar.setRange(gap, hi - gap)
+        if lo == 0 and gap > 0:                    # Qt's own range (ours never starts at 0)
+            # a list too short to scroll is still shifted by the gap, so it starts flush too
+            bar.setRange(gap, max(gap, hi - gap))
     bar.rangeChanged.connect(trim)
+    trim(bar.minimum(), bar.maximum())             # Qt only reports changes: start trimmed
 
 
 class ElideLabel(QLabel):

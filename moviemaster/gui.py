@@ -259,14 +259,14 @@ class PreviewPanel(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
         self.body = QVBoxLayout(body)
-        self.body.setContentsMargins(16, 8, 16, 16)     # space between the cards and the panel
+        self.body.setContentsMargins(8, 8, 8, 8)        # with the box's 2 px padding: 10 px all round
         self.body.setSpacing(10)
         scroll.setWidget(body)
         scroll.setObjectName("PreviewScroll")
         # The scroll bar sits halfway between the cards and the edge (like the card lists): while it's
         # shown, the cards give up their right margin to it, so both sides stay even.
         scroll.verticalScrollBar().rangeChanged.connect(
-            lambda _lo, hi: self.body.setContentsMargins(16, 8, 0 if hi > 0 else 16, 16))
+            lambda _lo, hi: self.body.setContentsMargins(8, 8, 0 if hi > 0 else 8, 8))
         pl.addWidget(scroll, 1)
         self.scroll = scroll
         self.fade = theme.BottomFade(scroll)          # cards fade out above the defaults zone
