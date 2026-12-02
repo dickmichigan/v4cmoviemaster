@@ -6,7 +6,9 @@ Run it again after changing the icon:
 
 Steps: standard Lanczos scaling (no AI upscaling) to 1440 px tall -> (Evil mode: negative) -> black and white ->
 strong contrast curve -> posterized -> film grain -> a 45-degree newsprint halftone dot screen -> a
-little speckle; in Evil mode the pupils glow (a solid bright core with a soft halo, in a darkened eye). Earlier
+little speckle. The teeth (traced from the icon) are lifted to full brightness (dark in Evil mode)
+with their own detail and a contrasting lip line, and the pupils are drawn as solid discs on top, so
+both stay distinct. Earlier
 versions are kept in tools/robert_backups/. The
 result is greyscale: black means "no effect" and the white dots are what the app blends over the
 window (tinted with the theme's colours; see theme.RobertBackground). Needs Pillow and numpy (both
@@ -34,11 +36,14 @@ ANGLE = 45.0           # classic newsprint screen angle
 GRAIN = 0.08           # film grain before screening (0..1 of full range)
 SPECKLE = 0.012        # stray ink specks after screening (share of pixels)
 SEED = 1440            # fixed: the same output every time
-# Evil mode: the pupils, in icon.png pixels (x, y), and how big they glow (also icon pixels)
-PUPILS = ((169.0, 81.0), (228.0, 82.0))
-PUPIL_CORE = 2.8       # solid bright centre
-PUPIL_GLOW = 4.5       # soft halo around it
-PUPIL_DARK = 10.0      # the eye around it is darkened, so the pupil pops
+# Features kept crisp (drawn solid, not as halftone dots), in icon.png pixels:
+PUPILS = ((169.0, 81.0), (228.0, 82.0))   # centres
+PUPIL_R = 2.8                              # radius: a clean disc, dark (normal) / bright (Evil mode)
+# the teeth, traced from the icon (left corner, along the top, right corner, back along the bottom)
+TEETH = ((180.0, 135.6), (186.0, 134.6), (194.0, 134.1), (202.0, 134.0), (210.0, 134.1), (218.0, 134.6),
+         (223.0, 135.6), (220.0, 138.6), (213.0, 141.2), (202.0, 142.0), (191.0, 141.2), (184.0, 138.8))
+TEETH_EDGE = 1.0                           # contrasting outline (lips) around them, icon pixels
+TEETH_LIFT = 0.55                          # teeth brightness floor (normal) before their own detail
 
 
 def build(src: Path = SRC, dst: Path = DST, negative: bool = False) -> Path:
@@ -49,6 +54,8 @@ def build(src: Path = SRC, dst: Path = DST, negative: bool = False) -> Path:
     im = im.resize((w, HEIGHT), Image.Resampling.LANCZOS)            # standard scaling
 
     alpha = np.asarray(im.getchannel("A"), dtype=np.float32) / 255.0
+    teeth, edge = _teeth_masks(im.size, HEIGHT / Image.open(src).height)   # 0..1, at output size
+    src_lum = np.asarray(im.convert("L"), dtype=np.float32) / 255.0
     rgb = im.convert("RGB")
     if negative:
         rgb = ImageOps.invert(rgb)                                      # Evil mode: negative
@@ -58,18 +65,21 @@ def build(src: Path = SRC, dst: Path = DST, negative: bool = False) -> Path:
     g = 1.0 / (1.0 + np.exp(-CONTRAST * 4.0 * (g - 0.5)))                # contrast S-curve
     g = (g - g.min()) / max(1e-6, g.max() - g.min())
 
+    # teeth: bright (dark in Evil mode), with their own detail stretched to full contrast so the
+    # gaps between them still show, and a contrasting outline from the lips
+    sel = teeth > 0.5
+    lo, hi = np.percentile(src_lum[sel], 5), np.percentile(src_lum[sel], 95)
+    t = np.clip((src_lum - lo) / max(1e-6, hi - lo), 0.0, 1.0)
+    t = TEETH_LIFT + (1.0 - TEETH_LIFT) * t
+    if negative:
+        t = 1.0 - t
+    g = g * (1 - teeth) + t * teeth
+    g = g * (1 - edge) + (1.0 if negative else 0.0) * edge
     g = np.round(g * (LEVELS - 1)) / (LEVELS - 1)                       # posterize
     g = np.clip(g + rng.normal(0.0, GRAIN, g.shape), 0.0, 1.0)          # grain
 
     # halftone: a dot per cell of a 45-degree grid, its area proportional to the brightness
     yy, xx = np.mgrid[0:g.shape[0], 0:g.shape[1]].astype(np.float32)
-    core = np.zeros_like(g)
-    if negative:                                                        # Evil mode: glowing pupils
-        for px, py in PUPILS:
-            d = np.hypot(xx - px * k, yy - py * k) / k                  # distance in icon pixels
-            g = g * (1.0 - 0.8 * np.exp(-(d / PUPIL_DARK) ** 4))         # dark socket around it
-            g = np.maximum(g, np.exp(-(d / PUPIL_GLOW) ** 2))           # halo: bright, still dotted
-            core = np.maximum(core, np.clip((PUPIL_CORE - d) * 1.5, 0.0, 1.0))
     a = np.deg2rad(ANGLE)
     u = (xx * np.cos(a) + yy * np.sin(a)) / CELL
     v = (-xx * np.sin(a) + yy * np.cos(a)) / CELL
@@ -80,10 +90,30 @@ def build(src: Path = SRC, dst: Path = DST, negative: bool = False) -> Path:
 
     speck = rng.random(g.shape) < SPECKLE                               # paper fibres / dust
     ink = np.where(speck, 1.0 - ink * 0.6, ink)
-    ink = np.maximum(ink, core)                                         # solid pupils (Evil mode)
+
+    # round pupils drawn solid over the dots, so their shape stays distinct
+    pupils = np.zeros_like(ink)
+    for px, py in PUPILS:
+        d = np.hypot(xx - px * k, yy - py * k) / k
+        pupils = np.maximum(pupils, np.clip((PUPIL_R - d) * 2.0, 0.0, 1.0))   # antialiased disc
+    ink = ink * (1 - pupils) + (1.0 if negative else 0.0) * pupils
     out = (ink * alpha * 255.0).round().astype(np.uint8)                # nothing outside the figure
     Image.fromarray(out, "L").save(dst, optimize=True)
     return dst
+
+
+def _teeth_masks(size: tuple[int, int], k: float) -> tuple[np.ndarray, np.ndarray]:
+    """The traced teeth and a thin ring around them, as 0..1 arrays at ``size`` (antialiased)."""
+    from PIL import ImageDraw
+    ss = 4                                                                # supersample the outline
+    big = Image.new("L", (size[0] * ss, size[1] * ss), 0)
+    ImageDraw.Draw(big).polygon([(x * k * ss, y * k * ss) for x, y in TEETH], fill=255)
+    inner = big.resize(size, Image.Resampling.BOX)
+    grow = max(3, int(round(TEETH_EDGE * 2 * k)) | 1)
+    outer = inner.filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(1.0))
+    teeth = np.asarray(inner, dtype=np.float32) / 255.0
+    ring = np.clip(np.asarray(outer, dtype=np.float32) / 255.0 - teeth, 0.0, 1.0)
+    return teeth, ring
 
 
 if __name__ == "__main__":
