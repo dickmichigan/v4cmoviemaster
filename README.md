@@ -94,12 +94,13 @@ the explanation:
   <img src="docs/screenshots/warnings.png" width="740" alt="The warnings card at the bottom of the preview, highlighted">
 </p>
 
-Under the title, **Saved as** shows the name every file of the movie will get. If it's too long
-for your player or server, **✂ Shorten names…** trims it (the titles in the metadata stay
-complete):
+Under the title, **Saved as** shows the name every file of the movie will get. With **Shrink
+filename** ticked (next to the queue buttons; on by default) the vowels are dropped from the file
+names, e.g. `Nght f th Lvng Dd 1968_1080p.mp4`. Only file names change: the title in the metadata
+and the manifest stays complete.
 
 <p align="center">
-  <img src="docs/screenshots/saved_as.png" width="740" alt="The preview header: title, IMDb ID, genres, search fields and the Saved as line with Shorten names">
+  <img src="docs/screenshots/saved_as.png" width="740" alt="The preview header: title, IMDb ID, genres, search fields and the Saved as line">
 </p>
 
 ### 4. Start the queue
@@ -134,8 +135,8 @@ Open the **Library** tab. On the left is everything you've encoded; on the right
 your Bunny.net storage zone. Select movies and press **Upload selected** (or **Upload all new**).
 When a movie is live, its card turns green, and the copy icon on the server card copies its JSON
 link. Folders that already exist on the server get the same Cancel / Overwrite / Make a copy
-question, and **✂ Shorten names…** can upload a movie under shorter names without renaming
-anything on your PC.
+question. With **Shrink filename** ticked (on by default) movies are uploaded under vowel-less
+file names, unless they already have them; nothing on your PC is renamed.
 
 <p align="center">
   <img src="docs/screenshots/library.png" width="900" alt="The Library: encoded movies on the left, the server folder on the right">
@@ -275,7 +276,7 @@ files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per ta
 
 | Tab | What to fill in |
 |---|---|
-| **General** | Local output folder, default name length (*Shorten file names*), auto-start, deleting local files after upload, which subtitles to convert, preferred audio language |
+| **General** | Local output folder, auto-start, deleting local files after upload, which subtitles to convert, preferred audio language |
 | **FFmpeg** | ffmpeg/ffprobe paths (blank = auto-detect), *Check tools*, *Download / update ffmpeg* |
 | **Subtitle OCR** | OCR on/off for picture subtitles, Tesseract path, *Install / update Tesseract*, *Add OCR languages…* |
 | **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. New movies use the preset you last picked in a movie's preview. |
@@ -392,17 +393,13 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   also be saved as, gets a question: **Cancel** (leave it out; *Retry failed* puts it back),
   **Overwrite**, or **Make a copy**, which saves it as `Title Year (2)` in `title-year-2/`. Tick
   *Do the same for the other duplicates* to answer once for the whole batch.
-* **Shorter file names.** *Saved as* in the preview header shows the name a movie's files will get.
-  **✂ Shorten names…** limits the "Title Year" part to a number of characters, with a live preview,
-  e.g. 20 → `night-of-the-1968/`, `Night of the 1968_1080p.mp4`, `Night of the 1968_eng.vtt`,
-  `Night of the 1968.json`. The title is cut at a word boundary and the year is always kept. The
-  folder, videos, subtitles and JSON always share the same name, and the titles inside
-  `package.json` and the manifest stay complete. The default for new movies is in *Settings →
-  General → Shorten file names*.
-
-  <p align="center">
-    <img src="docs/screenshots/shorten_names.png" width="560" alt="The Shorten file names dialog with a live preview of the folder and file names">
-  </p>
+* **Shrink filename** (a tick box next to the queue buttons, on by default) saves new encodes under
+  vowel-less file names: the vowels (accented ones too) are removed from the title part, and the
+  year and any copy number stay, e.g. `nght-f-th-lvng-dd-1968/` holding `Nght f th Lvng Dd
+  1968_1080p.mp4`, `Nght f th Lvng Dd 1968_eng.vtt` and `Nght f th Lvng Dd 1968.json`. *Saved as* in
+  the preview header follows the box. **Only the file names change**: the title in `package.json`'s
+  metadata and in the manifest stays complete ("Night of the Living Dead (1968)"). A title made only
+  of vowels keeps its name.
 
 * **Start queue** encodes every *Ready* movie one after another. Files dropped while it runs are picked
   up too. **Stop** cancels the current job and halts the queue. **Retry failed** puts failed or
@@ -423,10 +420,10 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   (including your own earlier upload of it), you're asked: **Cancel** (leave it out),
   **Overwrite**, or **Make a copy**, which uploads it as `title-year-2/` with `Title Year (2)`
   file names.
-* **✂ Shorten names…** picks shorter names for uploading the selected movies, the same way as in the
-  preview. Only the uploaded names change: the files on this PC keep theirs, the manifest's links
-  point at the new names, and its titles stay complete. The card shows *uploads as …* until you
-  set it back.
+* **Shrink filename** (a tick box in the Library, on by default) uploads movies under vowel-less file
+  names, unless their files already have them. Only the uploaded file names change: the files on
+  this PC keep theirs, the manifest's links point at the shrunk names, and its title stays complete.
+  A card shows *uploads as …* while that applies.
 * **Server folder**: above the server list you always see the storage zone and folder in use,
   e.g. `v4cup : /store/movies/_m4c/movienight files/fanksgivin innit`. **Browse…** opens a folder
   browser for the storage zone. Double-click to go into folders, *Up* to go back, or type a path and
@@ -538,7 +535,7 @@ contain `{{token}}` placeholders:
 
 File names are fixed and share one base name: `Title Year_1080p.mp4`, `Title Year_eng.vtt` (forced/SDH
 tracks get `_forced` / `_sdh`) and `Title Year.json`. A second copy of a movie gets `Title Year (2)` and
-`title-year-2`, and names can be shortened (see *Shorter file names* above). A missing year is tidied up, e.g.
+`title-year-2`, and file names can be shrunk (see *Shrink filename* above). A missing year is tidied up, e.g.
 `Uncle Buck_1080p.mp4`. Each movie's folder is named after its slug, e.g. `uncle-buck-1989`. None of these names are settings.
 
 ## Notes and limitations
@@ -575,7 +572,7 @@ moviemaster/subs_dialog.py  OpenSubtitles picker
 moviemaster/theme.py        palette roles, stylesheet, painted widgets (cards, pills, badges, progress)
 moviemaster/themes.py       built-in colour schemes (luminance-matched)
 moviemaster/theme_tab.py    Settings → Theme
-moviemaster/naming_dialogs.py duplicate (cancel / overwrite / copy) and shorten-names dialogs
+moviemaster/naming_dialogs.py duplicate (cancel / overwrite / copy) and remove-from-server dialogs
 moviemaster/bunny.py        bunny.net storage uploads + public URLs
 moviemaster/manifest.py     JSON template rendering
 moviemaster/config.py       defaults, presets, settings persistence

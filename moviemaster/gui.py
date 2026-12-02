@@ -15,7 +15,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
     QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
     QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
@@ -288,12 +288,6 @@ class PreviewPanel(QWidget):
         self.h_names = _label()
         self.h_names.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         names_row.addWidget(self.h_names, 1)
-        self.names_btn = QPushButton("✂  Shorten names…")
-        self.names_btn.setObjectName("Flat")
-        self.names_btn.setToolTip("Limit the length of this movie's folder, video, subtitle and JSON names.\n"
-                                  "The title in the metadata stays complete.")
-        self.names_btn.clicked.connect(self._shorten_names)
-        names_row.addWidget(self.names_btn)
         hl.addLayout(names_row)
         self.body.addWidget(header)
 
@@ -466,13 +460,10 @@ class PreviewPanel(QWidget):
         if job.result:
             self.h_pills_lay.addWidget(Pill("In library", "copy", job.result["folder"]))
         self.h_pills._sync(self.h_pills.width())
-        from .pipeline import job_names, name_limit
+        from .pipeline import job_names
         from .library import base_name, fmt_names
         nm = job_names(job, s)
         self.h_names.setText(f"<b>{base_name(nm)}</b>  ·  {fmt_names(s.get('folder_template') or '{slug}', nm)}/")
-        lim = name_limit(job, s)
-        self.names_btn.setText(f"✂  Names ≤ {lim} characters" if lim else "✂  Shorten names…")
-        self.names_btn.setEnabled(editable)
 
         # Keep the scroll position when the same movie is re-rendered (edits, added/removed streams).
         # Focus is parked on the panel first: if a button that's about to be deleted kept focus, Qt
@@ -598,29 +589,6 @@ class PreviewPanel(QWidget):
         self.job.overrides = an.default_overrides(self.win.settings, self.job.preset_name)
         self._load_overrides(self.job.overrides)
         self.changed.emit(self.job)
-
-    def _shorten_names(self):
-        job = self.job
-        if job is None:
-            return
-        from .naming_dialogs import NameLengthDialog
-        from .pipeline import name_limit
-        s = self.win.settings
-        a = job.analysis
-        meta = (a.meta if a and a.meta else None) or {"title": job.search_title or Path(job.path).stem,
-                                                       "year": job.search_year}
-        labels = tuple(v.get("suffix") or v.get("label") or "video"
-                       for v in an.resolve_video_streams(s, job.preset_name, job.overrides, job.video_streams))
-        langs = tuple(dict.fromkeys(st.get("language", "und") for st in an.resolve_sub_streams(a, job.sub_streams))) \
-            if a else ()
-        d = NameLengthDialog(self, meta["title"], meta.get("year"), name_limit(job, s), job.copy_n,
-                             labels or ("1080p",), langs, s.get("folder_template") or "{slug}",
-                             s.get("file_template"), s.get("subtitle_template"), s.get("manifest_filename"),
-                             what="this movie's files")
-        if d.exec():
-            job.name_max = d.value
-            self.win.log_job(job, f"File names limited to {d.value} characters" if d.value else "Full file names")
-            self.changed.emit(job)
 
     def _lookup(self):
         if self.job is None:
@@ -823,6 +791,13 @@ class MainWindow(QMainWindow):
         for b in (self.remove_btn, self.clear_btn, self.retry_btn):
             qb.addWidget(b)
         qb.addStretch(1)
+        self.compress_box = QCheckBox("Shrink filename")
+        self.compress_box.setToolTip("Shrink filename: save encoded files under vowel-less file names, e.g.\n"
+                                     "Nght f th Lvng Dd 1968_1080p.mp4 (folder, videos, subtitles and JSON alike).\n"
+                                     "Only the file names change: the title in the metadata and manifest stays complete.")
+        self.compress_box.setChecked(bool(self.settings.get("shrink_filename_encode", True)))
+        self.compress_box.toggled.connect(self._compress_toggled)
+        qb.addWidget(self.compress_box)
         ll.addLayout(qb)
         run = QHBoxLayout()
         self.cancel_btn = QPushButton("Stop")
@@ -1460,6 +1435,12 @@ class MainWindow(QMainWindow):
     def clear_finished(self):
         self._remove([j for j in self.jobs if j.state in (DONE, FAILED, CANCELLED, BAD)])
 
+    def _compress_toggled(self, on: bool):
+        self.settings["shrink_filename_encode"] = bool(on)
+        save_settings(self.settings)
+        if self.preview.job is not None:
+            self.preview.refresh()                 # "Saved as" follows the toggle
+
     def _check_duplicates(self, jobs: list[Job]) -> None:
         """Movies whose output folder already holds an encoded movie, or that another movie in the
         queue will also write to: ask Cancel (skip it) / Overwrite / Make a copy ("Title Year (2)")."""
@@ -1596,7 +1577,16 @@ class MainWindow(QMainWindow):
         self._build_settings_page()
         self.settings_page.status.setText("Changes discarded")
 
+    # Settings that are changed outside the Settings page (toggles on the Encode / Library tabs, the
+    # preset picked in a preview): a Settings page built earlier mustn't put back its older copy.
+    LIVE_KEYS = ("shrink_filename_encode", "shrink_filename_upload", "active_preset")
+
     def _settings_saved(self, new: dict):
+        new = dict(new)
+        names = {p.get("name") for p in new.get("presets", [])}
+        for k in self.LIVE_KEYS:
+            if k in self.settings and (k != "active_preset" or self.settings[k] in names):
+                new[k] = self.settings[k]
         self._apply_settings(new)
         if self.settings_page is not None:
             self.settings_page.mark_saved()

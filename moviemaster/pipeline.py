@@ -38,7 +38,6 @@ class Job:
         self.log: list[str] = []
         self.video_streams: list[dict] | None = None   # per-job output streams (None = preset defaults)
         self.sub_streams: list[dict] | None = None
-        self.name_max: int | None = None        # shorten file/folder names (None = Settings default, 0 = off)
         self.copy_n = 0                         # 2, 3… = encode as "Title Year (2)" next to an existing copy
 
 
@@ -64,10 +63,6 @@ def encode_segments(versions: list[dict]) -> list[tuple[str, float]]:
     return segs + [("Subtitles", W_SUBS + W_PACK)]
 
 
-def name_limit(job: Job, settings: dict) -> int:
-    return int(settings.get("max_name_length") or 0) if job.name_max is None else int(job.name_max)
-
-
 def job_names(job: Job, settings: dict, meta: dict | None = None) -> dict:
     """The names a job's files get (see library.make_names). Without ``meta``, from what the
     analysis found so far: used to spot duplicates before encoding."""
@@ -75,7 +70,7 @@ def job_names(job: Job, settings: dict, meta: dict | None = None) -> dict:
         a = job.analysis
         meta = (a.meta if a is not None and a.meta else None) or \
             md.empty_metadata(job.search_title or Path(job.path).stem, job.search_year)
-    return lib.make_names(meta["title"], meta.get("year"), name_limit(job, settings), job.copy_n,
+    return lib.make_names(meta["title"], meta.get("year"), bool(settings.get("shrink_filename_encode", True)), job.copy_n,
                           imdb_id=meta.get("imdb_id") or "", tmdb_id=meta.get("tmdb_id") or "")
 
 
@@ -129,7 +124,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
 
     names = job_names(job, settings, meta)
     slug = names["slug"]
-    if names["title"] != names["full_title"] or names["copy"]:
+    if names["title"] != names["full_title"] or names["copy"]:   # compressed and/or a copy
         rep.log(f"File names: {lib.base_name(names)}  (the metadata keeps \"{meta['title']}\")")
     folder_name = md.safe_name(lib.fmt_names(settings.get("folder_template", "{slug}"), names))
     work = Path(settings.get("output_dir") or src.parent) / folder_name

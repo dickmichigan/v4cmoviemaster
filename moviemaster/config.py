@@ -119,7 +119,9 @@ DEFAULT_SETTINGS = {
     "file_template": "{title} {year}{copy}_{suffix}",       # -> "Uncle Buck 1989_1080p.mp4"
     "subtitle_template": "{title} {year}{copy}_{lang}",     # -> "Uncle Buck 1989_eng.vtt"
     "manifest_filename": "{title} {year}{copy}.json",       # -> "Uncle Buck 1989.json" (same base as the videos)
-    "max_name_length": 0,              # shorten "Title Year" in file/folder names to this many characters (0 = off)
+    "shrink_filename_encode": True,    # Encode tab "Shrink filename": save files under vowel-less names
+    "shrink_filename_upload": True,    # Library tab "Shrink filename": upload under vowel-less names
+                                       # (unless they already are). Metadata titles never change.
 }
 
 
@@ -157,6 +159,7 @@ def load_settings() -> dict:
                     if int(v.get("audio_channels", 2)) == 2:
                         v["audio_channels"] = 0
         settings["_migrated_audio_source"] = True
+    settings.pop("max_name_length", None)          # replaced by shrink_filename_* (vowel-less file names)
     # Metadata comes from OMDb only (TMDb support was removed).
     for k in ("metadata_provider", "tmdb_api_key", "metadata_language"):
         settings.pop(k, None)

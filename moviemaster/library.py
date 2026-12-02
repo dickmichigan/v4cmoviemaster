@@ -58,39 +58,39 @@ def fmt_names(template: str, values: dict) -> str:
 #   videos  {title} {year}{copy}_{suffix}   Uncle Buck 1989_1080p.mp4
 #   subs    {title} {year}{copy}_{lang}     Uncle Buck 1989_eng.vtt
 #   json    {title} {year}{copy}.json       Uncle Buck 1989.json
-# Shortening ("truncating") only changes these names; titles in package.json and the manifest
-# always stay complete.
+# "Compressed" names drop the vowels from the title part (the year and copy number stay):
+#   Night of the Living Dead 1968_1080p.mp4  ->  Nght f th Lvng Dd 1968_1080p.mp4,  nght-f-th-lvng-dd-1968/
+# Compressing only changes these names; titles in package.json and the manifest stay complete.
 BASE_TEMPLATE = "{title} {year}{copy}"
+VOWELS = set("aeiouAEIOU")
 
 
 def copy_tag(n: int) -> str:
     return f" ({n})" if n and n > 1 else ""
 
 
-def shorten_title(title: str, year, max_len: int) -> str:
-    """Cut ``title`` so "Title Year" fits in ``max_len`` characters (0 = no limit): at a word
-    boundary where possible, always keeping the year. "Night of the Living Dead" 1968, 20 ->
-    "Night of the" (+ " 1968")."""
-    year_part = f" {year}" if year else ""
-    if not max_len or len(title) + len(year_part) <= max_len:
-        return title
-    room = max(3, max_len - len(year_part))
-    cut = title[:room]
-    if len(title) > room and title[room] != " " and " " in cut.strip():
-        word_cut = cut[:cut.rstrip().rfind(" ")]
-        if len(word_cut.strip()) >= 3:
-            cut = word_cut
-    return cut.rstrip(" -_,.:;&'") or title[:room]
+def compress_title(title: str) -> str:
+    """Remove every vowel (accented ones too: é, ö, …) and tidy the spaces left behind.
+    A title with nothing left ("Io") keeps its original name."""
+    import unicodedata
+    kept = "".join(ch for ch in title if unicodedata.normalize("NFD", ch)[:1] not in VOWELS)
+    kept = re.sub(r"\s+", " ", kept).strip(" -_,.:;&'")
+    return kept if re.search(r"\w", kept) else title
 
 
-def make_names(title: str, year, max_len: int = 0, copy: int = 0, **extra) -> dict:
+def is_compressed(title: str) -> bool:
+    return compress_title(title) == title
+
+
+def make_names(title: str, year, compress: bool = False, copy: int = 0, **extra) -> dict:
     """The values every naming template is filled from."""
     from .metadata import safe_name, slugify
     full = safe_name(title)
-    short = shorten_title(full, year, max_len)
-    slug = slugify(f"{short} {year or ''}") + (f"-{copy}" if copy and copy > 1 else "")
-    return {**extra, "title": short, "full_title": full, "year": year or "", "slug": slug,
-            "copy": copy_tag(copy), "copy_n": copy if copy and copy > 1 else 0, "max_len": max_len or 0}
+    shown = compress_title(full) if compress else full
+    slug = slugify(f"{shown} {year or ''}") + (f"-{copy}" if copy and copy > 1 else "")
+    return {**extra, "title": shown, "full_title": full, "year": year or "", "slug": slug,
+            "copy": copy_tag(copy), "copy_n": copy if copy and copy > 1 else 0,
+            "compressed": bool(compress and shown != full) or is_compressed(shown)}
 
 
 def base_name(names: dict) -> str:
@@ -108,17 +108,29 @@ def renamer(old: dict, new: dict) -> Callable[[str], str]:
     return rename
 
 
-def upload_names(pkg: "Package", max_len: int | None = None, copy: int = 0) -> dict:
-    """Names an upload will use: the package's own, or re-made from its (complete) metadata title
-    with another length limit and/or copy number."""
+def names_compressed(pkg: "Package") -> bool:
+    """Were this package's files already saved with compressed names?"""
     names = pkg.data.get("names") or {}
-    if max_len is None and not copy:
+    return bool(names.get("compressed")) or (bool(names.get("title")) and is_compressed(names["title"]))
+
+
+def upload_names(pkg: "Package", compress: bool = False, copy: int = 0) -> dict:
+    """Names an upload will use: the package's own, or compressed ones (unless the package's names
+    are compressed already), and/or with a copy number."""
+    names = pkg.data.get("names") or {}
+    already = names_compressed(pkg)
+    if not copy and (not compress or already):
         return names
     meta = pkg.data.get("metadata", {})
     title = names.get("full_title") or meta.get("title") or pkg.title
-    ml = names.get("max_len", 0) if max_len is None else max_len
-    return make_names(title, meta.get("year") if meta.get("year") is not None else names.get("year"), ml,
-                      copy, imdb_id=names.get("imdb_id", ""), tmdb_id=names.get("tmdb_id", ""))
+    year = meta.get("year") if meta.get("year") is not None else names.get("year")
+    if already and not compress:          # a copy of a compressed package keeps its names' style
+        made = make_names(names.get("title") or title, year, False, copy,
+                          imdb_id=names.get("imdb_id", ""), tmdb_id=names.get("tmdb_id", ""))
+        made["full_title"] = title
+        return made
+    return make_names(title, year, compress or already, copy,
+                      imdb_id=names.get("imdb_id", ""), tmdb_id=names.get("tmdb_id", ""))
 
 
 # ============================================================================ packages
@@ -295,16 +307,16 @@ def manifest_values(pkg: Package, bunny: BunnyStorage, remote: str, mname: str,
 
 def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
                    on_progress: Callable[[float], None], cancel: threading.Event,
-                   max_len: int | None = None, copy: int = 0, replacing: bool = False) -> dict:
+                   compress: bool = False, copy: int = 0, replacing: bool = False) -> dict:
     """Upload videos + subtitles, then the manifest. Records the result in package.json.
 
-    ``max_len`` / ``copy`` upload under shortened and/or "(2)" names (folder, videos, subtitles and
-    JSON alike) without touching the local files; the metadata keeps the complete title."""
+    ``compress`` / ``copy`` upload under compressed (vowel-less) and/or "(2)" names (folder, videos,
+    subtitles and JSON alike) without touching the local files; the metadata keeps the complete title."""
     missing = pkg.missing_files()
     if missing:
         raise FileNotFoundError("Files missing from the package folder: " + ", ".join(missing))
     bunny = BunnyStorage(settings)
-    names = upload_names(pkg, max_len, copy)
+    names = upload_names(pkg, compress, copy)
     renamed = names is not pkg.data.get("names")
     rename = renamer(pkg.data.get("names") or {}, names) if renamed else (lambda n: n)
     remote = remote_folder(settings, pkg, names if renamed else None)
@@ -355,7 +367,7 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
         "uploaded_at": _now(), "remote_folder": remote, "manifest_url": values["manifest_url"],
         "manifest_file": mname, "urls": urls, "cdn_hostname": settings.get("bunny_cdn_hostname", ""),
         "storage_zone": settings.get("bunny_storage_zone", ""),
-        **({"names": {k: names.get(k) for k in ("title", "slug", "copy_n", "max_len")}} if renamed else {}),
+        **({"names": {k: names.get(k) for k in ("title", "slug", "copy_n", "compressed")}} if renamed else {}),
     }
     if settings.get("delete_local_after_upload"):
         for f in files:

@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPlainTextEdit, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout,
     QWidget,
 )
@@ -145,6 +145,8 @@ class _Row(CardRow):
 
 
 class PackageRow(_Row):
+    compress_upload = True          # the Library tab's "Shrink filename" box (set by LibraryPage)
+
     def __init__(self, pkg: lib.Package):
         super().__init__()
         self.pkg = pkg
@@ -155,9 +157,8 @@ class PackageRow(_Row):
         p = self.pkg
         self.title.setText(p.display)
         self.sub.setText(f"{p.name}  ·  encoded {_date(p.data.get('encoded_at', ''))}")
-        un = p.data.get("upload_naming")
-        if un is not None:
-            self.sub.setText(self.sub.text() + f"  ·  uploads as {lib.base_name(lib.upload_names(p, un.get('max_len')))}")
+        if getattr(self, "compress_upload", False) and not p.upload and not lib.names_compressed(p):
+            self.sub.setText(self.sub.text() + f"  ·  uploads as {lib.base_name(lib.upload_names(p, True))}")
         self.setToolTip(str(p.folder))
         pills = [("neutral", p.data.get("runtime_hms", ""))]
         for v in p.data.get("videos", []):
@@ -585,14 +586,17 @@ class LibraryPage(QWidget):
         self.del_btn.clicked.connect(self.delete_selected)
         self.pkg_folder_btn = QPushButton("Show files")
         self.pkg_folder_btn.clicked.connect(self._show_selected_folder)
-        self.names_btn = QPushButton("✂  Shorten names…")
-        self.names_btn.setToolTip("Upload the selected movies under shorter folder, video, subtitle and JSON\n"
-                                  "names. The files on this PC and the titles in the metadata don't change.")
-        self.names_btn.clicked.connect(self.shorten_names)
         lb.addWidget(self.del_btn)
         lb.addWidget(self.pkg_folder_btn)
-        lb.addWidget(self.names_btn)
         lb.addStretch(1)
+        self.compress_box = QCheckBox("Shrink filename")
+        self.compress_box.setToolTip("Shrink filename: upload under vowel-less file names, e.g. Nght f th Lvng Dd 1968_1080p.mp4\n"
+                                     "(folder, videos, subtitles and JSON alike), unless they already are. Files on this PC\n"
+                                     "keep their names. Only file names change: the title in the metadata stays complete.")
+        self.compress_box.setChecked(bool(self._settings().get("shrink_filename_upload", True)))
+        PackageRow.compress_upload = self.compress_box.isChecked()
+        self.compress_box.toggled.connect(self._compress_toggled)
+        lb.addWidget(self.compress_box)
         ll.addLayout(lb)
         ub = QHBoxLayout()
         self.stop_btn = QPushButton("Stop")
@@ -751,7 +755,7 @@ class LibraryPage(QWidget):
         self.upload_new_btn.setEnabled(not busy and any(not p.upload for p in self.packages))
         self.del_btn.setEnabled(bool(sel) and not any(p.name in names for p in sel))
         self.pkg_folder_btn.setEnabled(len(sel) == 1)
-        self.names_btn.setEnabled(bool(sel) and not busy)
+
         self.stop_btn.setEnabled(busy)
         one = len(self._selected_server_all()) == 1
         has = one and bool(self._selected_server().manifest_url)
@@ -870,41 +874,10 @@ class LibraryPage(QWidget):
         self.log(f"Uploading {len(pkgs)} package{'s' if len(pkgs) > 1 else ''}…")
         self._update_buttons()
 
-    def shorten_names(self):
-        """Pick shortened names for uploading the selected packages (local files are left alone)."""
-        from .naming_dialogs import NameLengthDialog
-        pkgs = self._selected_packages()
-        if not pkgs:
-            return
-        p = pkgs[0]
-        names = p.data.get("names") or {}
-        meta = p.data.get("metadata", {})
-        cur = self._max_len(p)
-        s = self._settings()
-        d = NameLengthDialog(self, names.get("full_title") or meta.get("title") or p.title, meta.get("year"),
-                             names.get("max_len", 0) if cur is None else cur, 0,
-                             tuple(v.get("label") or "video" for v in p.data.get("videos", [])) or ("1080p",),
-                             tuple(dict.fromkeys(x.get("language", "und") for x in p.data.get("subtitles", []))),
-                             s.get("folder_template") or "{slug}", s.get("file_template"),
-                             s.get("subtitle_template"), s.get("manifest_filename"),
-                             what="the uploaded files" if len(pkgs) == 1 else f"the {len(pkgs)} movies' uploaded files")
-        if not d.exec():
-            return
-        for p in pkgs:
-            enc_len = (p.data.get("names") or {}).get("max_len", 0)
-            if d.value == enc_len:
-                p.data.pop("upload_naming", None)       # same as encoded: upload the files as they are
-            else:
-                p.data["upload_naming"] = {"max_len": d.value}
-            p.save()
-            self.log(f"{p.display} uploads as "
-                     f"{lib.base_name(lib.upload_names(p, self._max_len(p)))}")
-        self._refresh_rows()
-
     @staticmethod
-    def upload_folder(p: lib.Package, max_len, copy: int, s: dict) -> str:
+    def upload_folder(p: lib.Package, compress: bool, copy: int, s: dict) -> str:
         """The server folder name an upload of ``p`` with these name options would use."""
-        names = lib.upload_names(p, max_len, copy)
+        names = lib.upload_names(p, compress, copy)
         if names is p.data.get("names"):
             return p.name
         return lib.fmt_names(s.get("folder_template") or "{slug}", names) or p.name
@@ -929,14 +902,14 @@ class LibraryPage(QWidget):
         claimed: set[str] = set()
         out: dict = {}
         remembered = None
-        targets = {p.name: self.upload_folder(p, self._max_len(p), 0, s) for p in pkgs}
+        targets = {p.name: self.upload_folder(p, self._compress(p), 0, s) for p in pkgs}
         dups = [p for p in pkgs if targets[p.name] in server]
         for p in pkgs:
-            ml, copy = self._max_len(p), 0
+            comp, copy = self._compress(p), 0
             target = targets[p.name]
             if target in server or target in claimed:
                 taken = server | claimed
-                n = next_copy(taken, lambda k, p=p, ml=ml: self.upload_folder(p, ml, k, s))
+                n = next_copy(taken, lambda k, p=p, comp=comp: self.upload_folder(p, comp, k, s))
                 if remembered is None:
                     mine = p.upload and p.upload.get("remote_folder", "").rsplit("/", 1)[-1] == target
                     left = len(dups[dups.index(p) + 1:]) if p in dups else 0
@@ -945,7 +918,7 @@ class LibraryPage(QWidget):
                         (f"You uploaded it to <b>{target}</b> before. " if mine else
                          f"The folder <b>{target}</b> already exists in the server folder. ") +
                         "Overwrite replaces its files. Cancel leaves this movie out of the upload.",
-                        lib.base_name(lib.upload_names(p, ml, n)), left)
+                        lib.base_name(lib.upload_names(p, comp, n)), left)
                     if for_all:
                         remembered = choice
                 else:
@@ -954,17 +927,23 @@ class LibraryPage(QWidget):
                     self.log(f"Skipped {p.display}: {target} is already on the server")
                     continue
                 if choice == COPY:
-                    copy, target = n, self.upload_folder(p, ml, n, s)
+                    copy, target = n, self.upload_folder(p, comp, n, s)
                     self.log(f"{p.display} will be uploaded as a copy: {target}")
             claimed.add(target)
-            out[p.name] = (ml, copy, target in server)     # replacing a folder: clear its CDN cache after
+            out[p.name] = (comp, copy, target in server)     # replacing a folder: clear its CDN cache after
         return out
 
-    @staticmethod
-    def _max_len(p: lib.Package):
-        """Shortened names chosen for uploading this package (None = the names it was encoded with)."""
-        v = (p.data.get("upload_naming") or {}).get("max_len")
-        return None if v is None else int(v)
+    def _compress_toggled(self, on: bool):
+        from .config import save_settings
+        s = self._settings()
+        s["shrink_filename_upload"] = bool(on)
+        save_settings(s)
+        PackageRow.compress_upload = bool(on)
+        self._refresh_rows()                    # "uploads as …" follows the box
+
+    def _compress(self, p: lib.Package) -> bool:
+        """Upload this package under compressed names? (The Library tab's Shrink filename box.)"""
+        return bool(self._settings().get("shrink_filename_upload", True))
 
     def stop_uploads(self):
         if self._uploading():

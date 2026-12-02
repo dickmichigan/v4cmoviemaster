@@ -354,12 +354,6 @@ class SettingsPage(QWidget):
         f.setVerticalSpacing(10)
         self.output_dir = QLineEdit(self.s.get("output_dir", ""))
         f.addRow("Local output folder:", _browse_row(self.output_dir, self._pick_dir))
-        self.max_name = QSpinBox()
-        self.max_name.setRange(0, 150)
-        self.max_name.setSpecialValueText("Off (full names)")
-        self.max_name.setSuffix(" characters")
-        self.max_name.setValue(int(self.s.get("max_name_length", 0) or 0))
-        f.addRow("Shorten file names:", _hinted(self.max_name, "Default for new movies: limit \"Title Year\" in the folder, video, subtitle and JSON names, e.g. 20 → Night of the 1968_1080p.mp4. Titles in the metadata stay complete. Each movie can still change it (preview → Shorten names…), and so can each upload (Library → Shorten names…)."))
         self.auto_start = QCheckBox("Start the queue as soon as dropped files are analyzed (skip reviewing the preview)")
         self.auto_start.setChecked(self.s.get("auto_start", True))
         f.addRow("", self.auto_start)
@@ -836,12 +830,12 @@ class SettingsPage(QWidget):
         f.addRow("Primary region:", _hinted(self.region, "The zone's main region (shown on its overview page). It sets the upload host, e.g. Falkenstein → storage.bunnycdn.com, New York → ny.storage.bunnycdn.com."))
         self.zone = QLineEdit(self.s.get("bunny_storage_zone", ""))
         f.addRow("Storage zone name:", _hinted(self.zone, "The name in bunny.net → Storage → your zone, e.g. v4cup. Not the pull zone's name."))
+        self.base_path = QLineEdit(self.s.get("bunny_base_path", "movies"))
+        f.addRow("Base folder in zone:", _hinted(self.base_path, 'Folder inside the zone that holds the movie folders, no leading slash, e.g. store/movies/_m4c. Leave empty for the zone root. Library → Browse… can pick it. Each movie gets its own folder named like uncle-buck-1989, holding Uncle Buck 1989_1080p.mp4, Uncle Buck 1989_eng.vtt and Uncle Buck 1989.json.'))
         self.zone_pw = QLineEdit(self.s.get("bunny_storage_password", ""))
         theme.secure_field(self.zone_pw)
         self.zone_pw.setPlaceholderText("Storage zone → FTP & API Access → Password")
         f.addRow("Storage password:", _hinted(self.zone_pw, "Storage zone → FTP & API Access → Password, e.g. 5a3f0c2e-91d4-…-b7e1. Not your account API key. The read-only password can't upload."))
-        self.base_path = QLineEdit(self.s.get("bunny_base_path", "movies"))
-        f.addRow("Base folder in zone:", _hinted(self.base_path, 'Folder inside the zone that holds the movie folders, no leading slash, e.g. store/movies/_m4c. Leave empty for the zone root. Library → Browse… can pick it. Each movie gets its own folder named like uncle-buck-1989, holding Uncle Buck 1989_1080p.mp4, Uncle Buck 1989_eng.vtt and Uncle Buck 1989.json.'))
         self.bunny_api = theme.secure_field(QLineEdit(self.s.get("bunny_api_key", "")))
         self.bunny_api.setPlaceholderText("optional: bunny.net → Account settings → API key")
         f.addRow("Account API key:", _hinted(self.bunny_api, "Optional. Used only to clear the CDN cache when you remove or replace a movie on the server, so the old files stop playing straight away instead of when their cache runs out. This is your account's API key, not the storage password."))
@@ -889,7 +883,6 @@ class SettingsPage(QWidget):
             "ffprobe_path": self.ffprobe.text().strip(),
             "output_dir": self.output_dir.text().strip(),
             "auto_start": self.auto_start.isChecked(),
-            "max_name_length": self.max_name.value(),
             "delete_local_after_upload": self.delete_local.isChecked(),
             "extract_subtitles": self.extract_subs.isChecked(),
             "include_sidecar_subtitles": self.sidecar_subs.isChecked(),
