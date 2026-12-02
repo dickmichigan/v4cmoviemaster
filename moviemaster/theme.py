@@ -918,6 +918,17 @@ def install_card_list(lst, spacing: int = 10):
     lst.itemSelectionChanged.connect(sync)
     lst._sync_cards = sync          # call after adding rows that start selected
 
+    # Qt leaves the item spacing above the first card and below the last. When the list scrolls,
+    # trim that from both ends of the scroll range, so scrolled all the way up (or down) the first
+    # (last) card sits exactly on the cut-off line, which is also where the scroll track ends.
+    bar = lst.verticalScrollBar()
+
+    def trim(lo: int, hi: int):
+        gap = lst.spacing()
+        if lo == 0 and hi >= 2 * gap > 0:          # Qt's own range (ours never starts at 0)
+            bar.setRange(gap, hi - gap)
+    bar.rangeChanged.connect(trim)
+
 
 class ElideLabel(QLabel):
     """Single-line label that ends in "…" when it doesn't fit, instead of being cut mid-character."""
@@ -1849,6 +1860,7 @@ class ReorderList(QListWidget):
         else:
             above = self.visualRect(self.model().index(self.count() - 1, 0))
             y = above.bottom() + 1 + max(2, self.spacing() / 2)
+        y = max(2.0, min(y, self.viewport().height() - 2.0))   # cards can sit flush with the edges
         w = self.viewport().width()
         p = QPainter(self.viewport())
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
