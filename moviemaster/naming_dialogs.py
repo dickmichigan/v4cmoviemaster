@@ -151,3 +151,56 @@ class NameLengthDialog(QDialog):
     def _ok(self):
         self.value = self.spin.value()
         self.accept()
+
+
+class DeleteDialog(QDialog):
+    """Short, colour-coded confirmation for removing movies from the server.
+
+    ``lines`` are rich-text rows (one per movie); ``cache`` is (state, text) where state is
+    "ok" (green), "rejected" (red), "none" (amber) or "unknown" (grey)."""
+
+    def __init__(self, parent, heading: str, lines: list[str], cache: tuple[str, str], footnote: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle("Remove from server")
+        self.confirmed = False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setSpacing(10)
+        h = QLabel(heading)
+        h.setStyleSheet("font-size: 12pt; font-weight: 600;")
+        lay.addWidget(h)
+        body = QLabel("<br>".join(lines))
+        body.setTextFormat(Qt.TextFormat.RichText)
+        body.setWordWrap(True)
+        lay.addWidget(body)
+        state, text = cache
+        colour = {"ok": theme.GREEN, "rejected": theme.RED, "none": theme.PILLS["warn"][0]}.get(state, theme.MUTED)
+        r, g, b = theme._rgb(colour)
+        strip = QLabel(text)
+        strip.setWordWrap(True)
+        strip.setTextFormat(Qt.TextFormat.RichText)
+        strip.setStyleSheet(f"QLabel {{ color: {colour}; background: rgba({r},{g},{b},0.12); border: 1px solid "
+                            f"rgba({r},{g},{b},0.45); border-radius: {theme.RADIUS_CARD}px; padding: 7px 10px; }}")
+        strip.setObjectName(f"cache_{state}")
+        lay.addWidget(strip)
+        if footnote:
+            f = QLabel(footnote)
+            f.setObjectName("Faint")
+            lay.addWidget(f)
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.setDefault(True)
+        cancel.clicked.connect(self.reject)
+        go = QPushButton("Delete from server")
+        go.setObjectName("Danger")
+        go.clicked.connect(self._go)
+        btns.addWidget(cancel)
+        btns.addWidget(go)
+        lay.addLayout(btns)
+        self.setMinimumWidth(460)
+        self.setMaximumWidth(620)
+
+    def _go(self):
+        self.confirmed = True
+        self.accept()

@@ -450,8 +450,10 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   * Files are deleted one by one, never a whole folder. Anything else in a folder (images, notes,
     another app's files) is left alone, and the folder itself is removed only once a fresh listing
     shows it's empty.
-  * The confirmation lists, per movie, how many files will go and which other files are kept, and
-    which selected folders are skipped because nothing in them is the app's.
+  * The confirmation is short: one line per movie (how many files go, and a ⚠ if other files in
+    its folder are kept), a ⚠ for folders that are skipped, and a colour-coded cache line: green when
+    the account API key works (the app checks it once per session), red if bunny.net rejects it,
+    amber if there's no key, grey if it couldn't be checked.
   * Underneath, the storage code refuses any delete outside the base folder, at any depth other than
     `<base>/<movie folder>/<file>`, with `..` in the path, or of any other file type.
   * Deleting files in storage doesn't clear Bunny's CDN cache, so with an **account API key** set

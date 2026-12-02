@@ -61,6 +61,8 @@ def _encode_path(path: str) -> str:
 
 
 PURGE_API = "https://api.bunny.net/purge"
+CHECK_API = "https://api.bunny.net/pullzone"      # any read-only account call: is the key accepted?
+_key_checks: dict[str, str] = {}                  # sha256(key) -> result, for this session
 
 
 class BunnyStorage:
@@ -208,6 +210,25 @@ class BunnyStorage:
         if r.status_code not in (200, 204):
             raise BunnyError(f"Clearing the CDN cache failed: HTTP {r.status_code} {r.text[:200]}")
         return url
+
+    def check_api_key(self, timeout: float = 4.0) -> str:
+        """Can this key purge the cache? "ok", "rejected", "none" (no key) or "unknown" (bunny.net
+        couldn't be reached). One small read-only request, remembered for the session."""
+        if not self.api_key:
+            return "none"
+        import hashlib
+        h = hashlib.sha256(self.api_key.encode()).hexdigest()
+        if h in _key_checks:
+            return _key_checks[h]
+        try:
+            r = requests.get(CHECK_API, params={"page": 1, "perPage": 1},
+                             headers={"AccessKey": self.api_key, "Accept": "application/json"}, timeout=timeout)
+        except requests.RequestException:
+            return "unknown"                     # not cached: try again next time
+        result = "ok" if r.status_code == 200 else "rejected" if r.status_code in (401, 403) else "unknown"
+        if result != "unknown":
+            _key_checks[h] = result
+        return result
 
     def test_connection(self) -> str:
         r = requests.get(f"https://{self.host}/{quote(self.zone)}/",

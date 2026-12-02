@@ -1192,45 +1192,44 @@ class LibraryPage(QWidget):
         plans = [lib.removal_plan(e, settings, self.packages) for e in entries]
         doing = [p for p in plans if p.delete]
         skipped = [p for p in plans if not p.delete]
-        purge = bool(settings.get("bunny_api_key"))
+        warn, muted = theme.PILLS["warn"][0], theme.MUTED
 
-        def lst(items, n=6):
-            items = list(items)
-            return ", ".join(escape(x) for x in items[:n]) + (f" and {len(items) - n} more" if len(items) > n else "")
+        def n_files(n):
+            return f"{n} file{'s' if n != 1 else ''}"
 
-        parts = []
+        lines = []
         for p in doing:
-            line = (f"<b>{escape(p.entry.title)}</b> (/{escape(p.entry.remote)}): deletes {len(p.delete)} file"
-                    f"{'s' if len(p.delete) != 1 else ''}")
+            line = f"<b>{escape(p.entry.title)}</b> <span style='color:{muted}'>· {n_files(len(p.delete))}</span>"
             if p.keep:
-                line += (f"<br><span style='color:{theme.PILLS['warn'][0]}'>⚠ keeps {len(p.keep)} other file"
-                         f"{'s' if len(p.keep) != 1 else ''} the app didn't upload: {lst(p.keep)}</span>")
-            parts.append(line)
+                line += (f"<br><span style='color:{warn}'>⚠ keeps {n_files(len(p.keep))} it didn't upload</span>")
+            lines.append(line)
         for p in skipped:
-            parts.append(f"<span style='color:{theme.PILLS['warn'][0]}'>⚠ <b>{escape(p.entry.title)}</b> "
-                         f"(/{escape(p.entry.remote)}) is skipped: {escape(p.why)}.</span>")
+            lines.append(f"<span style='color:{warn}'>⚠ <b>{escape(p.entry.title)}</b>: skipped, "
+                         f"not uploaded by this app</span>")
         if not doing:
-            QMessageBox.warning(self, "Remove from server", "Nothing to remove.<br><br>" + "<br>".join(parts) +
-                                "<br><br>Only files V4C Movie Master uploaded (its videos, subtitles and manifest) "
-                                "are ever deleted.")
+            QMessageBox.warning(self, "Remove from server",
+                                "<b>Nothing to remove.</b><br><br>" + "<br>".join(lines))
             return
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("Remove from server")
-        box.setTextFormat(Qt.TextFormat.RichText)
-        box.setText(f"<b>Delete {len(doing)} movie{'s' if len(doing) > 1 else ''} from Bunny.net?</b>")
-        box.setInformativeText(
-            "<br><br>".join(parts) +
-            "<br><br>Only the files V4C Movie Master uploaded are deleted (videos, subtitles and the manifest); "
-            "a folder is removed only once it's empty. "
-            + ("Deleted files are also cleared from the CDN cache, so they stop playing straight away." if purge else
-               "Without an account API key (Settings → Bunny.net) the CDN can keep serving cached copies "
-               "until they expire.")
-            + " Packages on this PC are kept, so you can upload them again.")
-        go = box.addButton("Delete from server", QMessageBox.ButtonRole.DestructiveRole)
-        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
-        box.exec()
-        if box.clickedButton() is not go:
+
+        # Will the CDN cache be cleared? Check the key (once per session) before asking.
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            key_state = BunnyStorage(settings).check_api_key()
+        except Exception:
+            key_state = "unknown"
+        finally:
+            QApplication.restoreOverrideCursor()
+        cache = {
+            "ok": "✔ CDN cache will be cleared: they stop playing now.",
+            "rejected": "✘ API key rejected: the CDN cache won't be cleared (Settings → Bunny.net).",
+            "none": "⚠ No API key: cached copies may play until they expire (Settings → Bunny.net).",
+            "unknown": "Couldn't verify the API key; the cache will be cleared if it works.",
+        }[key_state]
+        from .naming_dialogs import DeleteDialog
+        dlg = DeleteDialog(self, f"Delete {len(doing)} movie{'s' if len(doing) > 1 else ''} from Bunny.net?",
+                           lines, (key_state, cache), "Copies on this PC are kept.")
+        dlg.exec()
+        if not dlg.confirmed:
             return
         base = settings.get("bunny_base_path", "").strip("/")
         jobs = [(p.entry.remote, list(p.delete), list(p.keep)) for p in doing]
