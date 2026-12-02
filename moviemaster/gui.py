@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import sys
 import threading
@@ -29,7 +30,7 @@ from . import theme
 from .config import get_preset, load_settings, save_settings
 from .pipeline import Job, Reporter, encode_segments, process
 from .library_view import LibraryPage
-from .settings_dialog import SettingsDialog
+from .settings_dialog import SettingsPage
 from .streams_view import StreamsController
 from .theme import CardRow, Pill, PillRow, Spinner, pill_row
 
@@ -720,6 +721,9 @@ class MainWindow(QMainWindow):
             tm.setSingleShot(True)
             tm.timeout.connect(lambda i=i: self._clear_badges(i, only_finished=True))
             self._badge_timers.append(tm)
+        self.nav_settings = theme.NavButton("Settings")
+        self.nav_settings.clicked.connect(lambda: self.show_page(2))
+        tl.addWidget(self.nav_settings)
         self.nav_encode.setChecked(True)
         tl.addSpacing(18)
         self.tool_pills = QWidget()
@@ -730,9 +734,6 @@ class MainWindow(QMainWindow):
         self.tool_pills_lay.setSpacing(6)
         tl.addWidget(self.tool_pills)
         tl.addStretch(1)
-        settings_btn = QPushButton("Settings")
-        settings_btn.clicked.connect(lambda: self.open_settings())
-        tl.addWidget(settings_btn)
         root.addWidget(top)
 
         # ---- body
@@ -751,6 +752,11 @@ class MainWindow(QMainWindow):
         self.library.activity_finished.connect(lambda errs, total: self._badge_finished(
             1, errs, f"{total - errs} of {total} uploaded" + (f", {errs} failed" if errs else "")))
         self.pages.addWidget(self.library)
+        self.settings_host = QWidget()           # page 2: Settings (built when first opened)
+        self.settings_lay = QVBoxLayout(self.settings_host)
+        self.settings_lay.setContentsMargins(0, 0, 0, 0)
+        self.settings_page = None
+        self.pages.addWidget(self.settings_host)
         root.addWidget(self.pages, 1)
 
         # left: queue
@@ -872,10 +878,20 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ pages
     def show_page(self, i: int):
+        cur = self.pages.currentIndex()
+        if cur == 2 and i != 2 and not self._leave_settings():
+            self.nav_settings.setChecked(True)      # stay: the click toggled the other tab button
+            for n, b in enumerate((self.nav_encode, self.nav_library)):
+                b.setChecked(False)
+            return
+        if i == 2 and cur != 2 and (self.settings_page is None or not self.settings_page.is_dirty()):
+            self._build_settings_page()          # fresh from the saved settings
         self.pages.setCurrentIndex(i)
         self.nav_encode.setChecked(i == 0)
         self.nav_library.setChecked(i == 1)
-        self._clear_badges(i, only_finished=True)
+        self.nav_settings.setChecked(i == 2)
+        if i < 2:
+            self._clear_badges(i, only_finished=True)
         if i == 1 and self.settings.get("library_auto_refresh", True):
             self.library.auto_refresh()
 
@@ -1523,16 +1539,60 @@ class MainWindow(QMainWindow):
         """Something outside the Settings dialog (e.g. a Library login switch) changed settings."""
         self._update_tool_pills()
 
+    # ------------------------------------------------------------------ settings page
+    def _build_settings_page(self):
+        old = self.settings_page
+        page = SettingsPage(self.settings, self.settings_host)
+        page.saved.connect(self._settings_saved)
+        page.discarded.connect(self._settings_discarded)
+        if old is not None:
+            tab = old.tabs.currentIndex()
+            old.hide()
+            old.deleteLater()
+            page.tabs.setCurrentIndex(tab)
+        self.settings_lay.addWidget(page)
+        self.settings_page = page
+
+    def _leave_settings(self) -> bool:
+        """Leaving the Settings page: unsaved changes? Save / Discard / Stay. True = may leave."""
+        page = self.settings_page
+        if page is None or not page.is_dirty():
+            return True
+        box = QMessageBox(QMessageBox.Icon.Question, "Settings", "Save the changes to your settings?", parent=self)
+        save = box.addButton("Save", QMessageBox.ButtonRole.AcceptRole)
+        discard = box.addButton("Discard", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Stay here", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is save:
+            page._save()
+            return True
+        if box.clickedButton() is discard:
+            self._build_settings_page()
+            return True
+        return False
+
+    def _settings_discarded(self):
+        self._build_settings_page()
+        self.settings_page.status.setText("Changes discarded")
+
+    def _settings_saved(self, new: dict):
+        self._apply_settings(new)
+        if self.settings_page is not None:
+            self.settings_page.mark_saved()
+
     def open_settings(self, tab: str | None = None):
-        dlg = SettingsDialog(self.settings, self)
-        if tab:
-            dlg.show_tab(tab)
-        if dlg.exec():
+        """Show the Settings tab (optionally at one section, e.g. from a status pill)."""
+        self.show_page(2)
+        if tab and self.pages.currentIndex() == 2 and self.settings_page is not None:
+            self.settings_page.show_tab(tab)
+
+    def _apply_settings(self, new: dict):
+        if True:
             bunny_keys = ("bunny_storage_zone", "bunny_storage_password", "bunny_region",
                           "bunny_cdn_hostname", "bunny_base_path")
             old_bunny = [self.settings.get(k) for k in bunny_keys]
             old_look = (theme.full_palette(self.settings.get("theme_palette")), self.settings.get("ui_scale") or 1.0)
-            self.settings = dlg.result_settings
+            self.settings = copy.deepcopy(new)
             new_look = (theme.full_palette(self.settings.get("theme_palette")), self.settings.get("ui_scale") or 1.0)
             if new_look != old_look:
                 QTimer.singleShot(0, lambda: self._look_changed(old_look, new_look))
@@ -1595,6 +1655,14 @@ class MainWindow(QMainWindow):
             QApplication.instance().quit()
 
     def closeEvent(self, e):
+        if self.pages.currentIndex() == 2 and not self._leave_settings():
+            e.ignore()
+            return
+        if self.pages.currentIndex() != 2 and self.settings_page is not None and self.settings_page.is_dirty():
+            self.show_page(2)
+            if not self._leave_settings():
+                e.ignore()
+                return
         busy = [what for what, on in (("an encode", self.thread is not None),
                                       ("an upload", self.library._uploading())) if on]
         if busy:

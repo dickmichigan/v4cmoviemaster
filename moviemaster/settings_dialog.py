@@ -5,12 +5,12 @@ from __future__ import annotations
 import copy
 import json
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout,
+    QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox,
-    QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget, QScrollArea, QFrame,
 )
 
 from . import bitmap_subs as bs
@@ -173,38 +173,99 @@ class ProfileBar(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(profiles.folder(self.kind))))
 
 
-class SettingsDialog(QDialog):
+class SettingsPage(QWidget):
+    """Settings, as a page of the main window (the Settings tab next to Encode and Library).
+
+    Each section scrolls on its own, so the page fits any window size; Save and Discard sit in a
+    bar at the bottom that's always visible. ``saved`` carries the new settings dict."""
+    saved = Signal(dict)
+    discarded = Signal()
+
     def __init__(self, settings: dict, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Settings")
-        self.resize(860, 640)
         self.s = copy.deepcopy(settings)
         self.presets = copy.deepcopy(self.s["presets"])
         self._current_preset = -1
+        self.result_settings = None
 
         tabs = QTabWidget()
         self.tabs = tabs
         tabs.setObjectName("Cards")
-        tabs.addTab(self._general_tab(), "General")
-        tabs.addTab(self._presets_tab(), "Encoding presets")
-        from PySide6.QtWidgets import QApplication
-        scr = (parent.screen() if parent is not None else None) or QApplication.primaryScreen()
-        av = scr.availableGeometry() if scr else None
-        self.resize(min(1000, av.width() - 40) if av else 1000, min(760, av.height() - 80) if av else 720)
-        tabs.addTab(self._metadata_tab(), "OMDb")
-        tabs.addTab(self._opensubs_tab(), "OpenSubtitles")
-        tabs.addTab(self._bunny_tab(), "Bunny.net")
         from .theme_tab import ThemeTab
         self.theme_tab = ThemeTab(self.s)
-        tabs.addTab(self.theme_tab, "Theme")
+        for widget, name in ((self._general_tab(), "General"), (self._presets_tab(), "Encoding presets"),
+                             (self._metadata_tab(), "OMDb"), (self._opensubs_tab(), "OpenSubtitles"),
+                             (self._bunny_tab(), "Bunny.net"), (self.theme_tab, "Theme")):
+            tabs.addTab(self._scrolling(widget), name)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(4, 0, 4, 0)
+        bar.setSpacing(8)
+        self.status = QLabel("")
+        self.status.setObjectName("Muted")
+        bar.addWidget(self.status, 1)
+        self.discard_btn = QPushButton("Discard changes")
+        self.discard_btn.setToolTip("Put every field back to the saved settings")
+        self.discard_btn.clicked.connect(self.reject)
+        self.save_btn = QPushButton("Save settings")
+        self.save_btn.setObjectName("Primary")
+        self.save_btn.setMinimumWidth(150)
+        self.save_btn.clicked.connect(self._save)
+        bar.addWidget(self.discard_btn)
+        bar.addWidget(self.save_btn)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(tabs)
-        lay.addWidget(buttons)
+        lay.setContentsMargins(0, 12, 0, 12)
+        lay.setSpacing(10)
+        lay.addWidget(tabs, 1)
+        lay.addLayout(bar)
+        self._baseline = self._snapshot()
+        self.discard_btn.setEnabled(False)
+        from PySide6.QtCore import QTimer
+        self._watch = QTimer(self)                 # cheap "unsaved changes" indicator
+        self._watch.setInterval(700)
+        self._watch.timeout.connect(self._update_status)
+        self._watch.start()
+
+    @staticmethod
+    def _scrolling(widget: QWidget) -> QScrollArea:
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.Shape.NoFrame)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        sa.setWidget(widget)
+        return sa
+
+    # ------------------------------------------------------------------ unsaved changes
+    def _snapshot(self) -> str:
+        return json.dumps(self._collect(), sort_keys=True, default=str)
+
+    def is_dirty(self) -> bool:
+        try:
+            return self._snapshot() != self._baseline
+        except Exception:
+            return False
+
+    def _update_status(self):
+        dirty = self.is_dirty()
+        if dirty:
+            self.status.setText("Unsaved changes")
+        elif self.status.text() == "Unsaved changes":
+            self.status.setText("")
+        self.discard_btn.setEnabled(dirty)
+
+    def mark_saved(self):
+        self._baseline = self._snapshot()
+        self.status.setText("Saved ✔")
+        self.discard_btn.setEnabled(False)
+
+    # QDialog-style API (kept so callers and tests read the same)
+    def accept(self):
+        self.result_settings = self.result_settings or self._collect()
+        self.saved.emit(self.result_settings)
+
+    def reject(self):
+        self.discarded.emit()
 
     def _redact(self, text: str) -> str:
         from .vault import redact
@@ -768,4 +829,7 @@ class SettingsDialog(QDialog):
 
     def _save(self):
         self.result_settings = self._collect()
-        self.accept()
+        self.saved.emit(self.result_settings)
+
+
+SettingsDialog = SettingsPage        # the old name

@@ -53,11 +53,14 @@ run **`V4CMovieMaster.exe`**. ffmpeg comes bundled, so there's nothing else to i
 
 ### 2. Add your accounts
 
-Click **Settings** (or any of the status pills along the top: each one jumps straight to its tab).
+Open the **Settings** tab, next to *Encode* and *Library* (or click any of the status pills along
+the top: each one jumps straight to its section). **Save settings** and **Discard changes** sit at
+the bottom of the page, and if you switch tabs or close the app with unsaved changes you're asked
+whether to keep them.
 Green pills are ready; orange and red ones still need something.
 
 <p align="center">
-  <img src="docs/screenshots/settings_bunny.png" width="620" alt="Settings, Bunny.net tab: CDN hostname, region, storage zone, password and base folder">
+  <img src="docs/screenshots/settings_bunny.png" width="900" alt="The Settings tab, Bunny.net section: saved logins, CDN hostname, region, storage zone, password, base folder and account API key, with Save settings at the bottom">
 </p>
 
 | Tab | What you need | Required? |
@@ -216,7 +219,7 @@ You can also drag movie files onto the `.exe` icon to queue them.
 *Settings → Theme* changes every colour in the app and its overall size.
 
 <p align="center">
-  <img src="docs/screenshots/theme_tab.png" width="760" alt="Settings, Theme tab: presets, UI scale, colour fields and a live preview">
+  <img src="docs/screenshots/theme_tab.png" width="900" alt="Settings, Theme tab: presets, UI scale, colour fields and a live preview">
 </p>
 
 * **Presets.** Five built-in schemes: **Coffee** (the default), **Midnight**, **Forest**, **Plum** and
@@ -266,7 +269,7 @@ files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per ta
 * This is "basic" protection: it stops casual reading, copying and accidental sharing, not someone
   who has your Windows login or takes the app apart.
 
-## First-time setup (⚙ Settings)
+## First-time setup (the Settings tab)
 
 | Tab | What to fill in |
 |---|---|
@@ -318,7 +321,7 @@ recordings) aren't supported.
 
 ## Using it
 
-Switch between the two pages with **Encode** and **Library** in the top bar. The status pills next to them (ffmpeg, Subtitle OCR, Bunny.net, OMDb, OpenSubtitles) open the matching Settings tab when clicked. The Library button shows
+Switch between the pages with **Encode**, **Library** and **Settings** in the top bar. The status pills next to them (ffmpeg, Subtitle OCR, Bunny.net, OMDb, OpenSubtitles) open the matching Settings tab when clicked. The Library button shows
 how many encoded movies are waiting to be uploaded.
 
 ### Encode
