@@ -350,6 +350,10 @@ QScrollBar::handle:horizontal {{ background: {BORDER_HI}; border-radius: 3px; mi
 QListWidget#CardList QScrollBar:vertical {{ width: 9px; margin: 5px 0 5px 3px; background: {SCROLL_TRACK};
                                              border-radius: 3px; }}
 QListWidget#CardList QScrollBar::handle:vertical {{ border-radius: 3px; min-height: 36px; }}
+/* Encode preview: same look; 8 px to the cards on the left and to the panel's edge on the right. */
+QScrollArea#PreviewScroll QScrollBar:vertical {{ width: 20px; margin: 8px 6px 8px 8px; background: {SCROLL_TRACK};
+                                                border-radius: 3px; }}
+QScrollArea#PreviewScroll QScrollBar::handle:vertical {{ border-radius: 3px; min-height: 36px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
