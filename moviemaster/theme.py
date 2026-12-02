@@ -1655,8 +1655,8 @@ class TitleLabel(QWidget):
     TRACKING = 0.4                 # extra letter spacing in points
     # frosted bronze, top -> bottom: pale highlight, a darker band, a bright "horizon" reflection just
     # below the middle, deep bronze, and a little reflected light at the bottom edge
-    GOLD = ((0.00, "#f3e4cf"), (0.20, "#d9b893"), (0.40, "#9c6e44"), (0.48, "#7f5633"), (0.53, "#ecd3b0"),
-            (0.62, "#c39a6e"), (0.83, "#7a5232"), (1.00, "#ad8560"))
+    GOLD = ((0.00, "#ddc7a8"), (0.20, "#c6aa8b"), (0.40, "#a27d5b"), (0.48, "#936e4e"), (0.53, "#d7bc97"),
+            (0.62, "#b69878"), (0.83, "#906b4e"), (1.00, "#a68b72"))
     SHADOW = ((1.4, 120), (2.4, 45))    # (offset in px, alpha): a crisp near shadow and a soft far one
 
     def __init__(self, text: str, parent: QWidget | None = None):

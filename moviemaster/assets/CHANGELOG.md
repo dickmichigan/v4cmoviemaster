@@ -2,6 +2,10 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.1.3 (2026-12-02)
+
+- Softer title: the bronze gradient is calmer and a little less saturated.
+
 ## 1.1.2 (2026-12-02)
 
 - The title in the top bar uses **Limelight** (SIL Open Font License, bundled with the app) in
