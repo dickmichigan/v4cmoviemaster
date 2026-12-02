@@ -412,6 +412,84 @@ def _arrow_images(muted: str | None = None, accent_text: str | None = None) -> t
 _POLISHER_EVENTS = frozenset((QEvent.Type.Show, QEvent.Type.Resize, QEvent.Type.Polish))
 
 
+class _SmoothWheel(QObject):
+    """Mouse-wheel scrolling glides instead of jumping, in every scrolling area of the app (card lists,
+    the preview, Settings, dialogs). Each notch adds to a target position the bar eases toward at
+    ~60 fps, so fast spinning keeps accelerating smoothly. Touchpads (already smooth), Ctrl/Shift
+    wheel, line-based text views and areas that can't scroll any further are left to Qt (an area at
+    its end passes the wheel on to the one around it)."""
+    EASE = 0.22                # share of the remaining distance covered per frame
+    MIN_STEP = 48              # px per notch at least
+
+    def eventFilter(self, obj, ev):
+        if ev.type() != QEvent.Type.Wheel:        # fast exit: this filter sees every event in the app
+            return False
+        try:
+            return self._wheel(obj, ev)
+        except RuntimeError:                       # widget deleted under us
+            return False
+
+    def _wheel(self, obj, ev) -> bool:
+        from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea, QPlainTextEdit, QScrollBar
+        if ev.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+                             | Qt.KeyboardModifier.AltModifier):
+            return False
+        if not ev.pixelDelta().isNull() or ev.phase() != Qt.ScrollPhase.NoScrollPhase:
+            return False                           # touchpad: already pixel-smooth
+        dy = ev.angleDelta().y()
+        if not dy or abs(ev.angleDelta().x()) > abs(dy):
+            return False
+        if isinstance(obj, QScrollBar):
+            if obj.orientation() != Qt.Orientation.Vertical:
+                return False
+            bar, area = obj, obj.parentWidget() and obj.parentWidget().parentWidget()
+        else:
+            area = obj.parentWidget() if isinstance(obj, QWidget) else None
+            if not isinstance(area, QAbstractScrollArea) or area.viewport() is not obj:
+                return False                       # not a viewport: Qt passes it up to one
+            bar = area.verticalScrollBar()
+        if isinstance(area, QPlainTextEdit):
+            return False                           # scrolls by whole lines
+        if isinstance(area, QAbstractItemView) and \
+                area.verticalScrollMode() != QAbstractItemView.ScrollMode.ScrollPerPixel:
+            return False
+        if bar is None or bar.maximum() <= bar.minimum():
+            return False
+        st = getattr(bar, "_smooth", None)
+        if st is None:
+            timer = QTimer(bar)
+            timer.setInterval(16)
+            st = bar._smooth = {"timer": timer, "pos": float(bar.value()), "target": float(bar.value()),
+                                "last": bar.value()}
+            timer.timeout.connect(lambda b=bar: self._tick(b))
+        moving = st["timer"].isActive() and bar.value() == st["last"]
+        if not moving:
+            st["pos"] = st["target"] = float(bar.value())
+        step = max(self.MIN_STEP, bar.singleStep() * QApplication.wheelScrollLines())
+        target = min(float(bar.maximum()), max(float(bar.minimum()), st["target"] - dy / 120 * step))
+        if target == st["target"] and not moving:
+            return False                           # at the end: let the area around it scroll
+        st["target"], st["last"] = target, bar.value()
+        if not st["timer"].isActive():
+            st["timer"].start()
+        ev.accept()
+        return True
+
+    def _tick(self, bar):
+        st = bar._smooth
+        if bar.value() != st["last"]:              # the bar was dragged or moved meanwhile: give way
+            st["timer"].stop()
+            return
+        target = min(float(bar.maximum()), max(float(bar.minimum()), st["target"]))
+        pos = st["pos"] + (target - st["pos"]) * self.EASE
+        if abs(target - pos) < 0.6:
+            pos = target
+            st["timer"].stop()
+        st["pos"] = pos
+        bar.setValue(round(pos))
+        st["last"] = bar.value()
+
+
 class _InputPolisher(QObject):
     """Spin boxes keep their text in an internal line edit that stylesheets can't pad, so their numbers
     sat ~9px further left than text in other fields. Give that inner edit the same left margin and the
@@ -467,6 +545,9 @@ def apply(app: QApplication, pal: dict | None = None) -> None:
     if getattr(app, "_input_polisher", None) is None:
         app._input_polisher = _InputPolisher(app)
         app.installEventFilter(app._input_polisher)
+    if getattr(app, "_smooth_wheel", None) is None:
+        app._smooth_wheel = _SmoothWheel(app)
+        app.installEventFilter(app._smooth_wheel)
     app.setStyleSheet(build_qss())
 
 

@@ -823,7 +823,8 @@ class MainWindow(QMainWindow):
         qb.setSpacing(6)
         self.compress_box = QCheckBox("Shrink filename")
         self.compress_box.setToolTip("Shrink filename: save encoded files under vowel-less file names, e.g.\n"
-                                     "Nght f th Lvng Dd 1968_1080p.mp4 (folder, videos, subtitles and JSON alike).\n"
+                                     "nght_f_th_lvng_dd_1968_1080p.mp4: lowercase, underscores for spaces\n"
+                                     "(folder, videos, subtitles and JSON alike).\n"
                                      "Only the file names change: the title in the metadata and manifest stays complete.")
         self.compress_box.setChecked(bool(self.settings.get("shrink_filename_encode", True)))
         self.compress_box.toggled.connect(self._compress_toggled)

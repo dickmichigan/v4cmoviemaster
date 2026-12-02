@@ -619,7 +619,7 @@ class LibraryPage(QWidget):
         lb = QHBoxLayout()
         lb.setSpacing(6)
         self.compress_box = QCheckBox("Shrink filename")
-        self.compress_box.setToolTip("Shrink filename: upload under vowel-less file names, e.g. Nght f th Lvng Dd 1968_1080p.mp4\n"
+        self.compress_box.setToolTip("Shrink filename: upload under vowel-less, lowercase file names, e.g. nght_f_th_lvng_dd_1968_1080p.mp4\n"
                                      "(folder, videos, subtitles and JSON alike), unless they already are. Files on this PC\n"
                                      "keep their names. Only file names change: the title in the metadata stays complete.")
         self.compress_box.setChecked(bool(self._settings().get("shrink_filename_upload", True)))

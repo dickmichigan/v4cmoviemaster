@@ -98,7 +98,7 @@ the explanation:
 
 Under the title, **Saved as** shows the name every file of the movie will get. With **Shrink
 filename** ticked (next to the queue buttons; on by default) the vowels are dropped from the file
-names, e.g. `Nght f th Lvng Dd 1968_1080p.mp4`. Only file names change: the title in the metadata
+names, which are all lowercase with underscores, e.g. `nght_f_th_lvng_dd_1968_1080p.mp4`. Only file names change: the title in the metadata
 and the manifest stays complete.
 
 <p align="center">
@@ -404,12 +404,14 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   default) uses x264's *slower* preset: a better picture at the same file size, for about twice the
   encode time. Untick it for *medium*. It applies to each movie as it starts encoding.
 * **Shrink filename** (a tick box next to the queue buttons, on by default) saves new encodes under
-  vowel-less file names: the vowels (accented ones too) are removed from the title part, and the
-  year and any copy number stay, e.g. `nght-f-th-lvng-dd-1968/` holding `Nght f th Lvng Dd
-  1968_1080p.mp4`, `Nght f th Lvng Dd 1968_eng.vtt` and `Nght f th Lvng Dd 1968.json`. *Saved as* in
+  vowel-less file names: the vowels (accented ones too) are removed from the title part, the year
+  and any copy number stay, and everything is lowercase with underscores instead of spaces, e.g.
+  `nght-f-th-lvng-dd-1968/` holding `nght_f_th_lvng_dd_1968_1080p.mp4`,
+  `nght_f_th_lvng_dd_1968_eng.vtt` and `nght_f_th_lvng_dd_1968.json` (a copy: `..._1968_2_1080p.mp4`). *Saved as* in
   the preview header follows the box. **Only the file names change**: the title in `package.json`'s
   metadata and in the manifest stays complete ("Night of the Living Dead (1968)"). A title made only
-  of vowels keeps its name.
+  of vowels keeps its letters. Packages shrunk by older versions (`Nght f th Lvng Dd 1968_1080p.mp4`)
+  keep their names.
 
 * **Card buttons.** In the bottom-left corner of every movie card:
   * the **trash can** removes just that movie: from the queue (not while it's encoding; the Delete
@@ -424,7 +426,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   *Encode* moves it right under the chosen movie, *Encode Queue* to the bottom. Movies below the one
   being encoded and above the line go next; the ones under the line wait. Cards and the line can be
   dragged freely, also while encoding: a see-through copy of the card follows the mouse, and a bright
-  line shows where it will land. Hold it near the top or bottom of the list to scroll (faster the
+  line shows where it will land. (The mouse wheel scrolls smoothly in every list and panel.) Hold it near the top or bottom of the list to scroll (faster the
   closer you get to the edge). The line is caramel while the queue runs, turns green with a
   ✔ when the queue has reached it (nothing else starts until the next *Encode* / *Encode Queue*), and
   goes grey when you press **Stop**. Files dropped during an *Encode Queue* run join the queue; at

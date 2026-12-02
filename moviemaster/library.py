@@ -49,7 +49,23 @@ def fmt_names(template: str, values: dict) -> str:
     out = re.sub(r"\(\s*\)|\[\s*\]", "", out)        # empty () / []
     out = re.sub(r"\s+([_.\-])", r"\1", out)           # "Buck _1080p" -> "Buck_1080p"
     out = re.sub(r"([_\-])\1+", r"\1", out)             # "__" -> "_"
-    return re.sub(r"\s{2,}", " ", out).strip(" _-")
+    out = re.sub(r"\s{2,}", " ", out).strip(" _-")
+    if values.get("style") == SNAKE:
+        out = snake_case(out)
+    return out
+
+
+SNAKE = "snake"
+
+
+def snake_case(name: str) -> str:
+    """Shrunk file names: all lowercase, underscores for spaces, a copy number as "_2"
+    ("Nght f th Lvng Dd 1968 (2)_1080p.mp4" -> "nght_f_th_lvng_dd_1968_2_1080p.mp4")."""
+    out = name.lower()
+    out = re.sub(r"\s*\((\d+)\)", r"_\1", out)
+    out = re.sub(r"\s+", "_", out)
+    out = re.sub(r"_{2,}", "_", out)
+    return out.strip("_")
 
 
 # ============================================================================ naming
@@ -58,8 +74,11 @@ def fmt_names(template: str, values: dict) -> str:
 #   videos  {title} {year}{copy}_{suffix}   Uncle Buck 1989_1080p.mp4
 #   subs    {title} {year}{copy}_{lang}     Uncle Buck 1989_eng.vtt
 #   json    {title} {year}{copy}.json       Uncle Buck 1989.json
-# "Compressed" names drop the vowels from the title part (the year and copy number stay):
-#   Night of the Living Dead 1968_1080p.mp4  ->  Nght f th Lvng Dd 1968_1080p.mp4,  nght-f-th-lvng-dd-1968/
+# "Compressed" (Shrink filename) names drop the vowels from the title part (the year and copy
+# number stay) and are all lowercase with underscores (names["style"] == SNAKE):
+#   Night of the Living Dead 1968_1080p.mp4  ->  nght_f_th_lvng_dd_1968_1080p.mp4,  nght-f-th-lvng-dd-1968/
+# Packages shrunk by older versions ("Nght f th Lvng Dd 1968_1080p.mp4") have no style and keep
+# their names.
 # Compressing only changes these names; titles in package.json and the manifest stay complete.
 BASE_TEMPLATE = "{title} {year}{copy}"
 VOWELS = set("aeiouAEIOU")
@@ -88,9 +107,10 @@ def make_names(title: str, year, compress: bool = False, copy: int = 0, **extra)
     full = safe_name(title)
     shown = compress_title(full) if compress else full
     slug = slugify(f"{shown} {year or ''}") + (f"-{copy}" if copy and copy > 1 else "")
+    compressed = bool(compress and shown != full) or is_compressed(shown)
     return {**extra, "title": shown, "full_title": full, "year": year or "", "slug": slug,
             "copy": copy_tag(copy), "copy_n": copy if copy and copy > 1 else 0,
-            "compressed": bool(compress and shown != full) or is_compressed(shown)}
+            "compressed": compressed, **({"style": SNAKE} if compress else {})}
 
 
 def base_name(names: dict) -> str:
@@ -367,7 +387,8 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
         "uploaded_at": _now(), "remote_folder": remote, "manifest_url": values["manifest_url"],
         "manifest_file": mname, "urls": urls, "cdn_hostname": settings.get("bunny_cdn_hostname", ""),
         "storage_zone": settings.get("bunny_storage_zone", ""),
-        **({"names": {k: names.get(k) for k in ("title", "slug", "copy_n", "compressed")}} if renamed else {}),
+        **({"names": {k: names.get(k) for k in ("title", "slug", "copy_n", "compressed", "style")
+                      if k != "style" or names.get(k)}} if renamed else {}),
     }
     if settings.get("delete_local_after_upload"):
         for f in files:
