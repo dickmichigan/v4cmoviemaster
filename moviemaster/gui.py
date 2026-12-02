@@ -126,6 +126,7 @@ class Worker(QObject):
 class JobItem(CardRow):
     ROW_HEIGHT = 114
     warnings_clicked = Signal(object)      # job
+    remove_clicked = Signal(object)        # job: the card's trash can
 
     def __init__(self, job: Job):
         super().__init__()
@@ -142,6 +143,9 @@ class JobItem(CardRow):
         top.addWidget(self.spinner)
         self.state_slot = QHBoxLayout()
         top.addLayout(self.state_slot)
+        self.trash = theme.TrashButton("Remove from the queue")
+        self.trash.clicked.connect(lambda: self.remove_clicked.emit(self.job))
+        top.addWidget(self.trash)
         lay.addLayout(top)
         self.file = theme.ElideLabel(name="Faint")
         self.file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -165,6 +169,9 @@ class JobItem(CardRow):
 
     def refresh(self, summary=None, segments=None):
         j = self.job
+        self.trash.setEnabled(j.state != RUNNING)    # like Remove: a running encode can't be removed
+        self.trash.setToolTip("Remove from the queue" if j.state != RUNNING else
+                              "Encoding: press Stop first to remove it")
         if segments is not None:
             self.bar.set_segments(segments)
         meta = j.analysis.meta if j.analysis and j.analysis.meta else None
@@ -1220,6 +1227,7 @@ class MainWindow(QMainWindow):
                 self.jobs.append(job)
             w = JobItem(job)
             w.warnings_clicked.connect(self._show_warnings)
+            w.remove_clicked.connect(lambda j: self._remove([j]))
             item = QListWidgetItem()
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
             self.list.addItem(item)

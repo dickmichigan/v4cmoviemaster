@@ -401,6 +401,11 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   metadata and in the manifest stays complete ("Night of the Living Dead (1968)"). A title made only
   of vowels keeps its name.
 
+* **Trash cans.** Every movie card has a small trash can (red on hover) that does the tab's remove
+  action for just that movie: on a queue card it removes it from the queue (like *Remove*; not while
+  it's encoding), on a Library card it deletes the package from this PC (like *Delete…*), and on a
+  server card it removes the movie from the server (like *Remove from server…*, with the same
+  confirmation and safeguards).
 * **Start queue** encodes every *Ready* movie one after another. Files dropped while it runs are picked
   up too. **Stop** cancels the current job and halts the queue. **Retry failed** puts failed or
   cancelled jobs back to *Ready*.

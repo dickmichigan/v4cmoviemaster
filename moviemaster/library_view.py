@@ -146,9 +146,13 @@ class _Row(CardRow):
 
 class PackageRow(_Row):
     compress_upload = True          # the Library tab's "Shrink filename" box (set by LibraryPage)
+    on_trash = None                 # set by LibraryPage: called with the package (Delete…)
 
     def __init__(self, pkg: lib.Package):
         super().__init__()
+        self.trash = theme.TrashButton("Delete this package from this PC (the server isn't touched)")
+        self.trash.clicked.connect(lambda: PackageRow.on_trash and PackageRow.on_trash(self.pkg))
+        self.top_lay.addWidget(self.trash)
         self.pkg = pkg
         self.upload_progress: float | None = None
         self.refresh(None)
@@ -170,6 +174,8 @@ class PackageRow(_Row):
 
         up = p.upload
         missing = p.missing_files() if not p.data.get("local_files_removed") else []
+        busy = self.upload_progress is not None
+        self.trash.setEnabled(not busy)
         if self.upload_progress == 0.0:          # waiting for its turn in the upload queue
             self.set_state("Queued for upload", "neutral")
             self.spinner.stop()
@@ -212,9 +218,14 @@ class PackageRow(_Row):
 
 
 class ServerRow(_Row):
+    on_trash = None                 # set by LibraryPage: called with the entry (Remove from server…)
+
     def __init__(self, entry: lib.ServerEntry, in_library: bool):
         super().__init__()
         self.entry = entry
+        self.trash = theme.TrashButton("Remove this movie from the server")
+        self.trash.clicked.connect(lambda: ServerRow.on_trash and ServerRow.on_trash(self.entry))
+        self.top_lay.addWidget(self.trash)
         e = entry
         self.title.setText(f"{e.title} ({e.year})" if e.year else e.title)
         self.sub.setText(f"{e.remote}/  ·  changed {_date(e.last_changed)}")
@@ -595,6 +606,8 @@ class LibraryPage(QWidget):
                                      "keep their names. Only file names change: the title in the metadata stays complete.")
         self.compress_box.setChecked(bool(self._settings().get("shrink_filename_upload", True)))
         PackageRow.compress_upload = self.compress_box.isChecked()
+        PackageRow.on_trash = lambda p: self.delete_packages([p])
+        ServerRow.on_trash = lambda e: self.remove_from_server([e])
         self.compress_box.toggled.connect(self._compress_toggled)
         lb.addWidget(self.compress_box)
         ll.addLayout(lb)
@@ -682,7 +695,7 @@ class LibraryPage(QWidget):
         self.open_btn.clicked.connect(self._open_manifest)
         self.remove_btn = QPushButton("Remove from server…")
         self.remove_btn.setObjectName("Danger")
-        self.remove_btn.clicked.connect(self.remove_from_server)
+        self.remove_btn.clicked.connect(lambda: self.remove_from_server())
         sb.addWidget(self.copy_btn)
         sb.addWidget(self.open_btn)
         sb.addStretch(1)
@@ -806,7 +819,11 @@ class LibraryPage(QWidget):
             _open_folder(sel[0].folder)
 
     def delete_selected(self):
-        sel = self._selected_packages()
+        self.delete_packages(self._selected_packages())
+
+    def delete_packages(self, sel: list):
+        """Delete packages from this PC (the Delete… button, or a card's trash can)."""
+        sel = [p for p in sel if not (self._rows.get(p.name) and self._rows[p.name][1].upload_progress is not None)]
         if not sel:
             return
         names = "\n".join(f"• {p.display}" for p in sel[:12]) + ("\n…" if len(sel) > 12 else "")
@@ -1159,12 +1176,13 @@ class LibraryPage(QWidget):
             self.log(f"Server folder is now /{dlg.chosen}")
             self._folder_changed()
 
-    def remove_from_server(self):
-        """Delete the selected movies from the server: only the files the app uploaded for them
-        (videos, subtitles, its manifest), file by file. Anything else in a folder is left alone and
-        the folder itself goes only once it's empty. See library.removal_plan."""
+    def remove_from_server(self, entries: list | None = None):
+        """Delete the selected movies (or ``entries``, from a card's trash can) from the server: only
+        the files the app uploaded for them (videos, subtitles, its manifest), file by file. Anything
+        else in a folder is left alone and the folder itself goes only once it's empty. See
+        library.removal_plan."""
         from html import escape
-        entries = self._selected_server_all()
+        entries = self._selected_server_all() if entries is None else entries
         if not entries:
             return
         settings = dict(self._settings())

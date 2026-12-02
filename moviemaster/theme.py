@@ -965,6 +965,53 @@ def pulse(widget: QWidget, rgb=(240, 140, 60), times: int = 3, ms: int = 520):
     anim.start()
 
 
+def trash_icon(color: str | None = None):
+    """A small trash can (lid with handle, tapered bin with ribs), drawn so no icon files are needed."""
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(30, 30)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor(color or MUTED), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawLine(QPointF(6, 8.5), QPointF(24, 8.5))                         # lid
+    p.drawPolyline(QPolygonF([QPointF(12, 8.5), QPointF(12.5, 5.5), QPointF(17.5, 5.5), QPointF(18, 8.5)]))
+    p.drawPolyline(QPolygonF([QPointF(8.5, 11.5), QPointF(10, 25), QPointF(20, 25), QPointF(21.5, 11.5)]))
+    for x in (13, 17):                                                   # ribs
+        p.drawLine(QPointF(x, 14), QPointF(x, 21.5))
+    p.end()
+    return QIcon(px)
+
+
+class TrashButton(QPushButton):
+    """The little trash can on a movie card: muted, red on hover."""
+
+    def __init__(self, tooltip: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("IconBtn")
+        self.setIconSize(QSize(15, 15))
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(tooltip)
+        self._normal, self._hot = trash_icon(MUTED), trash_icon(DANGER_TEXT)
+        self.setIcon(self._normal)
+
+    def enterEvent(self, e):
+        if self.isEnabled():
+            self.setIcon(self._hot)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.setIcon(self._normal)
+        super().leaveEvent(e)
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.EnabledChange and not self.isEnabled():
+            self.setIcon(self._normal)
+
+
 def copy_icon(color: str = MUTED):
     """Two overlapping rounded sheets: the usual "copy" symbol (drawn, so no icon files are needed)."""
     from PySide6.QtGui import QIcon, QPixmap
