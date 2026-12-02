@@ -555,7 +555,8 @@ class PreviewPanel(QWidget):
             if card is None:
                 return
             self.dim.hold(3000)            # bright while the warning pulses, then fade back if idle
-            self.scroll.ensureWidgetVisible(card, 0, 24)
+            self.fade.suppress(3000)       # nothing drawn over it while it pulses
+            self.scroll.ensureWidgetVisible(card, 0, self.fade.height() + 8)   # and clear of the fade after
             theme.pulse(card)
         QTimer.singleShot(60, go)       # after the preview has been rebuilt and laid out
 

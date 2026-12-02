@@ -1023,6 +1023,7 @@ def install_card_list(lst, spacing: int = 10):
                 w.set_selected(lst.item(i).isSelected())
     lst.itemSelectionChanged.connect(sync)
     lst._sync_cards = sync          # call after adding rows that start selected
+    lst._fade = BottomFade(lst, height=18, strength=0.6)   # like the preview's, smaller and subtler
 
     # Qt leaves the item spacing above the first card and below the last. When the list scrolls,
     # trim that from both ends of the scroll range, so scrolled all the way up (or down) the first
@@ -1479,12 +1480,18 @@ class NavButton(QPushButton):
 
 class BottomFade(QWidget):
     """A soft gradient over the bottom edge of a scroll area, so content fades out instead of being
-    cut off; hidden when scrolled to the bottom (or when nothing scrolls)."""
+    cut off; hidden when scrolled to the bottom (or when nothing scrolls). ``strength`` (0..1) is how
+    opaque it gets at the very edge; ``suppress(ms)`` hides it for a while (e.g. while a card that was
+    just scrolled into view is highlighted)."""
 
-    def __init__(self, scroll, color: str = BG, height: int = 30):
+    def __init__(self, scroll, color: str = BG, height: int = 30, strength: float = 1.0):
         vp = scroll.viewport()
         super().__init__(vp)
-        self._scroll, self._color = scroll, QColor(color)
+        self._scroll, self._color, self._strength = scroll, QColor(color), strength
+        self._suppressed = False
+        self._suppress_timer = QTimer(self)
+        self._suppress_timer.setSingleShot(True)
+        self._suppress_timer.timeout.connect(self._unsuppress)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFixedHeight(height)
@@ -1503,16 +1510,27 @@ class BottomFade(QWidget):
         vp = self._scroll.viewport()
         self.setGeometry(0, vp.height() - self.height(), vp.width(), self.height())
         sb = self._scroll.verticalScrollBar()
-        self.setVisible(sb.maximum() > 0 and sb.value() < sb.maximum())
+        self.setVisible(not self._suppressed and sb.maximum() > sb.minimum() and sb.value() < sb.maximum())
         self.raise_()
+
+    def suppress(self, ms: int):
+        self._suppressed = True
+        self._suppress_timer.start(ms)
+        self._sync()
+
+    def _unsuppress(self):
+        self._suppressed = False
+        self._sync()
 
     def paintEvent(self, _e):
         p = QPainter(self)
         g = QLinearGradient(0, 0, 0, self.height())
         clear = QColor(self._color)
         clear.setAlpha(0)
+        edge = QColor(self._color)
+        edge.setAlphaF(self._strength)
         g.setColorAt(0.0, clear)
-        g.setColorAt(1.0, self._color)
+        g.setColorAt(1.0, edge)
         p.fillRect(self.rect(), g)
 
 
