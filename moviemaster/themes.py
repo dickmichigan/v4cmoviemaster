@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import colorsys
 
-from .theme import COFFEE_PALETTE, PALETTE_KEYS
+from .palette import COFFEE_PALETTE, PALETTE_KEYS
 
 ACCENT_KEYS = {"accent", "accent_hi", "accent_dim", "accent_text", "select", "select_border", "tab_border",
                "encode_pill"}
