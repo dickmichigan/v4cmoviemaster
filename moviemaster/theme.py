@@ -228,6 +228,7 @@ def build_qss(pal: dict | None = None) -> str:
     fr, fg, fb = _rgb(p["failed"])
     SPIN_HOVER = mix(INPUT_HI, TEXT, 0.08)
     SCROLL_HOVER = mix(BORDER_HI, TEXT, 0.15)
+    SCROLL_TRACK = mix(BG, BORDER, 0.55)
     PRIMARY_DISABLED_TEXT = mix(ACCENT_DIM, ACCENT_TEXT, 0.6)
     G = go_colors(p)
     SECTION_STATES = section_state_qss()
@@ -340,10 +341,15 @@ QProgressBar::chunk {{ background: {p["running"]}; border-radius: 4px; }}
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: {BORDER_HI}; border-radius: 4px; min-height: 30px; }}
+QScrollBar::handle:vertical {{ background: {BORDER_HI}; border-radius: 3px; min-height: 30px; }}
 QScrollBar::handle:vertical:hover {{ background: {SCROLL_HOVER}; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-QScrollBar::handle:horizontal {{ background: {BORDER_HI}; border-radius: 4px; min-width: 30px; }}
+QScrollBar::handle:horizontal {{ background: {BORDER_HI}; border-radius: 3px; min-width: 30px; }}
+/* Card lists: a rounded track that lines up with the cards (top and bottom inset = the gap between
+   cards) and sits exactly halfway between the cards and the box's edge. */
+QListWidget#CardList QScrollBar:vertical {{ width: 9px; margin: 5px 0 5px 3px; background: {SCROLL_TRACK};
+                                             border-radius: 3px; }}
+QListWidget#CardList QScrollBar::handle:vertical {{ border-radius: 3px; min-height: 36px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
