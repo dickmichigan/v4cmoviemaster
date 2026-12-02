@@ -2135,7 +2135,9 @@ class MainWindow(QMainWindow):
         self._update_timer.setInterval(self.UPDATE_EVERY_MS)
         self._update_timer.timeout.connect(lambda: self.check_for_updates(manual=False))
         self._update_timer.start()
-        QTimer.singleShot(15000, lambda: self.check_for_updates(manual=False))
+        # On startup: once the window is up and idle (git runs on a background thread, so nothing
+        # waits on the network). The result shows in Settings → Updates; the badge only if it's on.
+        QTimer.singleShot(1500, lambda: self.check_for_updates(manual=False, startup=True))
 
     def _pending_known(self, installed: bool):
         self._update_installed = installed
@@ -2164,12 +2166,13 @@ class MainWindow(QMainWindow):
             if not self._update_checking and not self._updating:
                 page.show_update(self._update_info, self._update_checked_at, pend)
 
-    def check_for_updates(self, manual: bool = False):
+    def check_for_updates(self, manual: bool = False, startup: bool = False):
         """``manual``: the Check button (shows the result, offers to install). Otherwise a quiet
-        background check, only while the badge is on; it never shows anything but the badge."""
+        background check (at startup always, later only while the badge is on); it never shows
+        anything but the badge and the status in Settings → Updates."""
         if self._update_checking or self._updating:
             return
-        if not manual and not self.settings.get("notify_updates", True):
+        if not manual and not startup and not self.settings.get("notify_updates", True):
             return
         self._update_checking = True
         if manual and self.settings_page is not None:

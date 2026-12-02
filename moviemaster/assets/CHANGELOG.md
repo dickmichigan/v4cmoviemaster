@@ -2,6 +2,12 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.1.6 (2026-12-02)
+
+- The app checks for updates on startup, quietly in the background a moment after the window opens
+  (no slowdown, no popups): Settings → Updates shows the result straight away, and the badge appears
+  if it's switched on.
+
 ## 1.1.5 (2026-12-02)
 
 - Title: the bronze is a touch darker and less saturated.
