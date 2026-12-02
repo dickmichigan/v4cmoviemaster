@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 import threading
 from datetime import datetime
 from html import escape
@@ -57,10 +55,8 @@ def _date(iso: str) -> str:
 
 
 def _open_folder(path: str | Path):
-    if sys.platform == "win32":
-        os.startfile(str(path))  # type: ignore[attr-defined]
-    else:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+    from .desktop import open_path
+    open_path(path)
 
 
 def _empty_state(title: str, text: str) -> QFrame:

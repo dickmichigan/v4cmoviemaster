@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=V4C Movie Master
+GenericName=Movie Converter
+Comment=Convert movies to web-ready MP4 and upload them to Bunny.net
+Exec=V4CMovieMaster %F
+Icon=v4cmoviemaster
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+MimeType=video/x-matroska;video/mp4;video/x-msvideo;video/quicktime;video/webm;video/mpeg;video/x-m4v;
+StartupWMClass=v4cmoviemaster
+# The file name (v4cmoviemaster.desktop) must match desktop.DESKTOP_ID: docks use it to show the
+# app's taskbar progress bar and its "finished" highlight (taskbar.py, Unity LauncherEntry API).

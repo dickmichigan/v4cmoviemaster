@@ -384,7 +384,9 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   when you open that tab, or after a few seconds if you're already on it.
 * **Taskbar progress.** The app's button on the Windows taskbar fills with the combined progress of
   everything running (encodes and uploads, weighted by number of files). It turns red if something
-  failed, until you switch back to the app, and disappears when all is done.
+  failed, until you switch back to the app, and disappears when all is done. When the bar fills up
+  (the last running encode or upload finishes) while the app is in the background, its taskbar
+  button flashes until you bring the app to the front.
 * **Video and subtitle streams** (per movie). The preview lists every output stream as its own card,
   one under another:
   * **Video streams** start as the preset's versions (e.g. 1080p and 720p). Remove one with **×**, or
@@ -626,7 +628,16 @@ moviemaster/naming_dialogs.py duplicate (cancel / overwrite / copy) and remove-f
 moviemaster/bunny.py        bunny.net storage uploads + public URLs
 moviemaster/manifest.py     JSON template rendering
 moviemaster/config.py       defaults, presets, settings persistence
-moviemaster/taskbar.py      progress bar on the Windows taskbar button
+moviemaster/taskbar.py      taskbar progress bar and "finished" flash (Windows; Linux docks via D-Bus)
+moviemaster/desktop.py      everything OS-specific: app identity, opening folders, tool installs, fonts
 moviemaster/icon.py         app icon (moviemaster/assets/icon.png) for the window and the .exe
 docs/screenshots/           the pictures in this README
 ```
+
+## Linux
+
+The app is made for Windows, but it runs on Linux too (`python3 app.py`), and everything
+OS-specific sits in `moviemaster/desktop.py` and `moviemaster/taskbar.py` for a future port:
+ffmpeg and Tesseract come from the package manager (the install buttons show the command), and
+the taskbar progress bar and "finished" flash use the launcher API that KDE Plasma, Ubuntu Dock,
+Dash to Dock and Plank understand. See `packaging/linux/` for the desktop entry those need.

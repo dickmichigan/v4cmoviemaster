@@ -12,8 +12,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import ffmpeg_setup
+from . import desktop, ffmpeg_setup
 from .ffmpeg_tools import Cancelled
+
+
+def _manual_install(parent: QWidget, tool: str, title: str) -> bool:
+    """The one-click installers fetch Windows builds: elsewhere, say how to get the tool instead."""
+    QMessageBox.information(parent, title, f"{desktop.install_hint(tool)}\n\n"
+                            "The app finds it on the PATH automatically.")
+    return False
 
 
 class _Relay(QObject):
@@ -82,6 +89,8 @@ def run_task(parent: QWidget, title: str, first_text: str,
 # ============================================================================ ffmpeg
 def download_ffmpeg(parent: QWidget, log=lambda m: None) -> bool:
     """Download ffmpeg + ffprobe into the per-user tools folder. Returns True on success."""
+    if not desktop.can_auto_install():
+        return _manual_install(parent, "ffmpeg", "Install ffmpeg")
     def task(progress, cancel, tlog):
         ffmpeg_setup.install(
             ffmpeg_setup.user_install_dir(),
@@ -100,6 +109,8 @@ def download_ffmpeg(parent: QWidget, log=lambda m: None) -> bool:
 def install_tesseract(parent: QWidget, log=lambda m: None, ask: bool = True) -> bool:
     """Download and set up Tesseract OCR. Returns True on success."""
     from . import tesseract_setup as ts
+    if not desktop.can_auto_install():
+        return _manual_install(parent, "tesseract", "Install Tesseract OCR")
     if ask:
         box = QMessageBox(parent)
         box.setWindowTitle("Install subtitle OCR")
@@ -168,6 +179,11 @@ class LanguagePicker(QDialog):
 def add_ocr_languages(parent: QWidget, tesseract: str, log=lambda m: None) -> bool:
     from . import bitmap_subs as bs
     from . import tesseract_setup as ts
+    if not desktop.can_auto_install():
+        QMessageBox.information(parent, "OCR languages",
+                                "Install the language packs with your package manager, e.g. "
+                                "tesseract-ocr-fra (apt) or tesseract-langpack-fra (dnf).")
+        return False
     if not ts.can_add_languages(tesseract):
         QMessageBox.information(parent, "OCR languages",
                                 "This Tesseract's language folder can't be written to (it's probably in "

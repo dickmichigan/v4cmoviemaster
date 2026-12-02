@@ -12,8 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
@@ -973,6 +973,8 @@ class MainWindow(QMainWindow):
         self._activity[i] = None
         self._taskbar_errors = self._taskbar_errors or bool(errors)
         self._update_taskbar()
+        if not any(self._activity) and not self.isActiveWindow():
+            self._taskbar.attention(True)          # the bar filled up: flash until the app is focused
         if errors:
             err.set_done(f"{errors} failed. See the log.")
         if self.pages.currentIndex() == i:          # already looking at it: clear after a moment
@@ -985,7 +987,7 @@ class MainWindow(QMainWindow):
         next activated), gone when all is done."""
         if self._taskbar is None:
             from .taskbar import TaskbarProgress
-            self._taskbar = TaskbarProgress(int(self.winId()))
+            self._taskbar = TaskbarProgress(int(self.winId()), self)
         runs = [a for a in self._activity if a]
         if runs:
             files = sum(n for n, _ in runs)
@@ -999,6 +1001,9 @@ class MainWindow(QMainWindow):
 
     def changeEvent(self, e):
         super().changeEvent(e)
+        if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow() \
+                and self._taskbar is not None and self._taskbar.flashing:
+            self._taskbar.attention(False)         # seen it: stop flashing
         if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and self._taskbar_errors \
                 and not any(self._activity):
             self._taskbar_errors = False      # seen it: the red bar goes
@@ -1787,10 +1792,8 @@ class MainWindow(QMainWindow):
         if job is None:
             return
         folder = job.result["folder"] if job.result else str(Path(job.path).parent)
-        if sys.platform == "win32":
-            os.startfile(folder)  # type: ignore[attr-defined]
-        else:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+        from .desktop import open_path
+        open_path(folder)
 
     # ------------------------------------------------------------------ settings
     def settings_changed(self):
@@ -1972,12 +1975,8 @@ class MainWindow(QMainWindow):
 
 
 def main():
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("V4C.MovieMaster")
-        except Exception:
-            pass
+    from . import desktop
+    desktop.set_app_identity()            # Windows: group under the app's own taskbar button
     startup = load_settings()             # also encrypts any plain passwords left by older versions
     from . import vault
     vault.set_live_secrets(vault.settings_secrets(startup))
@@ -1992,6 +1991,7 @@ def main():
         os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"     # Settings → Theme → UI scale (needs a restart)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    desktop.set_app_identity(app)         # Linux: the desktop-file id docks match the window by
     from .icon import app_icon
     icon = app_icon()
     if icon is not None:

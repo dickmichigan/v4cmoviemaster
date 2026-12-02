@@ -509,7 +509,9 @@ def apply(app: QApplication, pal: dict | None = None) -> None:
                       (QPalette.ColorRole.PlaceholderText, FAINT)):
         pal.setColor(role, QColor(col))
     app.setPalette(pal)
-    f = QFont("Segoe UI")
+    from .desktop import ui_font_families
+    f = QFont()
+    f.setFamilies(ui_font_families())      # Segoe UI on Windows; common sans fonts on Linux
     f.setPointSizeF(9.5)
     app.setFont(f)
     if getattr(app, "_input_polisher", None) is None:

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from . import bitmap_subs as bs
 from . import ffmpeg_tools as ff
 from . import profiles
+from . import desktop
 from . import theme
 from .config import BUNNY_REGIONS, DEFAULT_PRESETS
 from . import encoding as enc
@@ -351,7 +352,8 @@ class SettingsPage(QWidget):
         self.ffmpeg.setPlaceholderText("auto-detect (next to the app, then PATH)")
         self.ffprobe = QLineEdit(self.s.get("ffprobe_path", ""))
         self.ffprobe.setPlaceholderText("auto-detect (next to the app, then PATH)")
-        exe_filter = "Executables (*.exe);;All files (*)"
+        from .desktop import exe_filter as _exe_filter
+        exe_filter = _exe_filter()
         f.addRow("ffmpeg:", _browse_row(self.ffmpeg, lambda: self._pick_file(self.ffmpeg, exe_filter)))
         f.addRow("ffprobe:", _browse_row(self.ffprobe, lambda: self._pick_file(self.ffprobe, exe_filter)))
         self.tool_status = QLabel()
@@ -410,7 +412,7 @@ class SettingsPage(QWidget):
         self.tesseract = QLineEdit(self.s.get("tesseract_path", ""))
         self.tesseract.setPlaceholderText("auto-detect (C:\\Program Files\\Tesseract-OCR, next to the app, PATH)")
         f.addRow("Tesseract OCR:", _browse_row(self.tesseract,
-                                               lambda: self._pick_file(self.tesseract, "Executables (*.exe);;All files (*)")))
+                                               lambda: self._pick_file(self.tesseract, desktop.exe_filter())))
         self.tess_status = QLabel()
         self.tess_status.setWordWrap(True)
         self.tess_status.setOpenExternalLinks(True)
