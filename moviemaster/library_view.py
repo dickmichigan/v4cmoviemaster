@@ -93,13 +93,13 @@ def upload_segments(pkg: lib.Package) -> list[tuple[str, float]]:
 
 # ============================================================================ list rows
 class _Row(CardRow):
-    HEIGHT = 114
+    HEIGHT = 120
 
     def __init__(self):
         super().__init__()
         self.setFixedHeight(self.HEIGHT)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setContentsMargins(14, 10, 14, 16)
         lay.setSpacing(5)
         top = QHBoxLayout()
         top.setSpacing(8)

@@ -124,7 +124,7 @@ class Worker(QObject):
 
 # ============================================================================ queue item
 class JobItem(CardRow):
-    ROW_HEIGHT = 114
+    ROW_HEIGHT = 120
     warnings_clicked = Signal(object)      # job
     remove_clicked = Signal(object)        # job: the card's trash can
     redo_clicked = Signal(object)          # job: the card's circling arrows (encode it again)
@@ -134,7 +134,7 @@ class JobItem(CardRow):
         super().__init__()
         self.job = job
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setContentsMargins(14, 10, 14, 16)
         lay.setSpacing(5)
         top = QHBoxLayout()
         top.setSpacing(8)

@@ -31,7 +31,6 @@ DEFAULT_PALETTE = {
     "input_hi": "#2e2c2b",
     "border": "#2e2a27",
     "border_hi": "#4a413b",
-    "track": "#2f2b28",          # empty progress segments
     # text
     "text": "#efe6dd",
     "muted": "#a3958a",
@@ -66,7 +65,7 @@ PALETTE_GROUPS = [
                      ("card", "Cards"), ("card_hi", "Cards (hover)"), ("card_border", "Card outline"),
                      ("card_border_hi", "Card outline (hover)")]),
     ("Inputs and lines", [("input", "Inputs"), ("input_hi", "Inputs (raised)"), ("border", "Lines"),
-                          ("border_hi", "Lines (strong)"), ("track", "Empty progress")]),
+                          ("border_hi", "Lines (strong)")]),
     ("Text", [("text", "Text"), ("muted", "Muted text"), ("faint", "Faint text")]),
     ("Accent", [("accent", "Accent"), ("accent_hi", "Accent (bright)"), ("accent_dim", "Accent (dim)"),
                 ("accent_text", "Text on accent"), ("select", "Selection"),
@@ -154,6 +153,7 @@ def set_palette(pal: dict | None = None) -> dict:
     g = globals()
     for k, v in p.items():
         g[k.upper()] = v
+    g["TRACK"] = p["bg"]                       # empty progress = the dark page the cards sit on
     g["GREEN"], g["RED"] = p["done"], p["failed"]
     g["GREEN_TINT"] = _rgb(p["done"])
     g["ACCENT_RGB"] = _rgb(p["accent"])
@@ -217,7 +217,7 @@ def build_qss(pal: dict | None = None) -> str:
     BG, PANEL, PANEL_HI, CARD, CARD_HI = p["bg"], p["panel"], p["panel_hi"], p["card"], p["card_hi"]
     CARD_BORDER, CARD_BORDER_HI = p["card_border"], p["card_border_hi"]
     INPUT, INPUT_HI, BORDER, BORDER_HI = p["input"], p["input_hi"], p["border"], p["border_hi"]
-    TRACK, TEXT, MUTED, FAINT = p["track"], p["text"], p["muted"], p["faint"]
+    TRACK, TEXT, MUTED, FAINT = p["bg"], p["text"], p["muted"], p["faint"]
     ACCENT, ACCENT_HI, ACCENT_DIM, ACCENT_TEXT = p["accent"], p["accent_hi"], p["accent_dim"], p["accent_text"]
     SELECT, SELECT_BORDER, TAB_BORDER = p["select"], p["select_border"], p["tab_border"]
     BUTTON, BUTTON_HOVER, BUTTON_PRESSED = p["button"], p["button_hover"], p["button_pressed"]
@@ -895,7 +895,7 @@ class CardRow(QWidget):
         p.end()
 
 
-def install_card_list(lst, spacing: int = 6):
+def install_card_list(lst, spacing: int = 12):
     """Make a QListWidget show its row widgets as separate cards and keep their selection state."""
     lst.setObjectName("CardList")
     lst.setSpacing(spacing // 2)
@@ -1111,7 +1111,7 @@ def redo_icon(color: str | None = None, size: int = 36):
 
 class CardIconButton(QPushButton):
     """A small round icon button on a movie card (trash, redo): muted, coloured on hover."""
-    SIZE = 18
+    SIZE = 15
 
     def __init__(self, kind: str, tooltip: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1690,8 +1690,12 @@ LINE_KEY = "__queue_line__"
 
 class ReorderList(QListWidget):
     """A card list whose rows (cards and the queue line) can be dragged into a new order. Rows are
-    moved through the model, so each row keeps its card widget. ``reordered`` fires after a move."""
+    moved through the model, so each row keeps its card widget. ``reordered`` fires after a move.
+
+    While dragging, a see-through copy of the card follows the mouse and a bright line with round
+    ends marks where it will land (in the gap between two cards)."""
     reordered = Signal()
+    PREVIEW_OPACITY = 0.7
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1699,10 +1703,111 @@ class ReorderList(QListWidget):
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setDragEnabled(True)
-        self.setDropIndicatorShown(True)
+        self.setDropIndicatorShown(False)          # drawn by us, see paintEvent
         self.setAcceptDrops(True)
+        self._drop_dest = None                     # row the dragged card would land before
+
+    # ---------------------------------------------------------------- drag preview
+    def startDrag(self, actions):
+        from PySide6.QtGui import QCursor, QDrag, QPixmap
+        rows = sorted({self.row(i) for i in self.selectedItems()})
+        if len(rows) != 1:
+            return
+        item = self.item(rows[0])
+        idx = self.indexFromItem(item)
+        mime = self.model().mimeData([idx])
+        if mime is None:
+            return
+        rect = self.visualRect(idx)
+        widget = self.itemWidget(item)
+        src = widget.grab() if widget is not None else self.viewport().grab(rect)
+        ghost = QPixmap(src.size())
+        ghost.setDevicePixelRatio(src.devicePixelRatio())
+        ghost.fill(Qt.GlobalColor.transparent)
+        p = QPainter(ghost)
+        p.setOpacity(self.PREVIEW_OPACITY)
+        p.drawPixmap(0, 0, src)
+        p.end()
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.setPixmap(ghost)
+        hot = self.viewport().mapFromGlobal(QCursor.pos()) - rect.topLeft()
+        hot.setX(max(0, min(hot.x(), rect.width() - 1)))
+        hot.setY(max(0, min(hot.y(), rect.height() - 1)))
+        drag.setHotSpot(hot)
+        self._drag_src = rows[0]
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self._drag_src = None
+            self._set_drop(None)
+
+    # ---------------------------------------------------------------- drop line
+    def _dest_at(self, pos) -> int:
+        target = self.indexAt(pos)
+        if not target.isValid():
+            if self.count() and pos.y() < self.visualRect(self.model().index(0, 0)).top():
+                return 0
+            return self.count()
+        dest = target.row()
+        if pos.y() > self.visualRect(target).center().y():
+            dest += 1
+        return dest
+
+    def _set_drop(self, dest):
+        if dest != self._drop_dest:
+            self._drop_dest = dest
+            self.viewport().update()
+
+    def dragMoveEvent(self, e):
+        super().dragMoveEvent(e)
+        if e.source() is not self:
+            self._set_drop(None)
+            return
+        dest = self._dest_at(e.position().toPoint())
+        rows = sorted({self.row(i) for i in self.selectedItems()})
+        noop = len(rows) == 1 and dest in (rows[0], rows[0] + 1)
+        self._set_drop(None if noop else dest)
+        e.setDropAction(Qt.DropAction.MoveAction)
+        e.accept()
+
+    def dragLeaveEvent(self, e):
+        self._set_drop(None)
+        super().dragLeaveEvent(e)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        dest = self._drop_dest
+        if dest is None or not self.count():
+            return
+        if dest < self.count():
+            below = self.visualRect(self.model().index(dest, 0))
+            if dest > 0:
+                above = self.visualRect(self.model().index(dest - 1, 0))
+                y = (above.bottom() + below.top() + 1) / 2
+            else:
+                y = below.top() - max(2, self.spacing() / 2)
+        else:
+            above = self.visualRect(self.model().index(self.count() - 1, 0))
+            y = above.bottom() + 1 + max(2, self.spacing() / 2)
+        w = self.viewport().width()
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        col = QColor(ACCENT_HI)
+        glow = QColor(col)
+        glow.setAlphaF(0.28)
+        p.setPen(QPen(glow, 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(10, y), QPointF(w - 10, y))
+        p.setPen(QPen(col, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(10, y), QPointF(w - 10, y))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(col)
+        for x in (8, w - 8):
+            p.drawEllipse(QPointF(x, y), 4.5, 4.5)
+        p.end()
 
     def dropEvent(self, e):
+        self._set_drop(None)
         if e.source() is not self:
             e.ignore()
             return
@@ -1710,11 +1815,7 @@ class ReorderList(QListWidget):
         if not rows:
             e.ignore()
             return
-        pos = e.position().toPoint()
-        target = self.indexAt(pos)
-        dest = self.count() if not target.isValid() else target.row()
-        if target.isValid() and pos.y() > self.visualRect(target).center().y():
-            dest += 1
+        dest = self._dest_at(e.position().toPoint())
         from PySide6.QtCore import QModelIndex
         src = rows[0]
         if len(rows) == 1 and dest not in (src, src + 1):
