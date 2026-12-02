@@ -173,7 +173,27 @@ def set_palette(pal: dict | None = None) -> dict:
     g["LIST_BORDER"], g["LIST_BORDER_HI"] = grey(p["card_border"]), grey(p["card_border_hi"])
     PILLS["accent"] = (mix(p["accent_hi"], p["text"], 0.15), _rgb(p["accent"]))
     PILLS["neutral"] = (mix(p["text"], p["muted"], 0.4), _rgb(mix(p["text"], p["muted"], 0.55)))
+    GO.update(go_colors(p))
     return p
+
+
+GO: dict[str, str] = {}
+
+
+def go_colors(p: dict) -> dict:
+    """The "ready" greens for the Encode / Upload buttons (filled "Go" and tinted "GoSoft").
+    Built from the finished-task green, so they stay green in every colour scheme."""
+    g = p["done"]
+    text = mix(g, "#000000", 0.78)
+    soft = mix(p["button"], g, 0.16)
+    return {
+        "fill": g, "fill_hover": mix(g, "#ffffff", 0.16), "fill_pressed": mix(g, "#000000", 0.12),
+        "text": text, "dim": mix(g, p["panel"], 0.68), "dim_text": mix(g, p["panel"], 0.25),
+        "soft": soft, "soft_hover": mix(p["button"], g, 0.27), "soft_pressed": mix(p["button"], g, 0.10),
+        "soft_border": mix(p["button_border"], g, 0.55), "soft_text": mix(g, p["text"], 0.22),
+        "soft_dim": mix(p["panel_hi"], g, 0.06), "soft_dim_border": mix(p["border"], g, 0.25),
+        "soft_dim_text": mix(p["faint"], g, 0.35),
+    }
 
 
 set_palette()
@@ -196,6 +216,7 @@ def build_qss(pal: dict | None = None) -> str:
     SPIN_HOVER = mix(INPUT_HI, TEXT, 0.08)
     SCROLL_HOVER = mix(BORDER_HI, TEXT, 0.15)
     PRIMARY_DISABLED_TEXT = mix(ACCENT_DIM, ACCENT_TEXT, 0.6)
+    G = go_colors(p)
     up, down, check = _arrow_images(MUTED, ACCENT_TEXT)
     return f"""
 * {{ outline: 0; }}
@@ -226,6 +247,14 @@ QPushButton:disabled {{ color: {FAINT}; border-color: {BORDER}; background: {PAN
 QPushButton#Primary {{ background: {ACCENT}; color: {ACCENT_TEXT}; border: 1px solid {ACCENT}; font-weight: 600; }}
 QPushButton#Primary:hover {{ background: {ACCENT_HI}; border-color: {ACCENT_HI}; }}
 QPushButton#Primary:disabled {{ background: {ACCENT_DIM}; color: {PRIMARY_DISABLED_TEXT}; border-color: {ACCENT_DIM}; }}
+QPushButton#Go {{ background: {G["fill"]}; color: {G["text"]}; border: 1px solid {G["fill"]}; font-weight: 600; }}
+QPushButton#Go:hover {{ background: {G["fill_hover"]}; border-color: {G["fill_hover"]}; }}
+QPushButton#Go:pressed {{ background: {G["fill_pressed"]}; }}
+QPushButton#Go:disabled {{ background: {G["dim"]}; color: {G["dim_text"]}; border-color: {G["dim"]}; }}
+QPushButton#GoSoft {{ background: {G["soft"]}; color: {G["soft_text"]}; border: 1px solid {G["soft_border"]}; font-weight: 600; }}
+QPushButton#GoSoft:hover {{ background: {G["soft_hover"]}; border-color: {G["fill"]}; }}
+QPushButton#GoSoft:pressed {{ background: {G["soft_pressed"]}; }}
+QPushButton#GoSoft:disabled {{ background: {G["soft_dim"]}; color: {G["soft_dim_text"]}; border-color: {G["soft_dim_border"]}; }}
 QPushButton#Danger {{ color: {DANGER}; }}
 QPushButton#Danger:disabled {{ color: {FAINT}; }}
 QPushButton#Nav {{ background: transparent; border: 1px solid transparent; color: {MUTED};
@@ -1029,7 +1058,7 @@ def redo_icon(color: str | None = None, size: int = 36):
 
 class CardIconButton(QPushButton):
     """A small round icon button on a movie card (trash, redo): muted, coloured on hover."""
-    SIZE = 22
+    SIZE = 18
 
     def __init__(self, kind: str, tooltip: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1514,6 +1543,16 @@ def queue_icon(color: str | None = None, mark: str = "play", size: int = 30):
     paint_queue_glyph(p, QRectF(size * 0.12, size * 0.16, size * 0.76, size * 0.68), color or TEXT, mark)
     p.end()
     return QIcon(px)
+
+
+def go_icons(btn, make, soft: bool, size: int = 30):
+    """Give an Encode / Upload button its icon in the button's green, with a dimmed disabled copy."""
+    from PySide6.QtGui import QIcon
+    on, off = (GO["soft_text"], GO["soft_dim_text"]) if soft else (GO["text"], GO["dim_text"])
+    icon = QIcon()
+    icon.addPixmap(make(on, size=size).pixmap(size, size), QIcon.Mode.Normal)
+    icon.addPixmap(make(off, size=size).pixmap(size, size), QIcon.Mode.Disabled)
+    btn.setIcon(icon)
 
 
 class QueueLine(QWidget):
