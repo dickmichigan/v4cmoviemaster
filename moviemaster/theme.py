@@ -345,9 +345,9 @@ QScrollBar::handle:vertical {{ background: {BORDER_HI}; border-radius: 3px; min-
 QScrollBar::handle:vertical:hover {{ background: {SCROLL_HOVER}; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
 QScrollBar::handle:horizontal {{ background: {BORDER_HI}; border-radius: 3px; min-width: 30px; }}
-/* Card lists: a rounded track that lines up with the cards (top and bottom inset = the gap between
-   cards) and sits exactly halfway between the cards and the box's edge. */
-QListWidget#CardList QScrollBar:vertical {{ width: 9px; margin: 5px 0 5px 3px; background: {SCROLL_TRACK};
+/* Card lists: a rounded track exactly as tall as the visible part of the list (it starts and ends
+   where scrolled cards are cut off) and halfway between the cards and the box's edge. */
+QListWidget#CardList QScrollBar:vertical {{ width: 9px; margin: 0 0 0 3px; background: {SCROLL_TRACK};
                                              border-radius: 3px; }}
 QListWidget#CardList QScrollBar::handle:vertical {{ border-radius: 3px; min-height: 36px; }}
 /* Encode preview: same look; 8 px to the cards on the left and to the panel's edge on the right. */
