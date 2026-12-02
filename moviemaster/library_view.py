@@ -8,7 +8,7 @@ from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPlainTextEdit, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout,
@@ -253,7 +253,7 @@ class ServerRow(_Row):
         self.icons.addWidget(self.trash)
         e = entry
         self.title.setText(f"{e.title} ({e.year})" if e.year else e.title)
-        self.sub.setText(f"{e.remote}/  ·  changed {_date(e.last_changed)}")
+        self.sub.setText(f"{e.remote}/" + (f"  ·  changed {_date(e.last_changed)}" if e.last_changed else ""))
         self.setToolTip(e.manifest_url or e.remote)
         pills = [("neutral", f"{len(e.files)} files"), ("neutral", _size(e.size_bytes))]
         mp4 = sum(1 for f in e.files if str(f.get("ObjectName", "")).lower().endswith(".mp4"))
@@ -685,7 +685,7 @@ class LibraryPage(QWidget):
         PackageRow.on_trash = lambda p: self.delete_packages([p])
         PackageRow.on_redo = self.upload_one
         PackageRow.on_cancel = lambda p: self.cancel_current_upload()
-        ServerRow.on_trash = lambda e: self.remove_from_server([e])
+        ServerRow.on_trash = self._trash_server
         self.compress_box.toggled.connect(self._compress_toggled)
         lb.addWidget(self.compress_box)
         lb.addStretch(1)
@@ -728,6 +728,13 @@ class LibraryPage(QWidget):
         self.server_count.hide()
         rh.addWidget(self.server_count)
         rh.addStretch(1)
+        self.srv_del_sel_btn = QPushButton("Delete selection")   # only while several cards are selected
+        self.srv_del_sel_btn.setObjectName("DeleteSel")
+        self.srv_del_sel_btn.setToolTip("Remove the selected movies from the server (only the files the app "
+                                        "uploaded; you confirm first)")
+        self.srv_del_sel_btn.clicked.connect(lambda: self.remove_from_server())
+        self.srv_del_sel_btn.hide()
+        rh.addWidget(self.srv_del_sel_btn)
         self.check_spin = Spinner(14)
         rh.addWidget(self.check_spin)
         self.checked_lbl = _label("Not checked yet", "Faint")
@@ -738,18 +745,15 @@ class LibraryPage(QWidget):
         rl.addLayout(rh)
         fb = QFrame()
         fb.setObjectName("SubCard")
-        fv = QVBoxLayout(fb)
-        fv.setContentsMargins(10, 8, 8, 8)
-        fv.setSpacing(4)
-        fl = QHBoxLayout()
+        # one compact row: SERVER FOLDER  zone : /path  ............  [login] [Browse…]
+        fl = QHBoxLayout(fb)
+        fl.setContentsMargins(10, 5, 5, 5)
         fl.setSpacing(8)
         fl.addWidget(_label("SERVER FOLDER", "Section"))
-        fl.addStretch(1)
-        fv.addLayout(fl)
         self.folder_lbl = QLabel()
         self.folder_lbl.setWordWrap(True)           # always show the whole path
         self.folder_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        fv.addWidget(self.folder_lbl)
+        fl.addWidget(self.folder_lbl, 1)
         self.profile_combo = QComboBox()
         self.profile_combo.setToolTip("Switch between saved Bunny.net logins (Settings → Bunny.net → Saved logins)")
         self.profile_combo.setMinimumWidth(150)
@@ -780,34 +784,25 @@ class LibraryPage(QWidget):
         self.server_list.itemDoubleClicked.connect(lambda it: self._open_manifest())
         self.server_stack.addWidget(self.server_list)
         rl.addWidget(self.server_stack, 1)
-        sb = QHBoxLayout()
-        sb.setSpacing(6)
-        self.copy_btn = QPushButton("Copy manifest URL")
-        self.copy_btn.clicked.connect(self._copy_manifest)
-        self.open_btn = QPushButton("Open manifest")
-        self.open_btn.clicked.connect(self._open_manifest)
-        self.remove_btn = QPushButton("Remove from server…")
-        self.remove_btn.setObjectName("Danger")
-        self.remove_btn.clicked.connect(lambda: self.remove_from_server())
-        sb.addWidget(self.copy_btn)
-        sb.addWidget(self.open_btn)
-        sb.addStretch(1)
-        sb.addWidget(self.remove_btn)
-        rl.addLayout(sb)
-        split.addWidget(right)
-        split.setSizes([640, 640])
+        # Delete removes the selected server movies (as their trash cans do); a card's copy icon
+        # copies its JSON link and double-clicking it opens the manifest
+        QShortcut(QKeySequence(Qt.Key.Key_Delete), self.server_list,
+                  activated=lambda: self.remove_from_server(),
+                  context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
 
-        # ---------------------------------------------------------- activity log
+        # ---------------------------------------------------------- activity log (under the server list)
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(5000)
-        self.log_view.setFixedHeight(110)
+        self.log_view.setFixedHeight(88)
         self.log_view.setObjectName("Log")
         self.log_view.setPlaceholderText("Upload activity appears here")
         f = self.log_view.font()
         f.setFamily("Consolas")
         self.log_view.setFont(f)
-        outer.addWidget(self.log_view)
+        rl.addWidget(self.log_view)
+        split.addWidget(right)
+        split.setSizes([640, 640])
 
         self.reload_local()
         self.reload_profiles()
@@ -855,6 +850,8 @@ class LibraryPage(QWidget):
 
     def _update_buttons(self):
         self.del_sel_btn.setVisible(len(self._selected_packages()) > 1)
+        self.srv_del_sel_btn.setVisible(len(self._selected_server_all()) > 1 and not self._listing
+                                        and not getattr(self, "_deleting", None))
         busy = self._uploading()
         if PackageRow.queue_busy != busy:          # cards' circling arrows follow the queue
             PackageRow.queue_busy = busy
@@ -866,11 +863,6 @@ class LibraryPage(QWidget):
         self.upload_new_btn.setText("Uploading…" if busy else (f"Upload Queue ({new})" if new else "Upload Queue"))
 
         self.stop_btn.setEnabled(busy)
-        one = len(self._selected_server_all()) == 1
-        has = one and bool(self._selected_server().manifest_url)
-        self.copy_btn.setEnabled(has)
-        self.open_btn.setEnabled(has)
-        self.remove_btn.setEnabled(bool(self._selected_server_all()) and not busy and not self._listing)
         self.refresh_btn.setEnabled(not self._listing)
         self.browse_btn.setEnabled(self._configured())
 
@@ -1479,6 +1471,11 @@ class LibraryPage(QWidget):
             self.log(f"Server folder is now /{dlg.chosen}")
             self._folder_changed()
 
+    def _trash_server(self, entry):
+        """A card's trash can: that movie, or every selected one when the card is part of the selection."""
+        sel = self._selected_server_all()
+        self.remove_from_server(sel if any(e.remote == entry.remote for e in sel) else [entry])
+
     def remove_from_server(self, entries: list | None = None):
         """Delete the selected movies (or ``entries``, from a card's trash can) from the server: only
         the files the app uploaded for them (videos, subtitles, its manifest), file by file. Anything
@@ -1546,7 +1543,7 @@ class LibraryPage(QWidget):
         empty = [p.entry.remote for p in doing if p.empty]
         self._deleting = {r for r, _f, _k in jobs} | set(empty)     # their cards go red with a throbber meanwhile
         self._mark_deleting()
-        self.remove_btn.setEnabled(False)
+        self._update_buttons()
         self.log(f"Removing {what} from the server…")
         unknown = ("it holds files or folders the app didn't upload, and the app has no permission to remove unknown "
                    "files. Check the folder on the server manually.")
@@ -1634,12 +1631,6 @@ class LibraryPage(QWidget):
                 p.save()
         self.reload_local()
         self.refresh_server()
-
-    def _copy_manifest(self):
-        e = self._selected_server()
-        if e and e.manifest_url:
-            QGuiApplication.clipboard().setText(e.manifest_url)
-            self.log(f"Copied {e.manifest_url}")
 
     def _open_manifest(self):
         e = self._selected_server()

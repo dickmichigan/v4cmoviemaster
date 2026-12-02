@@ -441,12 +441,13 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   of vowels keeps its letters. Packages shrunk by older versions (`Nght f th Lvng Dd 1968_1080p.mp4`)
   keep their names.
 
-* **Delete selection.** Select several cards (Ctrl/Shift-click) and a red *Delete selection* button appears next to *Add files…* (Encode: removes them from the queue) or *Rescan* (Library: deletes those packages from this PC, never from the server).
+* **Delete selection.** Select several cards (Ctrl/Shift-click) and a red *Delete selection* button appears next to *Add files…* (Encode: removes them from the queue) or *Rescan* (Library: deletes those packages from this PC, never from the server); on the server list it appears next to *Refresh* and removes those movies from the server (same confirmation and safeguards as a server card's trash can).
 * **Card buttons.** In the bottom-left corner of every movie card:
   * the **trash can** removes just that movie: from the queue (not while it's encoding; the Delete
     key does the same for the selected cards), from this PC on a Library card (after a
     confirmation; the server isn't touched), or from the server on a server card (with the same
-    confirmation and safeguards as *Remove from server…*);
+    confirmation and safeguards described under the server list below; if that card is part of a
+    multi-selection, the whole selection is removed);
   * the **circling arrows** do that movie again, exactly like *▶ Encode* (or *▶ Upload* in the
     Library): the queue line moves under it. Use them to retry a failed movie or re-encode or
     re-upload a finished one. They're off while a queue is running.
@@ -497,8 +498,10 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   (its manifest is there and every file it links to exists) is **green**, like an uploaded card on
   the left; one with a problem (no manifest, no videos, or files the manifest links to are
   missing) says so instead. The list is checked when you open the Library tab (switch this off in
-  *Settings → Bunny.net*), when you press **Refresh**, and after each package finishes uploading. *Copy manifest URL* / *Open manifest*
-  act on the selected movie. The copy icon on each movie card copies its JSON link in one click. **Remove from server…** deletes the selected movies from the storage zone after a confirmation,
+  *Settings → Bunny.net*), when you press **Refresh**, and after each package finishes uploading. The copy icon on each movie card copies its JSON link in
+  one click; double-click a card to open its manifest. The upload activity log sits under the
+  server list. Removing movies from the server (a card's **trash can**, *Delete selection*, or the
+  Delete key on the selected cards) deletes them from the storage zone after a confirmation,
   with failsafes so nothing else on your CDN can be touched:
   * Only files the app can prove it uploaded are deleted: files this PC's upload record lists for
     that folder, and files linked by the folder's own V4C manifest (named and shaped like the app's
@@ -508,7 +511,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
     another app's files) is left alone, and the folder itself is removed only once a fresh listing
     shows it's empty.
   * **Empty folders** (for example, left behind by a cancelled upload) show as *Empty folder* and
-    can be removed with their trash can or *Remove from server…*. Right before deleting, the app
+    can be removed with their trash can or *Delete selection*. Right before deleting, the app
     lists the folder again and removes it only if it's still completely empty: no files and no
     subfolders. A folder holding files or folders the app didn't upload is never removed. The app
     says it has no permission to remove unknown files, and you can check that folder on the server
