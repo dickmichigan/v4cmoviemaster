@@ -106,6 +106,7 @@ DEFAULT_SETTINGS = {
     # look (Settings → Theme)
     "theme_name": "Midnight",          # the preset the colours came from (informational)
     "theme_palette": {},               # colour roles that differ from the default (see theme.DEFAULT_PALETTE)
+    "check_source_damage": True,       # sample each source for corruption (see integrity.py)
     "robert_background": True,         # Settings → Theme: the newsprint Robert backdrop over the window
     "robert_evil": False,              # Settings → Theme → Evil mode: the negative version of it
     "ui_scale": 1.0,                   # 1.0 = 100 %; applied at startup

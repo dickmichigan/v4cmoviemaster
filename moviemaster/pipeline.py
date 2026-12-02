@@ -107,6 +107,8 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     rep.log("Source " + enc.describe_source(srcinfo))
     for note in srcinfo.notes:
         rep.log("  note: " + note)
+    if getattr(a, "integrity", None) is not None and a.integrity.damaged:
+        rep.log("WARNING: " + a.integrity.summary())
 
     # 2. Metadata ---------------------------------------------------------
     rep.stage("Metadata", W_PROBE / 2)

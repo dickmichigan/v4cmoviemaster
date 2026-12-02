@@ -40,6 +40,7 @@ class Analysis:
     tess_can_add: bool = False       # missing OCR languages can be downloaded automatically
     auto_subs: list = field(default_factory=list)   # streams fetched from OpenSubtitles (file_sub_stream)
     subs_note: str = ""              # what happened with the OpenSubtitles auto-download
+    integrity: object = None         # integrity.Report: signs that the source file is damaged
 
 
 def default_overrides(settings: dict, preset_name: str) -> dict:
@@ -234,6 +235,14 @@ def analyze_file(path: str, settings: dict, title: str, year, imdb=None) -> Anal
                          "codec": Path(s["path"]).suffix.lstrip(".").lower(), "index": None})
 
     a = Analysis(info, duration, src, subs, has_zscale, tesseract, langs)
+    if settings.get("check_source_damage", True) and src.v_index is not None:
+        from . import integrity
+        try:
+            vids = [st.get("index") for st in info.get("streams", []) if st.get("codec_type") == "video"]
+            a.integrity = integrity.check(ffmpeg, ffprobe, path, duration, src.v_index, src.a_index,
+                                          vids.index(src.v_index) if src.v_index in vids else 0, info)
+        except Exception:
+            a.integrity = None          # the check is a courtesy: never let it stop the analysis
     if tesseract and any(st["kind"] == "ocr" for st in subs):
         from .tesseract_setup import can_add_languages
         a.tess_can_add = can_add_languages(tesseract)
@@ -343,6 +352,8 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
                   video_streams: list[dict] | None = None, sub_streams: list[dict] | None = None) -> Preview:
     s = a.source
     warnings: list[tuple[str, str]] = []
+    if a.integrity is not None and a.integrity.damaged:
+        warnings.append((WARN, a.integrity.summary()))
 
     # ---- source
     src_pills = [(NEUTRAL, ff.format_hms(a.duration))]

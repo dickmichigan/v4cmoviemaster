@@ -307,7 +307,16 @@ Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifes
 Every video file is **.mp4 + H.264 (8-bit 4:2:0, High profile, square pixels) at a constant frame rate +
 AAC**. Video and audio are **always re-encoded**, even when the source is already H.264/AAC. x264 uses the **slower** preset (as in HandBrake) while *Slow Encoding (Higher Quality)* is ticked on the Encode tab (the default), or **medium**, about twice as fast, when it isn't, and every MP4 is **web optimized**
 (`+faststart`: the index sits at the front, so playback starts before the whole file has downloaded).
-Neither is a setting. While
+Neither is a setting.
+
+**Damaged sources are flagged.** While a movie is analysed, the app samples it at eight points
+(packet lists and a few seconds of decoding each, so it takes seconds, not a full read) and warns
+"This source looks damaged and may produce a broken encode" when it finds what makes a movie
+freeze part-way or stall on seeking: video decode errors, video missing while the sound plays, a
+video track that stops long before the sound, timestamps that jump or go backwards, or no keyframes
+for a long stretch. Re-encoding can't repair that damage, so get a good copy of the file instead.
+
+While
 encoding, the app also handles these cases:
 
 * **Variable frame rate**: detected from the real frame timestamps, not just the container header, and
