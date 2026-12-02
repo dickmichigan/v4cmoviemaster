@@ -281,6 +281,9 @@ class ServerRow(_Row):
         missing = self._missing_files(e)
         if e.error:
             self.set_state("Error", "error", e.error)
+        elif e.is_empty:
+            self.set_state("Empty folder", "warn", "Nothing in this folder (e.g. a cancelled upload).\n"
+                           "The trash can removes it.")
         elif e.manifest is None:
             self.set_state("No manifest", "warn", "No JSON manifest found in this folder")
         elif not mp4:
@@ -354,6 +357,8 @@ def server_issue(e: lib.ServerEntry) -> str:
     """Why a server folder isn't a complete movie ("" when it is)."""
     if e.error:
         return "error"
+    if e.is_empty:
+        return "empty folder"
     if e.manifest is None:
         return "no manifest"
     if not any(str(f.get("ObjectName", "")).lower().endswith(".mp4") for f in e.files):
@@ -1145,6 +1150,8 @@ class LibraryPage(QWidget):
                 QApplication.restoreOverrideCursor()
         claimed: set[str] = set()
         out: dict = {}
+        pref = s.get("duplicate_upload", "ask")           # Settings -> General (or an "Always" tick)
+        auto = pref if pref in ("cancel", "overwrite", "copy") else None   # asked, then applied after 30 s
         remembered = None
         targets = {p.name: self.upload_folder(p, self._compress(p), 0, s) for p in pkgs}
         dups = [p for p in pkgs if targets[p.name] in server]
@@ -1157,14 +1164,25 @@ class LibraryPage(QWidget):
                 if remembered is None:
                     mine = p.upload and p.upload.get("remote_folder", "").rsplit("/", 1)[-1] == target
                     left = len(dups[dups.index(p) + 1:]) if p in dups else 0
-                    choice, for_all = ask_duplicate(
+                    choice, for_all, always = ask_duplicate(
                         self, f"{p.display} is already on the server",
                         (f"You uploaded it to <b>{target}</b> before. " if mine else
                          f"The folder <b>{target}</b> already exists in the server folder. ") +
                         "Overwrite replaces its files. Cancel leaves this movie out of the upload.",
-                        lib.base_name(lib.upload_names(p, comp, n)), left)
+                        lib.base_name(lib.upload_names(p, comp, n)), left, auto)
                     if for_all:
                         remembered = choice
+                    if always:                   # "Always" ticked: from now on, without asking
+                        from .config import save_settings
+                        live = self._settings()
+                        live["duplicate_upload"] = always
+                        save_settings(live)
+                        win = self.window()
+                        if hasattr(win, "dup_pref_changed"):
+                            win.dup_pref_changed("duplicate_upload", always)
+                        remembered = always
+                        self.log(f"Movies already on the server will be handled automatically: {always} "
+                                 "(change it in Settings → General)")
                 else:
                     choice = remembered
                 if choice == CANCEL:
@@ -1472,8 +1490,8 @@ class LibraryPage(QWidget):
             return
         settings = dict(self._settings())
         plans = [lib.removal_plan(e, settings, self.packages) for e in entries]
-        doing = [p for p in plans if p.delete]
-        skipped = [p for p in plans if not p.delete]
+        doing = [p for p in plans if p.delete or p.empty]
+        skipped = [p for p in plans if not (p.delete or p.empty)]
         warn, muted = theme.PILLS["warn"][0], theme.MUTED
 
         def n_files(n):
@@ -1481,44 +1499,57 @@ class LibraryPage(QWidget):
 
         lines = []
         for p in doing:
-            line = f"<b>{escape(p.entry.title)}</b> <span style='color:{muted}'>· {n_files(len(p.delete))}</span>"
+            what = "empty folder" if p.empty else n_files(len(p.delete))
+            line = f"<b>{escape(p.entry.title)}</b> <span style='color:{muted}'>· {what}</span>"
             if p.keep:
-                line += (f"<br><span style='color:{warn}'>⚠ keeps {n_files(len(p.keep))} it didn't upload</span>")
+                line += (f"<br><span style='color:{warn}'>⚠ keeps {n_files(len(p.keep))} it didn't upload, and "
+                         f"the folder with them: check those on the server manually</span>")
             lines.append(line)
         for p in skipped:
-            lines.append(f"<span style='color:{warn}'>⚠ <b>{escape(p.entry.title)}</b>: skipped, "
-                         f"not uploaded by this app</span>")
+            lines.append(f"<span style='color:{warn}'>⚠ <b>{escape(p.entry.title)}</b>: skipped. It holds only "
+                         f"files or folders this app didn't upload, and the app has no permission to remove unknown "
+                         f"files. Check the folder on the server manually.</span>")
         if not doing:
             QMessageBox.warning(self, "Remove from server",
                                 "<b>Nothing to remove.</b><br><br>" + "<br>".join(lines))
             return
 
-        # Will the CDN cache be cleared? Check the key (once per session) before asking.
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            key_state = BunnyStorage(settings).check_api_key()
-        except Exception:
-            key_state = "unknown"
-        finally:
-            QApplication.restoreOverrideCursor()
-        cache = {
-            "ok": "✔ CDN cache will be cleared: they stop playing now.",
-            "rejected": "✘ API key rejected: the CDN cache won't be cleared (Settings → Bunny.net).",
-            "none": "⚠ No API key: cached copies may play until they expire (Settings → Bunny.net).",
-            "unknown": "Couldn't verify the API key; the cache will be cleared if it works.",
-        }[key_state]
+        cache = None
+        if any(p.delete for p in doing):
+            # Will the CDN cache be cleared? Check the key (once per session) before asking.
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                key_state = BunnyStorage(settings).check_api_key()
+            except Exception:
+                key_state = "unknown"
+            finally:
+                QApplication.restoreOverrideCursor()
+            cache = (key_state, {
+                "ok": "✔ CDN cache will be cleared: they stop playing now.",
+                "rejected": "✘ API key rejected: the CDN cache won't be cleared (Settings → Bunny.net).",
+                "none": "⚠ No API key: cached copies may play until they expire (Settings → Bunny.net).",
+                "unknown": "Couldn't verify the API key; the cache will be cleared if it works.",
+            }[key_state])
+        movies = sum(1 for p in doing if not p.empty)
+        empties = len(doing) - movies
+        what = " and ".join(x for x in (
+            f"{movies} movie{'s' if movies != 1 else ''}" if movies else "",
+            f"{empties} empty folder{'s' if empties != 1 else ''}" if empties else "") if x)
         from .naming_dialogs import DeleteDialog
-        dlg = DeleteDialog(self, f"Delete {len(doing)} movie{'s' if len(doing) > 1 else ''} from Bunny.net?",
-                           lines, (key_state, cache), "Copies on this PC are kept.")
+        dlg = DeleteDialog(self, f"Delete {what} from Bunny.net?", lines, cache,
+                           "Copies on this PC are kept." if movies else "")
         dlg.exec()
         if not dlg.confirmed:
             return
         base = settings.get("bunny_base_path", "").strip("/")
-        jobs = [(p.entry.remote, list(p.delete), list(p.keep)) for p in doing]
-        self._deleting = {r for r, _f, _k in jobs}     # their cards go red with a throbber meanwhile
+        jobs = [(p.entry.remote, list(p.delete), list(p.keep)) for p in doing if not p.empty]
+        empty = [p.entry.remote for p in doing if p.empty]
+        self._deleting = {r for r, _f, _k in jobs} | set(empty)     # their cards go red with a throbber meanwhile
         self._mark_deleting()
         self.remove_btn.setEnabled(False)
-        self.log(f"Removing {len(jobs)} movie(s) from the server…")
+        self.log(f"Removing {what} from the server…")
+        unknown = ("it holds files or folders the app didn't upload, and the app has no permission to remove unknown "
+                   "files. Check the folder on the server manually.")
 
         def work():
             done, errors = [], []
@@ -1549,14 +1580,24 @@ class LibraryPage(QWidget):
                     else:
                         self.sig.log.emit(f"Cleared {len(removed)} file(s) from the CDN cache")
                 if keep:
-                    self.sig.log.emit(f"Kept {len(keep)} file(s) in /{remote} that the app didn't upload: "
-                                      + ", ".join(keep[:8]))
+                    self.sig.log.emit(f"Kept the folder /{remote} and {len(keep)} file(s) in it ("
+                                      + ", ".join(keep[:8]) + f"): {unknown}")
                 elif removed and len(removed) == len(files):
                     try:
                         if b.delete_empty_folder(remote, base):
                             self.sig.log.emit(f"Removed the empty folder /{remote}")
+                        else:
+                            self.sig.log.emit(f"Kept the folder /{remote}: {unknown}")
                     except Exception as e:
                         errors.append(f"/{remote}: files deleted, folder kept ({e})")
+            for remote in empty:         # checked again right before deleting: only if still empty
+                try:
+                    if b.delete_empty_folder(remote, base):
+                        done.append(remote)                 # _on_removed logs it
+                    else:
+                        errors.append(f"/{remote} isn't empty any more, so it was kept: {unknown}")
+                except Exception as e:
+                    errors.append(f"/{remote}: {e}")
             if done and not b.can_purge:
                 self.sig.log.emit("Note: the CDN may keep serving cached copies of the removed files until their "
                                   "cache expires. Add your account API key in Settings → Bunny.net to clear it "
@@ -1582,7 +1623,7 @@ class LibraryPage(QWidget):
     def _on_removed(self, done: list, errors: list):
         self._deleting = set()
         for r in done:
-            self.log(f"Removed the movie in /{r} from the server")
+            self.log(f"Removed /{r} from the server")
         for e in errors:
             self.log(f"✘ {e}")
         # Packages that were live in a removed folder are ready to upload again.

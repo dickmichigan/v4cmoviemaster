@@ -328,6 +328,20 @@ class SettingsPage(QWidget):
         self._watch.setInterval(700)
         self._watch.timeout.connect(self._update_status)   # runs only while the page is shown
 
+    def set_duplicate_pref(self, key: str, value: str):
+        """A duplicate dialog's "Always" changed this setting: show it here too (so saving the page
+        later doesn't put the old value back), without making the page look edited."""
+        combo = getattr(self, "dup_combos", {}).get(key)
+        if combo is None:
+            return
+        was_dirty = self.is_dirty()
+        self.s[key] = value
+        i = combo.findData(value)
+        if i >= 0:
+            combo.setCurrentIndex(i)
+        if not was_dirty:
+            self._baseline = self._snapshot()
+
     def set_section_states(self, states: dict, shield: bool = False):
         """Colour the tool / service tabs like their pills in the top bar (``states``: tab name ->
         pill kind "copy" / "warn" / "error"); Bunny.net gets a shield when its account API key works."""
@@ -448,6 +462,23 @@ class SettingsPage(QWidget):
         self.speed_mb = QCheckBox("Show upload speed in megabytes per second (MB/s) instead of megabits (Mbps)")
         self.speed_mb.setChecked(self.s.get("speed_in_megabytes", False))
         f.addRow("", self.speed_mb)
+        # duplicates: what to do without asking (the duplicate dialog's "Always" boxes set these too)
+        from .naming_dialogs import DUP_CHOICES
+        self.dup_combos = {}
+        for key, label, hint in (
+                ("duplicate_encode", "Movie already encoded:",
+                 "When a movie's output folder already holds an encoded movie (or another queued movie "
+                 "writes there): ask, skip it, overwrite it, or save it as a copy (\"Title Year (2)\")."),
+                ("duplicate_upload", "Movie already on server:",
+                 "When a movie's folder already exists on the server: ask, skip it, overwrite its files, "
+                 "or upload it as a copy (\"title-year-2\").")):
+            combo = QComboBox()
+            for k, text in DUP_CHOICES.items():
+                combo.addItem(text, k)
+            i = combo.findData(self.s.get(key, "ask"))
+            combo.setCurrentIndex(max(0, i))
+            self.dup_combos[key] = combo
+            f.addRow(label, _hinted(combo, hint))
 
         f.addRow(_section_label("SUBTITLES"))
         self.extract_subs = QCheckBox("Extract embedded subtitles and convert them to .vtt")
@@ -926,7 +957,21 @@ class SettingsPage(QWidget):
         f.addRow("Storage password:", _hinted(self.zone_pw, "Storage zone → FTP & API Access → Password, e.g. 5a3f0c2e-91d4-…-b7e1. Not your account API key. The read-only password can't upload."))
         self.bunny_api = theme.secure_field(QLineEdit(self.s.get("bunny_api_key", "")))
         self.bunny_api.setPlaceholderText("optional: bunny.net → Account settings → API key")
-        f.addRow("Account API key:", _hinted(self.bunny_api, "Optional. Used only to clear the CDN cache when you remove or replace a movie on the server, so the old files stop playing straight away instead of when their cache runs out. This is your account's API key, not the storage password."))
+        # label with a small neutral shield: this is the key that gives the app full (admin) API access
+        key_lbl = QWidget()
+        key_lbl.setObjectName("KeyLabel")
+        key_lbl.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+        key_lbl.setStyleSheet("QWidget#KeyLabel { background: transparent; }")
+        kl = QHBoxLayout(key_lbl)
+        kl.setContentsMargins(0, 0, 0, 0)
+        kl.setSpacing(6)
+        sh = QLabel()
+        sh.setObjectName("shield")
+        sh.setPixmap(theme.shield_icon(theme.MUTED, 14).pixmap(14, 14))
+        sh.setToolTip("Gives the app full (admin) access to your account: used only to clear the CDN cache")
+        kl.addWidget(sh)
+        kl.addWidget(QLabel("Account API key:"))
+        f.addRow(key_lbl, _hinted(self.bunny_api, "Optional. Used only to clear the CDN cache when you remove or replace a movie on the server, so the old files stop playing straight away instead of when their cache runs out. This is your account's API key, not the storage password."))
         self.auto_refresh = QCheckBox("Refresh the server list whenever the Library tab is opened")
         self.auto_refresh.setChecked(self.s.get("library_auto_refresh", True))
         f.addRow("", self.auto_refresh)
@@ -1001,6 +1046,7 @@ class SettingsPage(QWidget):
             "auto_start": self.auto_start.isChecked(),
             "delete_local_after_upload": self.delete_local.isChecked(),
             "speed_in_megabytes": self.speed_mb.isChecked(),
+            **{k: c.currentData() for k, c in self.dup_combos.items()},
             "extract_subtitles": self.extract_subs.isChecked(),
             "include_sidecar_subtitles": self.sidecar_subs.isChecked(),
             "ocr_picture_subtitles": self.ocr_subs.isChecked(),

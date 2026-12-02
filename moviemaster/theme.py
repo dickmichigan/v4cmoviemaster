@@ -380,6 +380,7 @@ def _arrow_images(muted: str | None = None, accent_text: str | None = None) -> t
 
 
 _POLISHER_EVENTS = frozenset((QEvent.Type.Show, QEvent.Type.Resize, QEvent.Type.Polish))
+ATTENTION_HOOK = None      # set by the main window: called when a dialog pops up (taskbar flash)
 
 
 class _SmoothWheel(QObject):
@@ -476,9 +477,15 @@ class _InputPolisher(QObject):
         et = ev.type()
         if et not in _POLISHER_EVENTS:            # fast exit: this filter sees every event in the app
             return False
-        if et == QEvent.Type.Show and ReorderList.active_drag is not None and isinstance(obj, QWidget) \
-                and obj.isWindow() and (obj.isModal() or obj.inherits("QDialog")):
-            ReorderList.cancel_active_drag()       # a popup mid-drag: don't leave the mouse stuck
+        if et == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow() \
+                and (obj.isModal() or obj.inherits("QDialog")):
+            if ReorderList.active_drag is not None:
+                ReorderList.cancel_active_drag()   # a popup mid-drag: don't leave the mouse stuck
+            if ATTENTION_HOOK is not None:         # a question / warning: flash the taskbar button
+                try:
+                    ATTENTION_HOOK()
+                except Exception:
+                    pass
         if et in (QEvent.Type.Show, QEvent.Type.Resize) and isinstance(obj, QWidget) and obj.isWindow() \
                 and obj.windowType() in (Qt.WindowType.Popup, Qt.WindowType.ToolTip):
             # Menus, drop-downs, pill editors and tooltips are separate windows: their rounded QSS

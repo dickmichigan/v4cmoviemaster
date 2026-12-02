@@ -500,6 +500,12 @@ class ServerEntry:
     error: str = ""
     local_title: str = ""            # from the local package that uploaded this folder (full metadata)
     local_year: object = None
+    subdirs: int = 0                 # folders inside it (the app never makes any)
+
+    @property
+    def is_empty(self) -> bool:
+        """Nothing in it at all (e.g. left by a cancelled upload), as of the last listing."""
+        return not self.files and not self.subdirs and not self.error
 
     @property
     def size_bytes(self) -> int:
@@ -538,6 +544,7 @@ class RemovalPlan:
     entry: ServerEntry
     delete: list[str] = field(default_factory=list)   # file names in the folder, app-made movie files
     keep: list[str] = field(default_factory=list)     # everything else: left alone
+    empty: bool = False                               # an empty folder: the folder itself may go
     why: str = ""                                     # how the files were recognised (or why none were)
 
 
@@ -553,6 +560,11 @@ def removal_plan(entry: ServerEntry, settings: dict, local: list[Package] | None
     """
     from urllib.parse import unquote, urlparse
     plan = RemovalPlan(entry)
+    if entry.is_empty:
+        # Nothing in it to own or not own: the folder may go (delete_empty_folder checks again that
+        # it's still empty right before deleting it).
+        plan.empty, plan.why = True, "an empty folder"
+        return plan
     present = [str(f.get("ObjectName", "")) for f in entry.files if f.get("ObjectName")]
     have = set(present)
     owned: set[str] = set()
@@ -686,7 +698,9 @@ def list_server(settings: dict, local: list[Package] | None = None) -> list[Serv
         remote = "/".join(p for p in (base, name) if p)
         e = ServerEntry(name, remote)
         try:
-            e.files = [o for o in bunny.list_dir(remote) if not o.get("IsDirectory")]
+            listing = bunny.list_dir(remote)
+            e.files = [o for o in listing if not o.get("IsDirectory")]
+            e.subdirs = sum(1 for o in listing if o.get("IsDirectory"))
             names = {f.get("ObjectName") for f in e.files}
             pkg = local_by_name.get(name)
             if pkg is not None:

@@ -10,18 +10,26 @@ from PySide6.QtWidgets import (
 from . import theme
 
 CANCEL, OVERWRITE, COPY = "cancel", "overwrite", "copy"
+ASK = "ask"
+DUP_CHOICES = {ASK: "Ask each time", CANCEL: "Skip it (Cancel)", OVERWRITE: "Overwrite", COPY: "Make a copy"}
 
 
 class DuplicateDialog(QDialog):
     """"<name> already exists": Cancel (skip this movie), Overwrite, or Make a copy.
 
     ``choice`` is CANCEL / OVERWRITE / COPY; ``for_all`` is True when the answer should be reused
-    for the other duplicates in the same batch."""
+    for the other duplicates in the same batch; ``always`` is the action ticked "Always" under its
+    button (at most one), to do automatically from now on, or None."""
 
-    def __init__(self, parent, heading: str, text: str, copy_name: str, others: int = 0):
+    AUTO_SECONDS = 30            # with an automatic rule set: how long you have to choose yourself
+
+    def __init__(self, parent, heading: str, text: str, copy_name: str, others: int = 0,
+                 auto: str | None = None):
         super().__init__(parent)
         self.setWindowTitle("Already exists")
-        self.choice, self.for_all = CANCEL, False
+        self.choice, self.for_all, self.always = CANCEL, False, None
+        self.timed_out = False
+        self._auto, self._left = auto, self.AUTO_SECONDS
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 14)
         lay.setSpacing(10)
@@ -50,14 +58,73 @@ class DuplicateDialog(QDialog):
         copy = QPushButton("Make a copy")
         copy.setObjectName("Primary")
         copy.setDefault(True)
+        # an "Always" box under each button: do that from now on without asking (at most one ticked;
+        # also in Settings -> General)
+        self._always = {}
+
+        def column(b, c):
+            col = QVBoxLayout()
+            col.setSpacing(4)
+            col.addWidget(b)
+            box = QCheckBox("Always")
+            box.setToolTip(f"From now on, {DUP_CHOICES[c].lower()} without asking "
+                           "(change it in Settings -> General)")
+            box.toggled.connect(lambda on, c=c: self._always_toggled(c, on))
+            self._always[c] = box
+            col.addWidget(box, 0, Qt.AlignmentFlag.AlignHCenter)
+            return col
+
         for b, c in ((cancel, CANCEL), (over, OVERWRITE), (copy, COPY)):
             b.clicked.connect(lambda _=False, c=c: self._pick(c))
-        btns.addWidget(cancel)
+        btns.addLayout(column(cancel, CANCEL))
         btns.addStretch(1)
-        btns.addWidget(over)
-        btns.addWidget(copy)
+        btns.addLayout(column(over, OVERWRITE))
+        btns.addLayout(column(copy, COPY))
         lay.addLayout(btns)
+        if auto in (CANCEL, OVERWRITE, COPY):
+            # Settings -> General has a rule for this: you still get the question, but if you don't
+            # answer it within AUTO_SECONDS the rule is applied (to the rest of this batch too)
+            self._count = QLabel()
+            self._count.setObjectName("Muted")
+            self._count.setWordWrap(True)
+            lay.insertWidget(lay.count() - 1, self._count)
+            from PySide6.QtCore import QTimer
+            self._timer = QTimer(self)
+            self._timer.setInterval(1000)
+            self._timer.timeout.connect(self._tick)
+            self._timer.start()
+            self._show_count()
+            for box in list(self._always.values()) + [self.all]:   # touching an option pauses it
+                box.toggled.connect(lambda _on: self._pause())
         self.setMinimumWidth(480)
+
+    _AUTO_VERB = {CANCEL: "Skipping it", OVERWRITE: "Overwriting", COPY: "Making a copy"}
+
+    def _show_count(self):
+        self._count.setText(f"{self._AUTO_VERB[self._auto]} automatically in {self._left} s "
+                            f"(Settings → General). Choose an action to decide yourself.")
+
+    def _tick(self):
+        self._left -= 1
+        if self._left <= 0:
+            self._timer.stop()
+            self.choice, self.for_all, self.timed_out = self._auto, True, True   # rule: the whole batch
+            self.accept()
+            return
+        self._show_count()
+
+    def _pause(self):
+        t = getattr(self, "_timer", None)
+        if t is not None and t.isActive():
+            t.stop()
+            self._count.setText("Paused: choose an action.")
+
+    def _always_toggled(self, c: str, on: bool):
+        if on:                        # only one "Always" at a time (none is fine too)
+            for k, box in self._always.items():
+                if k != c and box.isChecked():
+                    box.setChecked(False)
+        self.always = next((k for k, box in self._always.items() if box.isChecked()), None)
 
     def _pick(self, c: str):
         self.choice, self.for_all = c, self.all.isChecked()
@@ -68,10 +135,14 @@ class DuplicateDialog(QDialog):
         super().reject()
 
 
-def ask_duplicate(parent, heading: str, text: str, copy_name: str, others: int = 0) -> tuple[str, bool]:
-    d = DuplicateDialog(parent, heading, text, copy_name, others)
+def ask_duplicate(parent, heading: str, text: str, copy_name: str, others: int = 0,
+                  auto: str | None = None) -> tuple[str, bool, str | None]:
+    """Ask about one duplicate: (choice, reuse for the rest of this batch, action ticked "Always").
+    With ``auto`` (the rule from Settings -> General) the question counts down and then applies it
+    (for the rest of the batch too) unless you answer first."""
+    d = DuplicateDialog(parent, heading, text, copy_name, others, auto)
     d.exec()
-    return d.choice, d.for_all
+    return d.choice, d.for_all, d.always
 
 
 def next_copy(taken: set[str], make_folder) -> int:
@@ -150,7 +221,7 @@ class DeleteDialog(QDialog):
     ``lines`` are rich-text rows (one per movie); ``cache`` is (state, text) where state is
     "ok" (green), "rejected" (red), "none" (amber) or "unknown" (grey)."""
 
-    def __init__(self, parent, heading: str, lines: list[str], cache: tuple[str, str], footnote: str = ""):
+    def __init__(self, parent, heading: str, lines: list[str], cache: tuple[str, str] | None, footnote: str = ""):
         super().__init__(parent)
         self.setWindowTitle("Remove from server")
         self.confirmed = False
@@ -164,10 +235,11 @@ class DeleteDialog(QDialog):
         body.setTextFormat(Qt.TextFormat.RichText)
         body.setWordWrap(True)
         lay.addWidget(body)
-        state, text = cache
-        strip = status_strip(state, text)
-        strip.setObjectName(f"cache_{state}")
-        lay.addWidget(strip)
+        if cache:                   # None: nothing that the CDN could have cached (empty folders only)
+            state, text = cache
+            strip = status_strip(state, text)
+            strip.setObjectName(f"cache_{state}")
+            lay.addWidget(strip)
         if footnote:
             f = QLabel(footnote)
             f.setObjectName("Faint")

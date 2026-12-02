@@ -297,7 +297,7 @@ files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per ta
 
 | Tab | What to fill in |
 |---|---|
-| **General** | Local output folder, auto-start, deleting local files after upload, which subtitles to convert, preferred audio language |
+| **General** | Local output folder, auto-start, deleting local files after upload, upload speed in Mbps or MB/s, what to do when a movie is already encoded / already on the server (*Ask each time*, *Skip*, *Overwrite* or *Make a copy*; the **Always** box under a button in that question sets it too; with a rule set, the question still appears and you have 30 seconds to choose before the rule is applied to the rest of that batch), which subtitles to convert, preferred audio language |
 | **FFmpeg** | ffmpeg/ffprobe paths (blank = auto-detect), *Check tools*, *Download / update ffmpeg* |
 | **Subtitle OCR** | OCR on/off for picture subtitles, Tesseract path, *Install / update Tesseract*, *Add OCR languages…* |
 | **Encoding presets** | Each preset defines up to **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. New movies use the preset you last picked in a movie's preview. Built in: *1080p + 720p* (x264 or NVENC) and *Basic*: one 1080p stream at 2400k with stereo 128k audio and no subtitle tracks (no OpenSubtitles lookups). Every preset matches the source: a bitrate above the source's is lowered to it (video to the nearest 100k, audio to the nearest usual AAC rate), and streams that would come out at the same resolution (a 720p source with the 1080p + 720p preset) are encoded once. A bitrate you set on a stream yourself is kept. |
@@ -392,8 +392,9 @@ The **queue** is on the left and the **preview** of the selected movie is on the
 * **Taskbar progress.** The app's button on the Windows taskbar fills with the combined progress of
   everything running (encodes and uploads, weighted by number of files). It turns red if something
   failed, until you switch back to the app, and disappears when all is done. When the bar fills up
-  (the last running encode or upload finishes) while the app is in the background, its taskbar
-  button flashes until you bring the app to the front.
+  (the last running encode or upload finishes), or a question pops up (such as "already encoded"),
+  while the app is in the background, its taskbar button flashes until you bring the app to the
+  front (on Linux the dock entry is marked urgent instead).
 * **Video and subtitle streams** (per movie). The preview lists every output stream as its own card,
   one under another:
   * **Video streams** start as the preset's versions (e.g. 1080p and 720p). Remove one with **×**, or
@@ -506,6 +507,12 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   * Files are deleted one by one, never a whole folder. Anything else in a folder (images, notes,
     another app's files) is left alone, and the folder itself is removed only once a fresh listing
     shows it's empty.
+  * **Empty folders** (for example, left behind by a cancelled upload) show as *Empty folder* and
+    can be removed with their trash can or *Remove from server…*. Right before deleting, the app
+    lists the folder again and removes it only if it's still completely empty: no files and no
+    subfolders. A folder holding files or folders the app didn't upload is never removed. The app
+    says it has no permission to remove unknown files, and you can check that folder on the server
+    yourself.
   * The confirmation is short: one line per movie (how many files go, and a ⚠ if other files in
     its folder are kept), a ⚠ for folders that are skipped, and a colour-coded cache line: green when
     the account API key works (the app checks it once per session), red if bunny.net rejects it,

@@ -743,6 +743,8 @@ class MainWindow(QMainWindow):
         self._tool_states: dict[str, str] = {}
         self._bunny_shield = False
         self._admin_checked.connect(self._update_tool_pills)
+        theme.ATTENTION_HOOK = self.request_attention          # popups flash the taskbar button too
+        QApplication.instance().applicationStateChanged.connect(self._app_state_changed)
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         from . import titlebar
         self.titlebar = titlebar.install(self)       # borderless, with a themed Windows 10 style title bar
@@ -1030,8 +1032,8 @@ class MainWindow(QMainWindow):
         self._activity[i] = None
         self._taskbar_errors = self._taskbar_errors or bool(errors)
         self._update_taskbar()
-        if not any(self._activity) and not self.isActiveWindow():
-            self._taskbar.attention(True)          # the bar filled up: flash until the app is focused
+        if not any(self._activity):
+            self.request_attention()               # the bar filled up: flash until the app is focused
         if errors:
             err.set_done(f"{errors} failed. See the log.")
         if self.pages.currentIndex() == i:          # already looking at it: clear after a moment
@@ -1056,11 +1058,22 @@ class MainWindow(QMainWindow):
             self._taskbar_errors = False
             self._taskbar.clear()
 
+    def request_attention(self):
+        """Something wants you (everything finished, or a question popped up): flash the taskbar
+        button until the app is in front, unless it already is."""
+        if QApplication.applicationState() == Qt.ApplicationState.ApplicationActive:
+            return
+        if self._taskbar is None:
+            self._update_taskbar()
+        self._taskbar.attention(True)
+
+    def _app_state_changed(self, state):
+        if state == Qt.ApplicationState.ApplicationActive and self._taskbar is not None \
+                and self._taskbar.flashing:
+            self._taskbar.attention(False)         # seen it (any of the app's windows): stop flashing
+
     def changeEvent(self, e):
         super().changeEvent(e)
-        if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow() \
-                and self._taskbar is not None and self._taskbar.flashing:
-            self._taskbar.attention(False)         # seen it: stop flashing
         if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and self._taskbar_errors \
                 and not any(self._activity):
             self._taskbar_errors = False      # seen it: the red bar goes
@@ -1536,6 +1549,10 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(0)
         self.preview.scroll_to_warnings()
 
+    def dup_pref_changed(self, key: str, value: str):
+        if self.settings_page is not None:
+            self.settings_page.set_duplicate_pref(key, value)
+
     def _show_stream(self, job: Job, kind: str, n: int):
         """A stream pill on a queue card: select that movie and point at that stream in the preview."""
         if job not in self.jobs:
@@ -1855,6 +1872,8 @@ class MainWindow(QMainWindow):
             return ""
 
         todo = [j for j in jobs if conflict(j)]
+        pref = s.get("duplicate_encode", "ask")          # Settings -> General (or an "Always" tick)
+        auto = pref if pref in ("cancel", "overwrite", "copy") else None   # asked, then applied after 30 s
         remembered = None
         for j in jobs:
             why = conflict(j)
@@ -1870,13 +1889,20 @@ class MainWindow(QMainWindow):
                     old, j.copy_n = j.copy_n, copy_n
                     j_copy = base_name(job_names(j, s))
                     j.copy_n = old
-                    choice, for_all = ask_duplicate(
+                    choice, for_all, always = ask_duplicate(
                         self, f"{j.search_title or Path(j.path).name} is already encoded",
                         f"{where} <b>{f.name}</b> in {f.parent}.<br>Overwrite replaces it when this movie "
                         f"is encoded. Cancel leaves this movie out of the queue.",
-                        j_copy, left)
+                        j_copy, left, auto)
                     if for_all:
                         remembered = choice
+                    if always:                   # "Always" ticked: from now on, without asking
+                        s["duplicate_encode"] = always
+                        save_settings(s)
+                        self.dup_pref_changed("duplicate_encode", always)
+                        remembered = always
+                        self.log_app(f"Already-encoded movies will be handled automatically: {always} "
+                                     "(change it in Settings → General)")
                 else:
                     choice = remembered
                 if choice == CANCEL:

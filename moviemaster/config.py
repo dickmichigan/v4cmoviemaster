@@ -99,6 +99,8 @@ DEFAULT_SETTINGS = {
     "output_dir": str(Path.home() / "Videos" / "V4CMovieMaster"),
     "delete_local_after_upload": False,
     "speed_in_megabytes": False,       # upload speed on the Library cards: Mbps (False) or MB/s
+    "duplicate_encode": "ask",         # an encoded movie already exists: ask / cancel / overwrite / copy
+    "duplicate_upload": "ask",         # a movie's folder is already on the server: the same choices
     "auto_start": False,         # start as soon as files are dropped (off: review the preview first)
     # presets
     "active_preset": DEFAULT_PRESETS[0]["name"],
