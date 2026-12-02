@@ -431,6 +431,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   of vowels keeps its letters. Packages shrunk by older versions (`Nght f th Lvng Dd 1968_1080p.mp4`)
   keep their names.
 
+* **Delete selection.** Select several cards (Ctrl/Shift-click) and a red *Delete selection* button appears next to *Add files…* (Encode: removes them from the queue) or *Rescan* (Library: deletes those packages from this PC, never from the server).
 * **Card buttons.** In the bottom-left corner of every movie card:
   * the **trash can** removes just that movie: from the queue (not while it's encoding; the Delete
     key does the same for the selected cards), from this PC on a Library card (after a

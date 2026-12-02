@@ -595,6 +595,12 @@ class LibraryPage(QWidget):
         self.local_count.hide()
         lh.addWidget(self.local_count)
         lh.addStretch(1)
+        self.del_sel_btn = QPushButton("Delete selection")       # only while several cards are selected
+        self.del_sel_btn.setObjectName("DeleteSel")
+        self.del_sel_btn.setToolTip("Delete the selected packages from this PC (not from the server)")
+        self.del_sel_btn.clicked.connect(lambda: self.delete_packages(self._selected_packages()))
+        self.del_sel_btn.hide()
+        lh.addWidget(self.del_sel_btn)
         rescan = QPushButton("Rescan")
         rescan.setObjectName("Flat")
         rescan.setToolTip("Re-read the output folder")
@@ -797,6 +803,7 @@ class LibraryPage(QWidget):
         return self._up_active or self._upload_thread is not None
 
     def _update_buttons(self):
+        self.del_sel_btn.setVisible(len(self._selected_packages()) > 1)
         busy = self._uploading()
         if PackageRow.queue_busy != busy:          # cards' circling arrows follow the queue
             PackageRow.queue_busy = busy

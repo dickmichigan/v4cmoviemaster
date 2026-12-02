@@ -780,6 +780,12 @@ class MainWindow(QMainWindow):
         self.count_lbl = _label("", "Badge")
         lh.addWidget(self.count_lbl)
         lh.addStretch(1)
+        self.del_sel_btn = QPushButton("Delete selection")       # only while several cards are selected
+        self.del_sel_btn.setObjectName("DeleteSel")
+        self.del_sel_btn.setToolTip("Remove the selected movies from the queue (one being encoded stays)")
+        self.del_sel_btn.clicked.connect(self.remove_selected)
+        self.del_sel_btn.hide()
+        lh.addWidget(self.del_sel_btn)
         add_btn = QPushButton("Add files…")
         add_btn.setObjectName("Flat")
         add_btn.clicked.connect(self.browse)
@@ -816,6 +822,8 @@ class MainWindow(QMainWindow):
         self.list.currentRowChanged.connect(self._selection_changed)
         self.list.itemDoubleClicked.connect(self._open_item)
         self.list.reordered.connect(self._sync_order)
+        self.list.itemSelectionChanged.connect(
+            lambda: self.del_sel_btn.setVisible(len(self._selected_jobs()) > 1))
         self._line_item = None                    # the queue line's row (created on the first start)
         self._line = None
         self._line_at = None                      # how many movies sit above the line

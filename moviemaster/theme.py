@@ -232,6 +232,10 @@ QPushButton#GoSoft {{ background: {G["soft"]}; color: {G["soft_text"]}; border: 
 QPushButton#GoSoft:hover {{ background: {G["soft_hover"]}; border-color: {G["fill"]}; }}
 QPushButton#GoSoft:pressed {{ background: {G["soft_pressed"]}; }}
 QPushButton#GoSoft:disabled {{ background: {G["soft_dim"]}; color: {G["soft_dim_text"]}; border-color: {G["soft_dim_border"]}; }}
+QPushButton#DeleteSel {{ color: {DANGER}; background: rgba({fr},{fg},{fb},0.14); border: 1px solid rgba({fr},{fg},{fb},0.55);
+                        padding: 4px 12px; font-weight: 600; }}
+QPushButton#DeleteSel:hover {{ background: rgba({fr},{fg},{fb},0.26); border-color: rgba({fr},{fg},{fb},0.85); }}
+QPushButton#DeleteSel:pressed {{ background: rgba({fr},{fg},{fb},0.34); }}
 QPushButton#Danger {{ color: {DANGER}; }}
 QPushButton#Danger:disabled {{ color: {FAINT}; }}
 QPushButton#Nav {{ background: transparent; border: 1px solid transparent; color: {MUTED};
