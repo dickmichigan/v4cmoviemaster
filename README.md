@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="moviemaster/assets/icon.png" width="110" alt="">
+  <img src="moviemaster/assets/icon.png" width="120" alt="">
 </p>
 
 <h1 align="center">V4C Movie Master</h1>
@@ -10,58 +10,90 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/encode.png" width="900" alt="The Encode page: a queue of movies on the left, the selected movie's preview on the right">
+  <a href="https://github.com/dickmichigan/v4cmoviemaster/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/dickmichigan/v4cmoviemaster?label=download&style=for-the-badge&color=c39a6e"></a>
+  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-5b8fc9?style=for-the-badge">
+  <img alt="Updates itself" src="https://img.shields.io/badge/updates-automatic-6aa86a?style=for-the-badge">
+</p>
+
+<p align="center">
+  <a href="https://github.com/dickmichigan/v4cmoviemaster/releases/latest"><b>⬇ Download the installer</b></a>
+  &nbsp;·&nbsp; <a href="#quick-start">Quick start</a>
+  &nbsp;·&nbsp; <a href="#reference">Reference</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/encode.png" width="900" alt="The Encode page: a queue of movies on the left (one encoding, two ready, one finished below the queue line), the selected movie's preview on the right">
 </p>
 
 ## What it does
 
 You drag movie files onto the window. For each one, V4C Movie Master:
 
-* 🔎 **looks it up** on OMDb (title, year, IMDb ID, genres, cast, poster) using the file name,
-* 🎞️ **encodes two versions**, 1080p and 720p by default: **MP4, H.264, constant frame rate, AAC**,
-  web optimized, ready for any browser,
+* 🔎 **looks it up** on OMDb (title, year, IMDb ID, genres, cast, poster) from the file name,
+* 🎞️ **encodes web-ready versions**, 1080p and 720p by default: **MP4, H.264, constant frame rate,
+  AAC**, web optimized, so they play in any browser,
 * 💬 **turns every subtitle into `.vtt`**, including picture subtitles from Blu-rays and DVDs (via
   OCR), and **downloads subtitles from OpenSubtitles** when a movie has none,
 * ☁️ **uploads everything to Bunny.net** with a **JSON manifest** listing every link, so your
-  player only needs one URL.
-* 🎨 **looks the way you like**: five built-in colour themes, every colour editable, and a UI
-  scale for big or high-resolution screens.
+  player only needs one URL,
+* 🎨 **looks the way you like**: six built-in colour themes, every colour editable, and a UI
+  scale for big or high-resolution screens,
+* 🔄 **keeps itself up to date**: it installs like any Windows app and updates itself as it starts.
 
 Nothing is uploaded until you say so: movies are encoded into a local **Library** first, and you
 upload them from there when you're ready.
 
 ```
-https://yourzone.b-cdn.net/movies/charade-1963/
-    Charade 1963_1080p.mp4
-    Charade 1963_720p.mp4
-    Charade 1963_eng.vtt
-    Charade 1963.json          ← the manifest your player reads
+https://yourzone.b-cdn.net/movies/chrd-1963/
+    chrd_1963_1080p.mp4
+    chrd_1963_720p.mp4
+    chrd_1963_eng.vtt
+    chrd_1963.json             ← the manifest your player reads
 ```
+
+### A queue you can steer
+
+Cards are dragged like real cards: pick one up, and a line shows where it will land. The **queue
+line** says where the queue stops; it runs caramel while working, and turns green when everything
+above it is done.
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/screenshots/queue_drag.gif" width="360" alt="Dragging Nosferatu to the top of the queue, then dragging the queue line to the bottom"></td>
+    <td align="center"><img src="docs/screenshots/queue_line.gif" width="360" alt="Encode Queue: the line turns caramel, each movie fills its progress bar, turns green and moves below the line, and the line turns green"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Drag cards, or the queue line itself, into any order</sub></td>
+    <td align="center"><sub>Encode Queue: caramel while working, green when done</sub></td>
+  </tr>
+</table>
 
 ---
 
 ## Quick start
 
-### 1. Get the app
+### 1. Install
 
-Download **`V4CMovieMaster-<version>-win64.zip`** from the latest run of the
-[**Build Windows app**](https://github.com/dickmichigan/v4cmoviemaster/actions) workflow (open the run → *Artifacts*), unzip it anywhere and
-run **`V4CMovieMaster.exe`**. ffmpeg comes bundled, so there's nothing else to install.
+Download **`V4CMovieMaster-<version>-setup.exe`** from the
+[**latest release**](https://github.com/dickmichigan/v4cmoviemaster/releases/latest) and run it. It
+installs for your Windows account (no admin rights needed) and puts **V4C Movie Master** in the
+Start menu and on the desktop. ffmpeg comes bundled, so there's nothing else to install.
 
-> Prefer always having the newest version? See [Testing the latest version](#testing-the-latest-version-auto-updating-folder)
-> for a Desktop folder that updates itself with one double-click.
+From then on the app **updates itself**: when a new version is out, it installs it as the app
+starts, then opens (*Settings → Updates → Update on launch*; see [Updates](#updates)).
+
+> Rather not install anything? The release also has a portable **`…-win64.zip`**: unzip it anywhere
+> and run `V4CMovieMaster.exe` (it doesn't update itself).
 
 ### 2. Add your accounts
 
-Open the **Settings** tab, next to *Encode* and *Library* (or click any of the status pills along
-the top: each one jumps straight to its section). Its sections are in two groups: the app's own
-(*General*, *Encoding presets*, *Theme*) on the left, and the tools and services (*FFmpeg*,
-*Subtitle OCR*, *OpenSubtitles*, *OMDb*, *Bunny.net*, in the same order as the pills) on the right. The
-right-hand tabs are outlined in their pill's colour (green ready, orange optional and missing, red
-needed and missing). **Save settings** and **Discard changes** sit at
-the bottom of the page, and if you switch tabs or close the app with unsaved changes you're asked
-whether to keep them.
-Green pills are ready; orange and red ones still need something.
+Open the **Settings** tab, next to *Encode* and *Library*, or click any of the status pills along
+the top: each one jumps straight to its section. Green pills are ready; orange ones are optional and
+not set up yet, red ones are needed and missing. The sections come in two groups: the app's own
+(*General*, *Encoding presets*, *Theme*, *Updates*) on the left, and the tools and services
+(*FFmpeg*, *Subtitle OCR*, *OpenSubtitles*, *OMDb*, *Bunny.net*, in the same order as the pills) on
+the right, outlined in their pill's colour. **Save settings** and **Discard changes** sit at the
+bottom; switch away or close the app with unsaved changes and you're asked whether to keep them.
 
 <p align="center">
   <img src="docs/screenshots/settings_bunny.png" width="900" alt="The Settings tab, Bunny.net section: saved logins, CDN hostname, region, storage zone, password, base folder and account API key, with Save settings at the bottom">
@@ -88,22 +120,21 @@ stream**: edited pills get a thicker outline, and *Reset to default* undoes it.
   <img src="docs/screenshots/streams.png" width="740" alt="Stream cards in the preview, with the video bitrate editor open on the 720p stream">
 </p>
 
-The other pills on a queue card jump to the matching part of the preview too: a stream pill
-("1080p 3200k") to that video stream, the subtitle pill to the subtitles; the card pulses and the
-pills on it you can click to change it (resolution, bitrate and format; a subtitle's language)
-pulse with it.
+The pills on a queue card jump to the matching part of the preview too: a stream pill
+("1080p 3200k") to that video stream, the subtitle pill to the subtitles. The card pulses, and so do
+the pills on it you can click to change it.
 
-If something needs a look (a variable frame rate, a subtitle language that's missing, a damaged
-source), the movie's card shows a **warning** pill. Click it to jump straight to the explanation:
+If something needs a look (a variable frame rate, a missing subtitle language, a damaged source),
+the movie's card shows a **warning** pill. Click it to jump straight to the explanation:
 
 <p align="center">
-  <img src="docs/screenshots/warnings.png" width="740" alt="The warnings card at the bottom of the preview, highlighted">
+  <img src="docs/screenshots/warnings.png" width="740" alt="The preview scrolled to the warnings card">
 </p>
 
 Under the title, **Saved as** shows the name every file of the movie will get. With **Shrink
-filename** ticked (next to the queue buttons; on by default) the vowels are dropped from the file
-names, which are all lowercase with underscores, e.g. `nght_f_th_lvng_dd_1968_1080p.mp4`. Only file names change: the title in the metadata
-and the manifest stays complete.
+Filename** ticked (next to the queue buttons; on by default) the vowels are dropped from the file
+names, which are all lowercase with underscores, e.g. `nght_f_th_lvng_dd_1968_1080p.mp4`. Only file
+names change: the title in the metadata and the manifest stays complete.
 
 <p align="center">
   <img src="docs/screenshots/saved_as.png" width="740" alt="The preview header: title, IMDb ID, genres, search fields and the Saved as line">
@@ -112,31 +143,33 @@ and the manifest stays complete.
 ### 4. Encode
 
 Press **▶ Encode** to encode the selected movie, or **☰ Encode Queue** to encode every Ready movie
-from the top. A **queue line** marks where the queue stops: *Encode* puts it right under the chosen
+from the top. The **queue line** marks where the queue stops: *Encode* puts it right under the chosen
 movie, *Encode Queue* at the bottom. Movies between the one encoding and the line go next, so drag
-cards (or the line itself) to change what's included. When the queue reaches the line it turns green
-with a ✔, and nothing more starts until you start it again. Each movie gets a progress bar split
-into its steps (one segment per video, one for subtitles). The movie being encoded is caramel, finished ones
-turn green and failed ones red (uploads in the Library use the same colours).
-
-If a movie has been encoded before, you're asked what to do: leave it out, overwrite it, or keep
-both by saving this one as a copy:
+cards (or the line itself) to change what's included, even while it runs. Each movie gets a progress
+bar split into its steps (one segment per video, one for subtitles). The movie being encoded is
+caramel, finished ones turn green and move below the line, and failed ones turn red (uploads in the
+Library use the same colours).
 
 <p align="center">
-  <img src="docs/screenshots/duplicate.png" width="480" alt="The duplicate dialog: Cancel, Overwrite or Make a copy">
+  <img src="docs/screenshots/queue.png" width="460" alt="The queue: one movie encoding at 27% (caramel), two ready, the queue line, and a finished movie (green) below it">
 </p>
 
+If a movie has been encoded before, you're asked what to do: leave it out, overwrite it, or keep
+both by saving this one as a copy. Tick **Always** under a button to stop asking. With a rule set
+(*Settings → General*) you still see the question, with 30 seconds to choose yourself before the
+rule is applied:
 
 <p align="center">
-  <img src="docs/screenshots/queue.png" width="460" alt="The queue: one movie encoded (green), one encoding at 27% (caramel), one ready">
+  <img src="docs/screenshots/duplicate.png" width="480" alt="The duplicate question: Cancel, Overwrite or Make a copy, each with an Always box, and a 24-second countdown to Make a copy">
 </p>
 
 You don't have to watch it: a badge on the **Encode** tab counts down the files left and fills up
-with the overall progress, then turns into a green ✔ (or a red ! if something failed). The app's button on the Windows taskbar
-fills up too, so you can keep an eye on it from anywhere.
+with the overall progress, then turns into a green ✔ (or a red ! if something failed). The app's
+button on the Windows taskbar fills up too, and flashes when everything is done or a question is
+waiting.
 
 <p align="center">
-  <img src="docs/screenshots/topbar.png" width="760" alt="The top bar, with a progress badge on the Encode tab">
+  <img src="docs/screenshots/topbar.png" width="900" alt="The top bar: the bronze title, a progress badge on the Encode tab, a green check on the Library tab, and the status pills">
 </p>
 
 ### 5. Upload from the Library
@@ -145,15 +178,11 @@ Open the **Library** tab. On the left is everything you've encoded; on the right
 your Bunny.net storage zone. Select a movie and press **▶ Upload**, or **☰ Upload Queue** for every
 movie that isn't uploaded yet; the same kind of queue line as on the Encode tab marks where it stops.
 While a movie uploads, its card shows the upload speed (in Mbps, or MB/s with *Settings → General*).
-When a movie is live, its card turns green, and the large copy button in the server card's
-bottom-right corner copies its JSON link. If an upload is cancelled or fails, what it had sent is
-removed again; a folder left behind anyway (say the app was closed mid-upload) can still be
-deleted from its card, as long as its files are this app's. Folders that already exist on the server get the same Cancel / Overwrite / Make a copy
-question. With **Shrink Filename** ticked (on by default) movies are uploaded under vowel-less
-file names, unless they already have them; nothing on your PC is renamed.
+When a movie is live, its card turns green, and the copy button in the server card's corner copies
+its JSON link. If an upload is cancelled or fails, what it had sent is removed again.
 
 <p align="center">
-  <img src="docs/screenshots/library.png" width="900" alt="The Library: encoded movies on the left, the server folder on the right">
+  <img src="docs/screenshots/library.png" width="900" alt="The Library: encoded movies on the left (two uploaded, green), the two live movies on the server on the right, and the upload log below">
 </p>
 
 That's it. Point your player at the JSON link and enjoy the movie. 🍿
@@ -176,45 +205,63 @@ Everything below goes into more detail. You don't need it to get started.
 
 ## Installing
 
-### Download (easiest)
+### The installer (recommended)
 
-Each push to GitHub runs the **Build Windows app** workflow (*Actions* tab), which produces
-`V4CMovieMaster-<version>-win64.zip`. Open the run and download it from *Artifacts*. Pushing a tag
-such as `v1.0.0` also attaches the zip to a GitHub release. Unzip it anywhere and run
-`V4CMovieMaster.exe`.
+Every [release](https://github.com/dickmichigan/v4cmoviemaster/releases) has
+**`V4CMovieMaster-<version>-setup.exe`**. It:
 
-**ffmpeg and ffprobe are bundled** in `ffmpeg\bin` inside the app folder. Tesseract (only needed for
-picture subtitles) installs with one click from the top bar's **Install OCR** button.
+* installs for your Windows account into `%LOCALAPPDATA%\Programs\V4C Movie Master`, with **no admin
+  rights** (someone with admin rights can choose *all users* on its first page instead),
+* adds a **Start menu** entry and a **desktop icon** (untick it on the *Additional tasks* page),
+* registers an **uninstaller** in *Windows Settings → Apps*.
+
+Your settings, saved logins, the downloaded Tesseract and your encoded movies live outside the app
+folder, so updating or uninstalling never touches them. **ffmpeg and ffprobe are bundled**.
+Tesseract (only needed for picture subtitles) installs with one click from the top bar's
+**Install OCR** button.
+
+### Portable zip
+
+`V4CMovieMaster-<version>-win64.zip` is the same app without the installer: unzip it anywhere and
+run `V4CMovieMaster.exe`. It can't update itself; *Settings → Updates* links to the releases page.
+
+### Updates
+
+*Settings → Updates* shows the version you have and the changelog.
+
+<p align="center">
+  <img src="docs/screenshots/updates.png" width="900" alt="Settings, Updates tab: the version, Check for updates, the badge and Update on launch boxes, and the changelog">
+</p>
+
+* **Update on launch** (on by default): the app checks GitHub quietly a moment after it opens. When a
+  new version is out and nothing is queued, running or unsaved, it installs it straight away and
+  opens again in the new version. You'll see a small throbber on the Settings tab while it
+  downloads; there are no questions and no popups. If you start working before it's ready, it
+  waits for you instead.
+* **Check for updates** looks right away. If there's a newer version, it shows what's new (marked
+  **New** in the changelog) and asks whether to update and restart. If something is running
+  (encodes, analysis, uploads, removals from the server, or unsaved settings), that question lists
+  what a restart would stop first.
+* With *Update on launch* off, a new version shows as a small **up-arrow badge** on the Settings tab
+  and on *Updates* until it's installed. *Show a badge on the Settings tab when an update is waiting*
+  (in General or in Updates: one setting, two boxes) switches the badge off. The app never pops up
+  about updates on its own.
+
+The installed app updates by downloading the release's installer (its size and SHA-256 checksum
+are checked first) and running it silently: it closes the app, replaces the files and starts the
+new version.
 
 ### Testing the latest version (auto-updating folder)
+
+For the newest code before it's released:
 
 1. Download **`tools/Setup V4C Movie Master.bat`** and double-click it, once. It installs Git and
    Python with winget if they're missing, then clones this repo into a **V4C Movie Master** folder
    on your Desktop and starts the app.
-2. From then on, update from inside the app (*Settings → Updates*, see [Updates](#updates)), or
+2. From then on, the app updates itself the same way (*Update on launch* runs `git pull`), or
    double-click **`Update and Run.bat`** in that folder. It runs `git pull`, updates the Python
-   dependencies if needed, and starts the newest version.
-
-Your settings, the downloaded ffmpeg and your encoded movies live outside this folder, so updating
-never touches them.
-
-### Updates
-
-*Settings → Updates* shows the version you have and the changelog. **Check for updates** looks at
-GitHub. If there's a newer version, it shows what's new (marked **New** in the changelog) and asks
-whether to update and restart. If something is running (encodes, analysis, uploads, removals
-from the server, or unsaved settings), that question lists what a restart would stop first.
-Updating downloads the new version (`git pull`), refreshes the Python packages when they changed,
-and starts the app again. If files in the app folder were edited, git won't overwrite them and the
-app says so instead.
-
-The app never pops up about updates on its own. In the background (at start and every 6 hours) it
-only checks quietly, and when a new version is waiting it puts a small **up-arrow badge** on the
-Settings tab and on *Updates*. The badge stays until that update is installed. You can switch it
-off with *Show a badge on the Settings tab when an update is waiting*, in General or in Updates
-(one setting, two boxes). With it off, the app doesn't check in the background at all. Updating
-from the app needs the auto-updating folder above. The packaged `.exe` build points you to the
-releases page instead.
+   dependencies if needed, and starts the newest version. If files in the folder were edited, git
+   won't overwrite them and the app says so instead.
 
 ### Run from source
 
@@ -227,15 +274,18 @@ releases page instead.
    update Tesseract*. The app downloads the UB-Mannheim build of **Tesseract OCR** and *unpacks* it
    (the installer is never run, so there's no setup wizard and no admin prompt) into
    `%LOCALAPPDATA%\V4CMovieMaster\tesseract`, using your 7-Zip or a private copy fetched from 7-Zip's
-   official MSI. An existing
-   install in `C:\Program Files\Tesseract-OCR` is also detected.
+   official MSI. An existing install in `C:\Program Files\Tesseract-OCR` is also detected.
 
-### Build the .exe yourself
+### Build it yourself
 
-Double-click **`build.bat`**. It needs internet access to fetch ffmpeg, and it produces:
+Double-click **`build.bat`** (add `--installer` for the installer too; that needs
+[Inno Setup 6](https://jrsoftware.org/isdl.php)). It needs internet access to fetch ffmpeg, and it
+produces:
 
 * `dist\V4CMovieMaster\V4CMovieMaster.exe`, with ffmpeg + ffprobe bundled in `dist\V4CMovieMaster\ffmpeg\bin`
 * `dist\V4CMovieMaster-<version>-win64.zip`, the whole folder, ready to copy or share
+* `dist\V4CMovieMaster-<version>-setup.exe` (with `--installer`), from `packaging\windows\installer.iss`
+* a `.sha256` checksum next to each
 
 ffmpeg comes from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds): the newest stable
 release branch, GPL "shared" variant, so ffmpeg and ffprobe share their DLLs (~200 MB instead of
@@ -248,7 +298,13 @@ release branch, GPL "shared" variant, so ffmpeg and ffprobe share their DLLs (~2
 ffmpeg is looked up in this order: the copy downloaded from inside the app → `ffmpeg\bin` next to the
 exe → next to the exe → `bin\` → PATH. A custom path in Settings overrides all of them.
 
-You can also drag movie files onto the `.exe` icon to queue them.
+**Releases** are made by GitHub Actions (*Build Windows app*): every push builds the installer and
+the zip, and tests the installer on Windows (silent install, the app starts, shortcuts, uninstall).
+Pushing a tag such as `v1.2.0` (it must match the app's version) publishes a GitHub release with
+both files, their checksums, and that version's changelog section as the notes. Installed copies
+pick it up from there.
+
+You can also drag movie files onto the app's icon to queue them.
 
 ## Themes and UI scale
 
@@ -274,7 +330,7 @@ You can also drag movie files onto the `.exe` icon to queue them.
   `%APPDATA%\V4CMovieMaster\profiles\theme\`. *Reset to Midnight* goes back to the default.
 * **Robert background** (on by default): a faint newsprint picture of Robert behind the whole app,
   the app icon in a halftone dot screen, blended in at 5 % in the theme's own accent colour (it only
-  ever lightens, so everything stays readable). Untick it for plain backgrounds. **Evil mode** (off
+  ever lightens, so everything stays readable). Untick it for plain backgrounds. **Evil mode** (on
   by default) shows him in negative. `tools/make_robert_background.py` rebuilds both pictures from
   the icon.
 * **UI scale** (80–200 %) makes everything bigger or smaller. *100 %* is a little more compact than
@@ -323,7 +379,7 @@ files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per ta
 | **OMDb** | OMDb API key (free at omdbapi.com). Without one, the title and year come from the file name. |
 | **OpenSubtitles** | API key (opensubtitles.com → profile → API consumers), plus your username and password (optional, but without a login the daily download allowance is tiny). *Download automatically* fetches the best match when a movie has no subtitles at all, in the languages listed (default `eng`). |
 | **Theme** | Colour scheme (built-in presets or your own), every colour, and UI scale. See [Themes and UI scale](#themes-and-ui-scale). |
-| **Updates** | The version you have, the changelog (from 1.0), and **Check for updates**. See [Updates](#updates). |
+| **Updates** | The version you have, the changelog (from 1.0), **Check for updates**, the update badge and **Update on launch**. See [Updates](#updates). |
 | **Bunny.net** | Storage zone name, storage zone **password** (Storage Zone → *FTP & API Access*), primary region, and the **CDN hostname** of the Pull Zone linked to that storage zone (e.g. `yourzone.b-cdn.net`). Optionally set the base folder. Optionally add your **account API key** (bunny.net → Account settings → API key) so removed or replaced movies are also cleared from the CDN cache. Each field has a hint with an example underneath it. *Test connection* checks the credentials. |
 
 Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifest template is stored in
@@ -653,8 +709,10 @@ moviemaster/profiles.py     saved Bunny.net / OMDb / OpenSubtitles login presets
 moviemaster/bitmap_subs.py  PGS / VobSub decoding + Tesseract OCR → VTT
 moviemaster/ffmpeg_tools.py ffmpeg/ffprobe wrappers (progress, cancel, subtitles)
 moviemaster/ffmpeg_setup.py downloads/installs the Windows ffmpeg build (build, CI and in-app)
-build.py                    PyInstaller build + bundled ffmpeg + zip (build.bat and CI call it)
-.github/workflows/          Windows build on GitHub Actions
+build.py                    PyInstaller build + bundled ffmpeg + zip + installer (build.bat and CI call it)
+packaging/windows/          the Inno Setup installer script
+.github/workflows/          Windows build, installer test and releases on GitHub Actions
+tools/release_notes.py      release notes from the changelog (used by the workflow)
 moviemaster/metadata.py     filename parsing, OMDb lookup
 moviemaster/opensubs.py     OpenSubtitles search/download
 moviemaster/subs_dialog.py  OpenSubtitles picker
@@ -666,10 +724,11 @@ moviemaster/bunny.py        bunny.net storage uploads + public URLs
 moviemaster/manifest.py     JSON template rendering
 moviemaster/config.py       defaults, presets, settings persistence
 moviemaster/taskbar.py      taskbar progress bar and "finished" flash (Windows; Linux docks via D-Bus)
-moviemaster/updater.py      update check and install (git fetch / pull, restart)
+moviemaster/updater.py      update check and install (GitHub releases for installed copies, git for the folder)
 moviemaster/assets/CHANGELOG.md  the changelog shown in Settings → Updates
 moviemaster/desktop.py      everything OS-specific: app identity, opening folders, tool installs, fonts
 moviemaster/icon.py         app icon (moviemaster/assets/icon.png) for the window and the .exe
+moviemaster/assets/fonts/   the title font (Limelight) and its licence
 docs/screenshots/           the pictures in this README
 ```
 
@@ -680,3 +739,10 @@ OS-specific sits in `moviemaster/desktop.py` and `moviemaster/taskbar.py` for a 
 ffmpeg and Tesseract come from the package manager (the install buttons show the command), and
 the taskbar progress bar and "finished" flash use the launcher API that KDE Plasma, Ubuntu Dock,
 Dash to Dock and Plank understand. See `packaging/linux/` for the desktop entry those need.
+
+## Credits
+
+* The title font is [Limelight](https://fonts.google.com/specimen/Limelight) by Sorkin Type Co,
+  used under the SIL Open Font License 1.1 (`moviemaster/assets/fonts/Limelight-OFL.txt`).
+* ffmpeg builds by [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) (GPL), Tesseract OCR
+  builds by UB Mannheim, and the installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php).
