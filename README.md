@@ -88,9 +88,13 @@ stream**: edited pills get a thicker outline, and *Reset to default* undoes it.
   <img src="docs/screenshots/streams.png" width="740" alt="Stream cards in the preview, with the video bitrate editor open on the 720p stream">
 </p>
 
-If something needs a look (a variable frame rate, two streams at the same size, a subtitle
-language that's missing), the movie's card shows a **warning** pill. Click it to jump straight to
-the explanation:
+The other pills on a queue card jump to the matching part of the preview too: a stream pill
+("1080p 3200k") to that video stream, the subtitle pill to the subtitles; the card pulses and the
+pills on it you can click to change it (resolution, bitrate and format; a subtitle's language)
+pulse with it.
+
+If something needs a look (a variable frame rate, a subtitle language that's missing, a damaged
+source), the movie's card shows a **warning** pill. Click it to jump straight to the explanation:
 
 <p align="center">
   <img src="docs/screenshots/warnings.png" width="740" alt="The warnings card at the bottom of the preview, highlighted">
@@ -140,8 +144,11 @@ fills up too, so you can keep an eye on it from anywhere.
 Open the **Library** tab. On the left is everything you've encoded; on the right, what's already on
 your Bunny.net storage zone. Select a movie and press **▶ Upload**, or **☰ Upload Queue** for every
 movie that isn't uploaded yet; the same kind of queue line as on the Encode tab marks where it stops.
-When a movie is live, its card turns green, and the copy icon on the server card copies its JSON
-link. Folders that already exist on the server get the same Cancel / Overwrite / Make a copy
+While a movie uploads, its card shows the upload speed (in Mbps, or MB/s with *Settings → General*).
+When a movie is live, its card turns green, and the large copy button in the server card's
+bottom-right corner copies its JSON link. If an upload is cancelled or fails, what it had sent is
+removed again; a folder left behind anyway (say the app was closed mid-upload) can still be
+deleted from its card, as long as its files are this app's. Folders that already exist on the server get the same Cancel / Overwrite / Make a copy
 question. With **Shrink Filename** ticked (on by default) movies are uploaded under vowel-less
 file names, unless they already have them; nothing on your PC is renamed.
 
@@ -293,7 +300,7 @@ files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per ta
 | **General** | Local output folder, auto-start, deleting local files after upload, which subtitles to convert, preferred audio language |
 | **FFmpeg** | ffmpeg/ffprobe paths (blank = auto-detect), *Check tools*, *Download / update ffmpeg* |
 | **Subtitle OCR** | OCR on/off for picture subtitles, Tesseract path, *Install / update Tesseract*, *Add OCR languages…* |
-| **Encoding presets** | Each preset defines **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. New movies use the preset you last picked in a movie's preview. |
+| **Encoding presets** | Each preset defines up to **two** versions: label, max resolution, encoder (x264 or NVENC), video/audio bitrate and two-pass. The tab shows live size estimates. New movies use the preset you last picked in a movie's preview. Built in: *1080p + 720p* (x264 or NVENC) and *Basic*: one 1080p stream at 2400k with stereo 128k audio and no subtitle tracks (no OpenSubtitles lookups). Every preset matches the source: a bitrate above the source's is lowered to it (video to the nearest 100k, audio to the nearest usual AAC rate), and streams that would come out at the same resolution (a 720p source with the 1080p + 720p preset) are encoded once. A bitrate you set on a stream yourself is kept. |
 | **OMDb** | OMDb API key (free at omdbapi.com). Without one, the title and year come from the file name. |
 | **OpenSubtitles** | API key (opensubtitles.com → profile → API consumers), plus your username and password (optional, but without a login the daily download allowance is tiny). *Download automatically* fetches the best match when a movie has no subtitles at all, in the languages listed (default `eng`). |
 | **Theme** | Colour scheme (built-in presets or your own), every colour, and UI scale. See [Themes and UI scale](#themes-and-ui-scale). |

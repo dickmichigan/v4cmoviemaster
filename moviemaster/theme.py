@@ -584,6 +584,27 @@ class Pill(QLabel):
         if tip:
             self.setToolTip(tip)
 
+    def pulse(self, times: int = 3, ms: int = 520):
+        """Brighten a few times (in the pill's own colour) to hint that it can be clicked."""
+        import math
+        from PySide6.QtCore import QVariantAnimation
+        anim = QVariantAnimation(self)
+        anim.setStartValue(0.0)
+        anim.setEndValue(float(times))
+        anim.setDuration(ms * times)
+
+        def step(v):
+            self._pulse_a = abs(math.sin(math.pi * float(v)))
+            self.update()
+
+        def done():
+            self._pulse_a = 0.0
+            self.update()
+        anim.valueChanged.connect(step)
+        anim.finished.connect(done)
+        self._pulse_anim = anim
+        anim.start()
+
     def enterEvent(self, e):
         if self._clickable:
             self._hover = True
@@ -600,6 +621,10 @@ class Pill(QLabel):
         r, g, b = self._rgb
         fill_a = 0.30 if self._hover else (0.22 if self._edited else 0.15)
         line_a = 0.95 if (self._hover or self._edited) else 0.42
+        pa = getattr(self, "_pulse_a", 0.0)          # attention pulse: brighter fill and outline
+        if pa:
+            fill_a = fill_a + (0.45 - fill_a) * pa
+            line_a = line_a + (1.0 - line_a) * pa
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         half = self._bw / 2

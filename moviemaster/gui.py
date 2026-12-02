@@ -126,6 +126,7 @@ class Worker(QObject):
 class JobItem(CardRow):
     ROW_HEIGHT = 125
     warnings_clicked = Signal(object)      # job
+    stream_clicked = Signal(object, str, int)   # job, "video" / "sub", stream number
     remove_clicked = Signal(object)        # job: the card's trash can
     cancel_clicked = Signal(object)        # job: the card's X (cancel the running encode)
     redo_clicked = Signal(object)          # job: the card's circling arrows (encode it again)
@@ -210,12 +211,21 @@ class JobItem(CardRow):
         if summary is not None and summary != self._summary_key:
             self._summary_key = summary
             _clear_layout(self.pills_lay)
+            n_video = 0
             for k, t in summary:
                 if "warning" in t:             # jump to the warnings in the preview
                     wp = Pill(t, k, small=True, clickable=True, tooltip="Show the warnings")
                     wp.setToolTip("Click to show these warnings in the preview")
                     wp.clicked.connect(lambda j=self.job: self.warnings_clicked.emit(j))
                     self.pills_lay.addWidget(wp)
+                elif k in ("encode", "sub"):   # a video stream ("1080p 3200k") / the subtitles
+                    target = ("video", n_video) if k == "encode" else ("sub", 0)
+                    n_video += k == "encode"
+                    sp = Pill(t, k, small=True, clickable=True)
+                    sp.setToolTip("Click to show " + ("this video stream" if k == "encode" else "the subtitles")
+                                  + " in the preview")
+                    sp.clicked.connect(lambda j=self.job, tg=target: self.stream_clicked.emit(j, *tg))
+                    self.pills_lay.addWidget(sp)
                 else:
                     self.pills_lay.addWidget(Pill(t, k, small=True))
             self.pills_lay.addStretch(1)
@@ -578,6 +588,29 @@ class PreviewPanel(QWidget):
             theme.pulse(card, theme.PILLS["error"][1] if self._warn_elevated else (240, 140, 60))
         QTimer.singleShot(60, go)       # after the preview has been rebuilt and laid out
 
+    FOCUS_PILLS = {"video": ("max_height", "video_bitrate_kbps", "encoder"), "sub": ("language",)}
+
+    def focus_stream(self, kind: str, n: int):
+        """Scroll to stream card ``n`` ("video" / "sub"), pulse it (neutral) and pulse the pills on it
+        that can be clicked to change it (resolution, bitrate and format; a subtitle's language)."""
+        def go():
+            body = self.scroll.widget()          # (old cards from a previous rebuild linger hidden)
+            cards = [c for c in body.findChildren(QFrame) if getattr(c, "_stream", None) and c.isVisibleTo(body)]
+            card = next((c for c in cards if c._stream == (kind, n)), None)
+            if card is None:
+                card = next((c for c in cards if c._stream[0] == kind), None)
+            if card is None:
+                return
+            self.dim.hold(3000)
+            self.fade.suppress(3000)
+            self.scroll_into_view(card)
+            theme.pulse(card, theme.NEUTRAL_PULSE)
+            for field in self.FOCUS_PILLS.get(kind, ()):
+                pill = getattr(card, "_field_pills", {}).get(field)
+                if pill is not None:
+                    pill.pulse()
+        QTimer.singleShot(60, go)       # after the preview has been rebuilt and laid out
+
     def scroll_into_view(self, w: QWidget):
         """Scroll the preview (vertically only) so ``w`` is fully visible and clear of the bottom fade.
         (QScrollArea.ensureWidgetVisible may also scroll sideways when the layout hasn't settled,
@@ -640,6 +673,11 @@ class PreviewPanel(QWidget):
         if self.job.video_streams is not None:     # keep added streams; preset ones follow the new preset
             customs = [st for st in self.job.video_streams if "custom" in st]
             self.job.video_streams = (an.default_video_streams(self.win.settings, name) + customs) if customs else None
+        from .config import preset_has_subtitles
+        if not preset_has_subtitles(self.win.settings, name):
+            self.job.sub_streams = []              # e.g. the Basic preset: no subtitle tracks
+        elif self.job.sub_streams == []:           # back from a no-subtitle preset: the usual tracks
+            self.job.sub_streams = None
         self._load_overrides(fresh)
         self.changed.emit(self.job)
 
@@ -1353,7 +1391,8 @@ class MainWindow(QMainWindow):
     def _segments_for(self, job: Job):
         try:
             return encode_segments(an.resolve_video_streams(self.settings, job.preset_name, job.overrides,
-                                                            job.video_streams))
+                                                            job.video_streams,
+                                                            job.analysis.source if job.analysis else None))
         except Exception:
             return None
 
@@ -1390,6 +1429,7 @@ class MainWindow(QMainWindow):
                 self.jobs.append(job)
             w = JobItem(job)
             w.warnings_clicked.connect(self._show_warnings)
+            w.stream_clicked.connect(self._show_stream)
             w.remove_clicked.connect(lambda j: self._remove([j]))
             w.cancel_clicked.connect(self.cancel_job)
             w.redo_clicked.connect(self.redo_job)
@@ -1418,7 +1458,7 @@ class MainWindow(QMainWindow):
 
         def work():
             try:
-                a = an.analyze_file(job.path, settings, title, year, imdb)
+                a = an.analyze_file(job.path, settings, title, year, imdb, job.preset_name)
                 self.bridge.analyzed.emit(job, a, None)
             except Exception as e:
                 self.bridge.analyzed.emit(job, None, f"{e}")
@@ -1495,6 +1535,16 @@ class MainWindow(QMainWindow):
             self.list.setCurrentRow(row)
         self.tabs.setCurrentIndex(0)
         self.preview.scroll_to_warnings()
+
+    def _show_stream(self, job: Job, kind: str, n: int):
+        """A stream pill on a queue card: select that movie and point at that stream in the preview."""
+        if job not in self.jobs:
+            return
+        row = self._row_of(job)
+        if self.list.currentRow() != row:
+            self.list.setCurrentRow(row)
+        self.tabs.setCurrentIndex(0)
+        self.preview.focus_stream(kind, n)
 
     def _selection_changed(self, row: int):
         item = self.list.item(row) if row >= 0 else None

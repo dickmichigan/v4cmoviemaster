@@ -215,11 +215,13 @@ def stream_card(title: str, right: str, pills: list[an.PillSpec], grey: bool, ed
         head.addWidget(x)
     cl.addLayout(head)
     row = PillRow()
+    card._field_pills = {}                     # field -> pill (to point at the editable ones)
     for spec in pills:
         clickable = editable and spec.field is not None
         pill = Pill(spec.text, spec.kind, spec.tip, clickable=clickable, edited=spec.edited)
         if clickable:
             pill.clicked.connect(lambda f=spec.field, p=pill: on_pill(f, p))
+            card._field_pills[spec.field] = pill
         row.flow.addWidget(pill)
     row._sync(400)
     cl.addWidget(row)
@@ -295,6 +297,7 @@ class StreamsController:
                                on_remove=lambda i=vp.index: self._remove_video(i), detail=vp.detail,
                                on_reset=lambda i=vp.index: self._reset_video(i, None),
                                has_edits=bool(vp.version.get("_edits")))
+            last._stream = ("video", n - 1)
             layout.addWidget(last)
         layout.addWidget(add_card("Add video stream", editable, self._add_video_menu, last))
 
@@ -312,6 +315,7 @@ class StreamsController:
                                on_remove=lambda i=sp.index: self._remove_sub(i),
                                on_reset=lambda i=sp.index: self._reset_sub(i, None),
                                has_edits=bool(sp.sub.get("_edits")))
+            last._stream = ("sub", n - 1)
             layout.addWidget(last)
         layout.addWidget(add_card("Add subtitle stream", editable, lambda b, pv=pv: self._add_sub_menu(b, pv), last))
 

@@ -18,7 +18,7 @@ from . import bitmap_subs as bs
 from . import encoding as enc
 from . import ffmpeg_tools as ff
 from . import metadata as md
-from .config import get_preset
+from .config import get_preset, preset_has_subtitles
 
 # Pill kinds -> colours are defined in theme.py
 COPY, ENCODE, INFO, WARN, ERROR, SUB, AUDIO, NEUTRAL = (
@@ -91,9 +91,85 @@ def custom_video_stream(settings: dict, preset_name: str, height: int) -> dict:
     return {"custom": base, "edits": {}}
 
 
+VIDEO_STEP = 100                                     # kbps: video bitrates match the source in these steps
+AAC_RATES = (64, 80, 96, 112, 128, 160, 192, 224, 256, 320)   # the usual AAC bitrates (kbps)
+
+
+def _source_video_cap(kbps: float) -> int:
+    """The video bitrate that matches a ``kbps`` source: to the nearest 100k (at least 300k)."""
+    return max(300, int(round(kbps / VIDEO_STEP)) * VIDEO_STEP)
+
+
+def _source_audio_cap(kbps: float) -> int:
+    """The AAC bitrate that matches a ``kbps`` source: the nearest usual rate."""
+    return min(AAC_RATES, key=lambda r: abs(r - kbps))
+
+
+def match_source(versions: list[dict], source) -> list[dict]:
+    """Fit the streams to the source (``source``: encoding.Source):
+
+    * a preset / default bitrate above the source's is lowered to the source's (to the nearest
+      reasonable step: re-encoding can't add quality, it would only make the file bigger). A bitrate
+      you set on the stream yourself is left alone.
+    * streams that would come out at the same resolution (e.g. a 720p source with a 1080p + 720p
+      preset) are kept once: the first one.
+
+    Each changed stream notes what happened in "_matched" (for the preview)."""
+    if source is None:
+        return versions
+    v_src = float(getattr(source, "v_kbps", 0) or 0)
+    a_src = float(getattr(source, "a_kbps", 0) or 0)
+    for v in versions:
+        notes = []
+        ed = v.get("_edits", set())
+        if v_src > 0 and "video_bitrate_kbps" not in ed:
+            cap = _source_video_cap(v_src)
+            if int(v["video_bitrate_kbps"]) > cap:
+                notes.append(f"video {int(v['video_bitrate_kbps'])}k -> {cap}k to match the source (~{v_src:.0f}k)")
+                v["video_bitrate_kbps"] = cap
+        if a_src > 0 and getattr(source, "a_index", None) is not None and "audio_bitrate_kbps" not in ed:
+            cap = _source_audio_cap(a_src)
+            if int(v.get("audio_bitrate_kbps", 0)) > cap:
+                notes.append(f"audio {int(v['audio_bitrate_kbps'])}k -> {cap}k to match the source (~{a_src:.0f}k)")
+                v["audio_bitrate_kbps"] = cap
+        v["_matched"] = notes
+    groups: dict = {}                       # output size -> the streams that come out at it
+    order = []
+    for v in versions:
+        try:
+            plan = enc.plan_version(source, v, True)
+            size = (plan.width, plan.height)
+        except Exception:
+            size = None
+        key = size if size is not None else ("?", id(v))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(v)
+    out = []
+    for key in order:
+        g = groups[key]
+        if len(g) == 1:
+            out.append(g[0])
+            continue
+        # one stream at this size: the best bitrate, named after the smallest preset box it fits in
+        keep = max(g, key=lambda v: int(v.get("video_bitrate_kbps", 0)))
+        w, h = key
+        fits = [v for v in g if int(v.get("max_width", 0)) >= w and int(v.get("max_height", 0)) >= h]
+        name = min(fits, key=lambda v: int(v.get("max_height", 0))) if fits else keep
+        if name is not keep:
+            keep["label"], keep["suffix"] = name.get("label"), name.get("suffix")
+        keep["_collapsed"] = len(g) - 1
+        out.append(keep)
+    if len(out) < len(versions) and not out[0].get("_collapsed"):
+        out[0]["_collapsed"] = len(versions) - len(out)
+    return out
+
+
 def resolve_video_streams(settings: dict, preset_name: str, overrides: dict | None,
-                          streams: list[dict] | None) -> list[dict]:
-    """Effective version dicts for a job: preset/custom base -> job defaults -> stream edits.
+                          streams: list[dict] | None, source=None) -> list[dict]:
+    """Effective version dicts for a job: preset/custom base -> job defaults -> stream edits, and
+    (with the analysed ``source``) fitted to it (see match_source).
 
     Each dict also carries "_edits" (set of edited keys) and "_stream" (index in ``streams``).
     """
@@ -124,7 +200,7 @@ def resolve_video_streams(settings: dict, preset_name: str, overrides: dict | No
         v["_edits"] = set(edits)
         v["_stream"] = n
         out.append(v)
-    return out
+    return match_source(out, source)
 
 
 DEFAULT_CONTROLLED = ("audio_channels", "volume_db", "drc")   # set by the defaults zone for every stream
@@ -210,7 +286,7 @@ def lookup_metadata(settings: dict, title: str, year, imdb=None) -> tuple[dict, 
         return md.empty_metadata(title, year), str(e)
 
 
-def analyze_file(path: str, settings: dict, title: str, year, imdb=None) -> Analysis:
+def analyze_file(path: str, settings: dict, title: str, year, imdb=None, preset_name: str | None = None) -> Analysis:
     ffmpeg = ff.find_tool("ffmpeg", settings.get("ffmpeg_path", ""))
     ffprobe = ff.find_tool("ffprobe", settings.get("ffprobe_path", ""))
     if not ffmpeg or not ffprobe:
@@ -251,7 +327,8 @@ def analyze_file(path: str, settings: dict, title: str, year, imdb=None) -> Anal
     else:
         a.meta = md.empty_metadata(title, year)
     a.meta_query = (title, year)
-    auto_download_subtitles(a, path, settings)
+    if preset_has_subtitles(settings, preset_name):     # (the Basic preset makes no subtitles)
+        auto_download_subtitles(a, path, settings)
     return a
 
 
@@ -376,7 +453,10 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
                                  + (f" · {s.a_lang}" if s.a_lang else "")))
 
     # ---- video streams
-    versions = resolve_video_streams(settings, preset_name, overrides, video_streams)
+    versions = resolve_video_streams(settings, preset_name, overrides, video_streams, a.source)
+    if any(v.get("_collapsed") for v in versions):
+        warnings.append((INFO, "Some streams would come out at the same resolution (the source is "
+                               "smaller), so each resolution is encoded once"))
     vps = []
     for v in versions:
         ed = v["_edits"]
@@ -429,6 +509,8 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
         pill(INFO, f"≈ {plan.projected_gib:.2f} GiB" if plan.projected_gib >= 1
              else f"≈ {plan.projected_gib * 1024:.0f} MiB")
         vp.detail = [r for r in plan.reasons if not r.startswith("WARNING")]
+        for note in v.get("_matched") or []:          # bitrate lowered to the source's: a note, not a warning
+            vp.detail.append(note[0].upper() + note[1:])
         for r in plan.reasons:
             if r.startswith("WARNING"):
                 warnings.append((ERROR, r.replace("WARNING: ", "")))
@@ -460,6 +542,8 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
             audio.append((INFO, f"{len(others)} other track{'s' if len(others) > 1 else ''} dropped"))
 
     # ---- subtitle streams
+    if sub_streams is None and not preset_has_subtitles(settings, preset_name):
+        sub_streams = []                    # this preset makes no subtitle tracks
     subs_out = resolve_sub_streams(a, sub_streams)
     if subs_out and not any(st.get("main") is True for st in subs_out):
         from .library import order_subtitles
@@ -516,13 +600,16 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
         if st["kind"] == "unsupported":
             warnings.append((INFO, f"Subtitle track #{st.get('index')} ({st.get('codec')}) can't be converted"))
 
-    if not subs_out and not any(st["kind"] != "unsupported" for st in a.subtitles):
+    no_subs_preset = not preset_has_subtitles(settings, preset_name)
+    if no_subs_preset:
+        warnings.append((INFO, "This preset makes no subtitle tracks (add one with + if you want it)"))
+    elif not subs_out and not any(st["kind"] != "unsupported" for st in a.subtitles):
         if a.subs_note == "no-key":
             warnings.append((INFO, "No subtitles in this file. Add an OpenSubtitles API key "
                                    "(Settings → OpenSubtitles) to download them automatically"))
         elif not a.subs_note:
             warnings.append((INFO, "No subtitles in this file"))
-    if a.subs_note and a.subs_note != "no-key":
+    if a.subs_note and a.subs_note != "no-key" and not no_subs_preset:
         bad = a.subs_note.startswith("OpenSubtitles") or "No OpenSubtitles match" in a.subs_note
         warnings.append((WARN if bad and not a.auto_subs else INFO, a.subs_note))
 

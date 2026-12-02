@@ -15,6 +15,7 @@ from . import ffmpeg_tools as ff
 from . import library as lib
 from . import metadata as md
 from .analysis import analyze_file, lookup_metadata, resolve_sub_streams, resolve_video_streams
+from .config import preset_has_subtitles
 
 
 class Job:
@@ -100,7 +101,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     a = job.analysis
     if a is None:
         rep.stage("Analyzing", 0.0)
-        a = analyze_file(str(src), settings, title, year, job.imdb_hint)
+        a = analyze_file(str(src), settings, title, year, job.imdb_hint, job.preset_name)
         job.analysis = a
     info, duration, srcinfo, has_zscale = a.info, a.duration, a.source, a.has_zscale
     rep.log(f"Runtime: {ff.format_hms(duration)} ({duration:.3f} s)")
@@ -109,6 +110,13 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         rep.log("  note: " + note)
     if getattr(a, "integrity", None) is not None and a.integrity.damaged:
         rep.log("WARNING: " + a.integrity.summary())
+    # now that the source is known: bitrates matched to it, same-resolution streams kept once
+    versions = resolve_video_streams(settings, job.preset_name, job.overrides, job.video_streams, srcinfo)
+    for v in versions:
+        for note in v.get("_matched") or []:
+            rep.log(f"{v.get('label')}: {note}")
+    if any(v.get("_collapsed") for v in versions):
+        rep.log("Streams that would come out at the same resolution are encoded once")
 
     # 2. Metadata ---------------------------------------------------------
     rep.stage("Metadata", W_PROBE / 2)
@@ -239,7 +247,10 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         rep.log(f"  {n} cues written. OCR text can contain errors, so spot-check {dst.name}.")
         return True
 
-    selected = resolve_sub_streams(a, job.sub_streams)
+    sub_streams = job.sub_streams
+    if sub_streams is None and not preset_has_subtitles(settings, job.preset_name):
+        sub_streams = []                      # e.g. the Basic preset: no subtitle tracks
+    selected = resolve_sub_streams(a, sub_streams)
     if not selected:
         rep.log("No subtitle streams selected.")
     for s in selected:

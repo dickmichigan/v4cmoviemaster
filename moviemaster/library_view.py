@@ -599,6 +599,9 @@ class LibraryPage(QWidget):
         self._up_opts: dict = {}
         self._up_stopped = False
         self._unseen: set[str] = set()              # packages uploaded while another tab was shown
+        self._speed_hist: dict[str, list] = {}      # upload speed: recent (time, progress) per package
+        self._last_speed: dict[str, float] = {}
+        self._speed_total: dict[str, int] = {}
         self._cancel = threading.Event()
         self._listing = False
         self._relist = False
@@ -1220,10 +1223,42 @@ class LibraryPage(QWidget):
             entry[1].upload_progress = p
             entry[1].refresh(self._server_state())
 
+    def _speed(self, name: str, p: float) -> float | None:
+        """Upload speed in bytes per second, from the progress of ``name`` (a fraction of its total
+        size) over the last few seconds; None until there's enough to tell."""
+        import time
+        now = time.monotonic()
+        hist = self._speed_hist.setdefault(name, [])
+        if hist and p < hist[-1][1]:                # restarted
+            hist.clear()
+        hist.append((now, p))
+        while len(hist) > 2 and now - hist[0][0] > self.SPEED_WINDOW:
+            hist.pop(0)
+        t0, p0 = hist[0]
+        if now - t0 < 0.8:
+            return self._last_speed.get(name)
+        total = self._speed_total.get(name)
+        if total is None:
+            pkg = next((x for x in self.packages if x.name == name), None)
+            total = self._speed_total[name] = sum(f.stat().st_size for f in pkg.files() if f.exists()) if pkg else 0
+        speed = (p - p0) * total / (now - t0)
+        self._last_speed[name] = speed
+        return speed
+
+    SPEED_WINDOW = 4.0               # seconds the upload speed is averaged over
+
+    def _speed_text(self, bps: float | None) -> str:
+        if bps is None or bps <= 0:
+            return ""
+        if self._settings().get("speed_in_megabytes", False):
+            return f"{bps / 1e6:.1f} MB/s"
+        return f"{bps * 8 / 1e6:.1f} Mbps"
+
     def _on_progress(self, name: str, p: float):
         entry = self._rows.get(name)
         if entry:
             row = entry[1]
+            speed = self._speed_text(self._speed(name, p))
             row.upload_progress = p
             r = self._run
             if r["total"]:
@@ -1232,7 +1267,8 @@ class LibraryPage(QWidget):
             row.bar.show()
             row.spinner.start()
             step, frac = row.bar.segment_progress()
-            row.set_state(f"{step} · {frac * 100:.0f}%" if step else f"Uploading {p * 100:.0f}%", "running")
+            text = f"{step} · {frac * 100:.0f}%" if step else f"Uploading {p * 100:.0f}%"
+            row.set_state(text + (f" · {speed}" if speed else ""), "running")
 
     def _on_uploaded(self, name: str, rec: dict):
         self.log(f"✔ {name} is live: {rec.get('manifest_url')}")

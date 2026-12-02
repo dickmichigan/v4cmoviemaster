@@ -445,6 +445,9 @@ class SettingsPage(QWidget):
         self.delete_local = QCheckBox("Delete local encoded video/subtitle files after a successful upload")
         self.delete_local.setChecked(self.s.get("delete_local_after_upload", False))
         f.addRow("", self.delete_local)
+        self.speed_mb = QCheckBox("Show upload speed in megabytes per second (MB/s) instead of megabits (Mbps)")
+        self.speed_mb.setChecked(self.s.get("speed_in_megabytes", False))
+        f.addRow("", self.speed_mb)
 
         f.addRow(_section_label("SUBTITLES"))
         self.extract_subs = QCheckBox("Extract embedded subtitles and convert them to .vtt")
@@ -997,6 +1000,7 @@ class SettingsPage(QWidget):
             "output_dir": self.output_dir.text().strip(),
             "auto_start": self.auto_start.isChecked(),
             "delete_local_after_upload": self.delete_local.isChecked(),
+            "speed_in_megabytes": self.speed_mb.isChecked(),
             "extract_subtitles": self.extract_subs.isChecked(),
             "include_sidecar_subtitles": self.sidecar_subs.isChecked(),
             "ocr_picture_subtitles": self.ocr_subs.isChecked(),

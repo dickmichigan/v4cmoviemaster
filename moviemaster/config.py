@@ -53,6 +53,15 @@ def _version(label, w, h, vk, ak, encoder="libx264"):
     }
 
 
+BASIC_PRESET = "Basic - one 1080p stream, stereo, no subtitles (x264)"
+
+
+def _basic_version():
+    v = _version("1080p", 1920, 1080, 2400, 128)
+    v["audio_channels"] = 2              # stereo
+    return v
+
+
 DEFAULT_PRESETS = [
     {"name": "1080p + 720p - x264 two-pass (CPU)",
      "versions": [_version("1080p", 1920, 1080, 3200, 192),
@@ -60,7 +69,14 @@ DEFAULT_PRESETS = [
     {"name": "1080p + 720p - NVENC two-pass (NVIDIA GPU)",
      "versions": [_version("1080p", 1920, 1080, 3200, 192, "h264_nvenc"),
                   _version("720p", 1280, 720, 1600, 128, "h264_nvenc")]},
+    # one video + stereo audio stream, no subtitle tracks (and no OpenSubtitles lookups)
+    {"name": BASIC_PRESET, "subtitles": False, "versions": [_basic_version()]},
 ]
+
+
+def preset_has_subtitles(settings: dict, name: str | None) -> bool:
+    """Does this preset make subtitle tracks? (The Basic preset doesn't.)"""
+    return get_preset(settings, name).get("subtitles", True) is not False
 
 # Bunny storage regions -> storage API hostname.
 BUNNY_REGIONS = {
@@ -82,6 +98,7 @@ DEFAULT_SETTINGS = {
     # output
     "output_dir": str(Path.home() / "Videos" / "V4CMovieMaster"),
     "delete_local_after_upload": False,
+    "speed_in_megabytes": False,       # upload speed on the Library cards: Mbps (False) or MB/s
     "auto_start": False,         # start as soon as files are dropped (off: review the preview first)
     # presets
     "active_preset": DEFAULT_PRESETS[0]["name"],
@@ -156,7 +173,7 @@ def load_settings() -> dict:
         settings[k] = DEFAULT_SETTINGS[k]
     # One-time: built-in presets now default to source-matching audio channels (was stereo).
     if not settings.get("_migrated_audio_source"):
-        builtin = {p["name"] for p in DEFAULT_PRESETS}
+        builtin = {p["name"] for p in DEFAULT_PRESETS if p["name"] != BASIC_PRESET}   # Basic is stereo
         for p in settings.get("presets") or []:
             if p.get("name") in builtin:
                 for v in p.get("versions", []):
@@ -167,6 +184,16 @@ def load_settings() -> dict:
     # Metadata comes from OMDb only (TMDb support was removed).
     for k in ("metadata_provider", "tmdb_api_key", "metadata_language"):
         settings.pop(k, None)
+    # Built-in presets added in a later version are offered once (one you then delete stays gone).
+    offered = set(settings.get("_presets_offered") or [])
+    if settings.get("presets"):
+        have = {p.get("name") for p in settings["presets"]}
+        if not offered:                       # before this was tracked: everything present counts
+            offered = set(have) | {p["name"] for p in DEFAULT_PRESETS[:2]}
+        for p in DEFAULT_PRESETS:
+            if p["name"] not in offered and p["name"] not in have:
+                settings["presets"].append(copy.deepcopy(p))
+    settings["_presets_offered"] = sorted(offered | {p["name"] for p in DEFAULT_PRESETS})
     presets = settings.get("presets") or []
     # Presets from v1 (free-form ffmpeg args) don't fit the new output rules: replace them.
     if not presets or any("video_bitrate_kbps" not in v for p in presets for v in p.get("versions", [])):
