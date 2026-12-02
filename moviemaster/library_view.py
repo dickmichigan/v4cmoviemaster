@@ -146,7 +146,7 @@ class _Row(CardRow):
 
 
 class PackageRow(_Row):
-    compress_upload = True          # the Library tab's "Shrink filename" box (set by LibraryPage)
+    compress_upload = True          # the Library tab's "Shrink Filename" box (set by LibraryPage)
     on_trash = None                 # set by LibraryPage: called with the package (Delete…)
     on_redo = None                  # set by LibraryPage: called with the package (▶ Upload)
     on_cancel = None                # set by LibraryPage: cancel this package's running upload
@@ -264,15 +264,20 @@ class ServerRow(_Row):
             pills.append(("sub", f"{vtt} sub{'s' if vtt > 1 else ''}"))
         self.set_pills(pills)
         if e.manifest_url:
-            cp = QPushButton()
+            cp = QPushButton(self)                 # bottom-right corner, large: the card's main action
             cp.setObjectName("IconBtn")
             cp.setIcon(theme.copy_icon())
-            cp.setIconSize(QSize(15, 15))
+            cp.setIconSize(QSize(self.COPY, self.COPY))
+            side = self.COPY + 6
+            cp.setStyleSheet(f"QPushButton#IconBtn {{ min-width: {side}px; max-width: {side}px; "
+                             f"min-height: {side}px; max-height: {side}px; }}")
+            cp.setFixedSize(side, side)
             cp.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             cp.setCursor(Qt.CursorShape.PointingHandCursor)
             cp.setToolTip(f"Copy the JSON link\n{e.manifest_url}")
             cp.clicked.connect(lambda _=False, b=cp: self._copy(b))
-            self.top_lay.insertWidget(2, cp)
+            self.copy_btn = cp
+            self._place_copy()
         missing = self._missing_files(e)
         if e.error:
             self.set_state("Error", "error", e.error)
@@ -288,6 +293,12 @@ class ServerRow(_Row):
                            f"{e.manifest_url}\nThis movie's package is in the local library")
         else:
             self.set_state("Live", "copy", e.manifest_url)
+
+    def set_uploading(self):
+        """This folder is being uploaded right now (its manifest comes last): not "No manifest"."""
+        self.set_state("Uploading…", "running", "This movie is being uploaded; its manifest is sent last")
+        self.spinner._fixed = None
+        self.spinner.start()
 
     def set_deleting(self):
         """Being removed from the server: red, with a throbber, until the list is checked again."""
@@ -320,6 +331,18 @@ class ServerRow(_Row):
         walk(e.manifest or {})
         return out
 
+
+    COPY = 30                       # copy icon size (px)
+
+    def _place_copy(self):
+        b = getattr(self, "copy_btn", None)
+        if b is not None:      # inside the card's own padding (right 14, bottom 16), like the trash can
+            b.move(self.width() - 14 - b.width() + 3, self.height() - 16 - b.height() + 4)
+            b.raise_()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_copy()
 
     def _copy(self, button: QPushButton):
         QGuiApplication.clipboard().setText(self.entry.manifest_url)
@@ -575,6 +598,7 @@ class LibraryPage(QWidget):
         self._up_tried: set = set()
         self._up_opts: dict = {}
         self._up_stopped = False
+        self._unseen: set[str] = set()              # packages uploaded while another tab was shown
         self._cancel = threading.Event()
         self._listing = False
         self._relist = False
@@ -638,14 +662,14 @@ class LibraryPage(QWidget):
         self.local_list.itemSelectionChanged.connect(self._update_buttons)
         self.local_list.itemDoubleClicked.connect(
             lambda it: self._row_pkg(it) is not None and _open_folder(self._row_pkg(it).folder))
-        self.local_list.reordered.connect(self._sync_local_order)
+        self.local_list.reordered.connect(self._on_local_reordered)
         self.local_list.currentRowChanged.connect(lambda _r: self._update_buttons())
         self.local_stack.addWidget(self.local_list)
         ll.addWidget(self.local_stack, 1)
         lb = QHBoxLayout()
         lb.setSpacing(6)
-        self.compress_box = QCheckBox("Shrink filename")
-        self.compress_box.setToolTip("Shrink filename: upload under vowel-less, lowercase file names, e.g. nght_f_th_lvng_dd_1968_1080p.mp4\n"
+        self.compress_box = QCheckBox("Shrink Filename")
+        self.compress_box.setToolTip("Shrink Filename: upload under vowel-less, lowercase file names, e.g. nght_f_th_lvng_dd_1968_1080p.mp4\n"
                                      "(folder, videos, subtitles and JSON alike), unless they already are. Files on this PC\n"
                                      "keep their names. Only file names change: the title in the metadata stays complete.")
         self.compress_box.setChecked(bool(self._settings().get("shrink_filename_upload", True)))
@@ -738,7 +762,12 @@ class LibraryPage(QWidget):
         self.server_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.server_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.server_list.setResizeMode(QListWidget.ResizeMode.Adjust)
-        theme.install_card_list(self.server_list)
+        # Server cards can't be dragged, so they don't need room for the drop line between them:
+        # tighter gaps, with the padding and scroll bar margins adjusted so every edge stays at 8 px
+        theme.install_card_list(self.server_list, spacing=6)
+        self.server_list.setStyleSheet(
+            "QListWidget#CardList { padding: 8px 5px 8px 5px; }"
+            "QListWidget#CardList QScrollBar:vertical { width: 14px; margin: 0 3px 0 5px; }")
         self.server_list.itemSelectionChanged.connect(self._update_buttons)
         self.server_list.itemDoubleClicked.connect(lambda it: self._open_manifest())
         self.server_stack.addWidget(self.server_list)
@@ -935,6 +964,12 @@ class LibraryPage(QWidget):
         self._line_state = state
         if self._line_item is not None:
             self.local_list.itemWidget(self._line_item).set_state(state)
+
+    def _on_local_reordered(self):
+        moved_line = self.local_list.last_moved is self._line_item
+        self._sync_local_order()
+        if moved_line and self._line_state == "done":   # the finished (green) line moved: neutral again
+            self._set_line_state("idle")
 
     def _sync_local_order(self):
         """After a drag: the list is the new order (cards and the queue line)."""
@@ -1148,8 +1183,21 @@ class LibraryPage(QWidget):
         self._refresh_rows()                    # "uploads as …" follows the box
 
     def _compress(self, p: lib.Package) -> bool:
-        """Upload this package under compressed names? (The Library tab's Shrink filename box.)"""
+        """Upload this package under compressed names? (The Library tab's Shrink Filename box.)"""
         return bool(self._settings().get("shrink_filename_upload", True))
+
+    def pulse_unseen(self):
+        """Back on the Library tab: pulse the cards uploaded while you were away (neutral)."""
+        names, self._unseen = self._unseen, set()
+        first = True
+        for name in names:
+            entry = self._rows.get(name)
+            if entry is None:
+                continue
+            if first:
+                self.local_list.scrollToItem(entry[0])
+                first = False
+            theme.pulse(entry[1], theme.NEUTRAL_PULSE)
 
     def cancel_current_upload(self):
         """A card's X: cancel the upload that's running and move on to the next in the queue
@@ -1188,6 +1236,8 @@ class LibraryPage(QWidget):
 
     def _on_uploaded(self, name: str, rec: dict):
         self.log(f"✔ {name} is live: {rec.get('manifest_url')}")
+        if not self.isVisible():                    # finished while you were on another tab
+            self._unseen.add(name)
         self._run_step()
         self._upload_queue = [p for p in self._upload_queue if p.name != name]
         self._set_progress(name, None)
@@ -1294,6 +1344,7 @@ class LibraryPage(QWidget):
                 item.setSelected(True)
         self.server_list._sync_cards()
         self._mark_deleting()                       # still being removed: keep them red
+        self._mark_uploading()
         self.server_list.verticalScrollBar().setValue(keep)
         n = len(self.server)
         total = sum(e.size_bytes for e in self.server)
@@ -1476,6 +1527,15 @@ class LibraryPage(QWidget):
                                   "automatically.")
             self.sig.removed.emit(done, errors)
         threading.Thread(target=work, daemon=True, name="server-remove").start()
+
+    def _mark_uploading(self):
+        busy = {(p.data.get("upload_attempt") or {}).get("remote_folder") for p in self.packages
+                if p.name == PackageRow.uploading_name}
+        busy.discard(None)
+        for i in range(self.server_list.count()):
+            row = self.server_list.itemWidget(self.server_list.item(i))
+            if isinstance(row, ServerRow) and row.entry.remote in busy and not row.entry.manifest:
+                row.set_uploading()
 
     def _mark_deleting(self):
         for i in range(self.server_list.count()):

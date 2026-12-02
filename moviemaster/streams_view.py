@@ -204,14 +204,14 @@ def stream_card(title: str, right: str, pills: list[an.PillSpec], grey: bool, ed
         rs.setEnabled(has_edits)
         rs.setToolTip("Reset this stream to the current defaults (undo every edit on it)" if has_edits
                       else "No edits on this stream")
-        rs.clicked.connect(on_reset)
+        rs.clicked.connect(lambda _checked=False: on_reset())    # (clicked passes a bool)
         head.addWidget(rs)
     if on_remove and editable:
         x = QPushButton("×")
         x.setObjectName("Remove")
         x.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         x.setToolTip("Remove this stream from the output")
-        x.clicked.connect(on_remove)
+        x.clicked.connect(lambda _checked=False: on_remove())    # (clicked passes a bool)
         head.addWidget(x)
     cl.addLayout(head)
     row = PillRow()

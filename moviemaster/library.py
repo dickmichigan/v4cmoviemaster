@@ -74,7 +74,7 @@ def snake_case(name: str) -> str:
 #   videos  {title} {year}{copy}_{suffix}   Uncle Buck 1989_1080p.mp4
 #   subs    {title} {year}{copy}_{lang}     Uncle Buck 1989_eng.vtt
 #   json    {title} {year}{copy}.json       Uncle Buck 1989.json
-# "Compressed" (Shrink filename) names drop the vowels from the title part (the year and copy
+# "Compressed" (Shrink Filename) names drop the vowels from the title part (the year and copy
 # number stay) and are all lowercase with underscores (names["style"] == SNAKE):
 #   Night of the Living Dead 1968_1080p.mp4  ->  nght_f_th_lvng_dd_1968_1080p.mp4,  nght-f-th-lvng-dd-1968/
 # Packages shrunk by older versions ("Nght f th Lvng Dd 1968_1080p.mp4") have no style and keep
@@ -347,29 +347,43 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
     total = sum(f.stat().st_size for f in files) or 1
     done = 0
     urls = {}
+    # Before anything is sent: note which folder and files this upload is about to create, so a
+    # cancelled, failed or interrupted upload can be cleaned up (and deleted later) as the app's own.
+    pkg.data["upload_attempt"] = {"remote_folder": remote, "files": [rename(f.name) for f in files] + [mname],
+                                  "replacing": bool(replacing), "started_at": _now()}
+    pkg.save()
     log(f"Uploading {pkg.display} → {remote}/")
-    for f in files:
-        if cancel.is_set():
-            raise ff.Cancelled()
-        size = f.stat().st_size
-        start = done
+    current = None
+    try:
+        for f in files:
+            if cancel.is_set():
+                raise ff.Cancelled()
+            size = f.stat().st_size
+            start = done
 
-        def prog(p, start=start, size=size):
-            on_progress(0.98 * (start + p * size) / total)
+            def prog(p, start=start, size=size):
+                on_progress(0.98 * (start + p * size) / total)
 
-        rname = rename(f.name)
-        urls[rname] = bunny.upload_file(str(f), f"{remote}/{rname}", prog, cancel,
-                                        MIME.get(f.suffix.lower(), "application/octet-stream"))
-        done += size
-        log(f"  {rname} ({size / 2**20:.1f} MiB) → {urls[rname]}")
+            rname = current = rename(f.name)
+            urls[rname] = bunny.upload_file(str(f), f"{remote}/{rname}", prog, cancel,
+                                            MIME.get(f.suffix.lower(), "application/octet-stream"))
+            done += size
+            log(f"  {rname} ({size / 2**20:.1f} MiB) → {urls[rname]}")
 
-    values = manifest_values(pkg, bunny, remote, mname, settings.get("preferred_audio_language") or "eng",
-                             rename, names.get("slug") if renamed else None)
-    manifest = render_manifest(load_template_text(), values)
-    mpath = pkg.folder / mname
-    mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-    bunny.upload_file(str(mpath), f"{remote}/{mname}", None, cancel, "application/json")
-    log(f"  manifest → {values['manifest_url']}")
+        values = manifest_values(pkg, bunny, remote, mname, settings.get("preferred_audio_language") or "eng",
+                                 rename, names.get("slug") if renamed else None)
+        manifest = render_manifest(load_template_text(), values)
+        mpath = pkg.folder / mname
+        mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+        current = mname
+        bunny.upload_file(str(mpath), f"{remote}/{mname}", None, cancel, "application/json")
+        log(f"  manifest → {values['manifest_url']}")
+    except BaseException:
+        if not replacing:            # a new folder: take back what this attempt put there
+            _undo_partial_upload(bunny, settings, remote, list(urls) + ([current] if current else []), log)
+            pkg.data.pop("upload_attempt", None)
+            pkg.save()
+        raise
     if replacing:      # files with the same names were already on the CDN: drop the cached old ones
         if bunny.can_purge:
             try:                                  # exactly the files just replaced, nothing else
@@ -383,6 +397,7 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
                 "(add the account API key in Settings → Bunny.net to clear it automatically)")
     on_progress(1.0)
 
+    pkg.data.pop("upload_attempt", None)
     pkg.data["upload"] = {
         "uploaded_at": _now(), "remote_folder": remote, "manifest_url": values["manifest_url"],
         "manifest_file": mname, "urls": urls, "cdn_hostname": settings.get("bunny_cdn_hostname", ""),
@@ -397,6 +412,25 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
         log("  deleted the local video/subtitle files (package.json and manifest kept)")
     pkg.save()
     return pkg.data["upload"]
+
+
+def _undo_partial_upload(bunny, settings: dict, remote: str, names: list[str], log) -> None:
+    """A cancelled / failed upload into a new folder: delete the files it sent (only those, through
+    the guarded delete) and the folder if that leaves it empty, so no half movie stays behind."""
+    base = (settings.get("bunny_base_path") or "").strip("/")
+    gone = 0
+    for n in dict.fromkeys(names):
+        try:
+            bunny.delete_movie_file(f"{remote}/{n}", base)
+            gone += 1
+        except Exception as e:
+            log(f"  couldn't remove the partial upload's {n}: {e}")
+    try:
+        bunny.delete_empty_folder(remote, base)
+    except Exception:
+        pass
+    if gone:
+        log(f"  removed the {gone} file(s) the unfinished upload had sent")
 
 
 def preview_manifest(settings: dict, template_text: str) -> tuple[dict, str]:
@@ -515,6 +549,20 @@ def removal_plan(entry: ServerEntry, settings: dict, local: list[Package] | None
                 owned.add(up["manifest_file"])
             reasons.append("uploaded from this PC")
 
+    # 1b. an unfinished upload from this PC into exactly this folder (cancelled, failed, app closed)
+    for p in local or []:
+        att = p.data.get("upload_attempt") or {}
+        if att.get("remote_folder") == entry.remote:
+            owned |= set(att.get("files") or [])
+            reasons.append("an unfinished upload from this PC")
+
+    # 1c. no record (e.g. left by an older version): the files are exactly what uploading a movie in
+    # this PC's library to this folder would have created (same folder, same file names)
+    lib_owned: set[str] = set()
+    if not owned and not entry.manifest:
+        lib_owned = _library_match(entry, settings, local or [], present, reasons)
+        owned |= lib_owned
+
     # 2. the folder's manifest, if it's verifiably the app's
     mname = entry.manifest_url.rsplit("/", 1)[-1] if entry.manifest_url else ""
     mname = unquote(mname)
@@ -552,14 +600,41 @@ def removal_plan(entry: ServerEntry, settings: dict, local: list[Package] | None
     allowed = (".mp4", ".vtt")
     for n in present:
         low = n.lower()
-        if n in owned and (low.endswith(allowed) or (low.endswith(".json") and n in {mname} |
-                                                     {(p.upload or {}).get("manifest_file") for p in local or []})):
+        own_json = {mname} | {(p.upload or {}).get("manifest_file") for p in local or []} | \
+            {f for p in local or [] for f in ((p.data.get("upload_attempt") or {}).get("files") or [])
+             if f.lower().endswith(".json")} | {n for n in lib_owned if n.lower().endswith(".json")}
+        if n in owned and (low.endswith(allowed) or (low.endswith(".json") and n in own_json)):
             plan.delete.append(n)
         else:
             plan.keep.append(n)
     plan.why = " and ".join(dict.fromkeys(reasons)) if plan.delete else \
         "no files uploaded by V4C Movie Master were found in it"
     return plan
+
+
+def _library_match(entry: ServerEntry, settings: dict, local: list[Package], present: list[str],
+                   reasons: list[str]) -> set[str]:
+    """Files in ``entry``'s folder named exactly as uploading one of ``local``'s movies there would
+    name them (with or without shrunk names, any copy number)."""
+    tpl = settings.get("folder_template") or "{slug}"
+    for p in local:
+        for compress in (False, True):
+            for copy in (0, 2, 3, 4, 5):
+                try:
+                    names = upload_names(p, compress, copy)
+                except Exception:
+                    continue
+                if (fmt_names(tpl, names) or p.name) != entry.folder:
+                    continue
+                stem = base_name(names)
+                mine = {n for n in present if n.startswith(stem + "_") and n.lower().endswith((".mp4", ".vtt"))}
+                mname = manifest_name(settings, p, names)
+                if mname in present:
+                    mine.add(mname)
+                if mine:
+                    reasons.append(f"its files match {p.display} in this PC's library")
+                    return mine
+    return set()
 
 
 MANIFEST_TITLE_KEYS = ("title", "display_title", "name")     # where a manifest's title may be

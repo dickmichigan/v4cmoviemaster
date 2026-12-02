@@ -264,6 +264,8 @@ class PreviewPanel(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        hbar = scroll.horizontalScrollBar()           # never scrolled sideways (content always fits)
+        hbar.valueChanged.connect(lambda v, b=hbar: v and b.setValue(0))
         body = QWidget()
         self.body = QVBoxLayout(body)
         self.body.setContentsMargins(8, 8, 8, 8)        # with the box's 2 px padding: 10 px all round
@@ -572,9 +574,24 @@ class PreviewPanel(QWidget):
                 return
             self.dim.hold(3000)            # bright while the warning pulses, then fade back if idle
             self.fade.suppress(3000)       # nothing drawn over it while it pulses
-            self.scroll.ensureWidgetVisible(card, 0, self.fade.height() + 8)   # and clear of the fade after
+            self.scroll_into_view(card)
             theme.pulse(card, theme.PILLS["error"][1] if self._warn_elevated else (240, 140, 60))
         QTimer.singleShot(60, go)       # after the preview has been rebuilt and laid out
+
+    def scroll_into_view(self, w: QWidget):
+        """Scroll the preview (vertically only) so ``w`` is fully visible and clear of the bottom fade.
+        (QScrollArea.ensureWidgetVisible may also scroll sideways when the layout hasn't settled,
+        e.g. right after switching tabs, which cut the content off on the left.)"""
+        self.body.activate() if hasattr(self.body, "activate") else None
+        bar = self.scroll.verticalScrollBar()
+        top = w.mapTo(self.scroll.widget(), w.rect().topLeft()).y()
+        view_h = self.scroll.viewport().height()
+        margin = self.fade.height() + 8
+        if top - 8 < bar.value():
+            bar.setValue(max(bar.minimum(), top - 8))
+        elif top + w.height() + margin > bar.value() + view_h:
+            bar.setValue(min(bar.maximum(), top + w.height() + margin - view_h))
+        self.scroll.horizontalScrollBar().setValue(0)
 
     def _card(self, title: str, right: str = "", grey: bool = False, add: bool = True):
         """A self-contained card with its title inside. Grey (neutral) and brown cards alternate
@@ -684,6 +701,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self._keys_checking: set[str] = set()
+        self._unseen_done: set[int] = set()       # movies that finished while another tab was shown
         self._tool_states: dict[str, str] = {}
         self._bunny_shield = False
         self._admin_checked.connect(self._update_tool_pills)
@@ -837,7 +855,7 @@ class MainWindow(QMainWindow):
         theme.install_card_list(self.list)
         self.list.currentRowChanged.connect(self._selection_changed)
         self.list.itemDoubleClicked.connect(self._open_item)
-        self.list.reordered.connect(self._sync_order)
+        self.list.reordered.connect(self._on_reordered)
         self.list.itemSelectionChanged.connect(
             lambda: self.del_sel_btn.setVisible(len(self._selected_jobs()) > 1))
         self._line_item = None                    # the queue line's row (created with the first movie)
@@ -851,8 +869,8 @@ class MainWindow(QMainWindow):
 
         qb = QHBoxLayout()
         qb.setSpacing(6)
-        self.compress_box = QCheckBox("Shrink filename")
-        self.compress_box.setToolTip("Shrink filename: save encoded files under vowel-less file names, e.g.\n"
+        self.compress_box = QCheckBox("Shrink Filename")
+        self.compress_box.setToolTip("Shrink Filename: save encoded files under vowel-less file names, e.g.\n"
                                      "nght_f_th_lvng_dd_1968_1080p.mp4: lowercase, underscores for spaces\n"
                                      "(folder, videos, subtitles and JSON alike).\n"
                                      "Only the file names change: the title in the metadata and manifest stays complete.")
@@ -955,6 +973,7 @@ class MainWindow(QMainWindow):
             self._clear_badges(i, only_finished=True)
         if i == 1 and self.settings.get("library_auto_refresh", True):
             self.library.auto_refresh()
+        self._pulse_unseen(i)
 
     # ------------------------------------------------------------------ tab badges
     def _badge_busy(self, i: int, remaining: int, progress: float):
@@ -1116,7 +1135,7 @@ class MainWindow(QMainWindow):
                 self.overlay.hide()
                 paths = video_paths(md.urls())
                 if paths:
-                    self.add_files(paths)
+                    self.add_files(paths, pulse=True)
             else:
                 self._overlay_timer.stop()
                 if not self.overlay.isVisible():
@@ -1355,7 +1374,8 @@ class MainWindow(QMainWindow):
         if paths:
             self.add_files(paths)
 
-    def add_files(self, paths: list[str]):
+    def add_files(self, paths: list[str], pulse: bool = False):
+        """Queue ``paths``. ``pulse``: draw attention to the new cards (files dropped on the window)."""
         self.show_page(0)
         existing = {j.path for j in self.jobs if j.state not in (DONE, FAILED, CANCELLED)}
         added = []
@@ -1386,6 +1406,8 @@ class MainWindow(QMainWindow):
             self._analyze(job)
         if added:
             self.log_app(f"Added {len(added)} file(s).")
+            if pulse:
+                QTimer.singleShot(60, lambda a=list(added): self._pulse_jobs(a, scroll=True))
             if self.list.currentRow() < 0 or len(added) == len(self.jobs):
                 self.list.setCurrentRow(self._row_of(added[0]))
         self._update_counts()
@@ -1528,6 +1550,12 @@ class MainWindow(QMainWindow):
     def _current_job(self) -> Job | None:
         return self._job_of(self.list.currentItem())
 
+    def _on_reordered(self):
+        self._sync_order()
+        # the finished (green) line moved somewhere else: it's an ordinary queue line again
+        if self.list.last_moved is self._line_item and self._line is not None and self._line.state == "done":
+            self._line.set_state("idle")
+
     def _sync_order(self):
         """The list (after a drag, add or remove) is the truth: rebuild the queue order and the
         line's position from it."""
@@ -1594,6 +1622,9 @@ class MainWindow(QMainWindow):
         if self.thread is not None or not any(j.state in (READY, ANALYZING) for j in self.jobs):
             return
         self._place_line(None)
+        for j in [j for j in self.jobs if j.state == DONE]:   # finished movies stay below the line
+            self.list.move_row(self._row_of(j), self.list.count())
+        self._sync_order()
         with self._lock:
             self._anchor, self._anchor_pos = None, 0
         self._check_duplicates([j for j in self.jobs if j.state == READY])
@@ -1652,7 +1683,47 @@ class MainWindow(QMainWindow):
                           f"Upload it from the Library tab.")
         self.library.reload_local()
         self._refresh_job(job)
+        if self.pages.currentIndex() != 0:          # finished while you were on another tab
+            self._unseen_done.add(id(job))
+        self._retire(job)
         self._update_encode_badge()
+
+    def _pulse_unseen(self, i: int):
+        """Back on a tab: pulse the cards that finished while you were away from it."""
+        if i == 0:
+            seen = [j for j in self.jobs if id(j) in self._unseen_done]
+            self._unseen_done.clear()
+            if seen:
+                QTimer.singleShot(120, lambda s=seen: self._pulse_jobs(s, scroll=True))
+        elif i == 1:
+            QTimer.singleShot(120, self.library.pulse_unseen)
+
+    def _pulse_jobs(self, jobs: list, scroll: bool = False):
+        """Pulse these movies' queue cards (neutral), scrolling the first into view."""
+        first = True
+        for j in jobs:
+            entry = self._items.get(id(j))
+            if entry is None:
+                continue
+            if scroll and first:
+                self.list.scrollToItem(entry[0])
+                first = False
+            theme.pulse(entry[1], theme.NEUTRAL_PULSE)
+
+    def _retire(self, job: Job):
+        """A finished movie goes to the bottom of the queue, below the queue line, out of the way of
+        what's still to encode. The running queue carries on from the slot it left."""
+        with self._lock:
+            if job not in self.jobs:
+                return
+            idx = self.jobs.index(job)
+            if self._anchor is job:              # the queue continues at that slot, now the next movie
+                self._anchor, self._anchor_pos = None, idx
+        src = self._row_of(job)
+        if src < 0 or src == self.list.count() - 1:
+            return
+        self.list.move_row(src, self.list.count())
+        self._sync_order()
 
     def _on_failed(self, job: Job, err: str):
         job.state = CANCELLED if err == "Cancelled" else FAILED

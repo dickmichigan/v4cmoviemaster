@@ -142,7 +142,7 @@ your Bunny.net storage zone. Select a movie and press **▶ Upload**, or **☰ U
 movie that isn't uploaded yet; the same kind of queue line as on the Encode tab marks where it stops.
 When a movie is live, its card turns green, and the copy icon on the server card copies its JSON
 link. Folders that already exist on the server get the same Cancel / Overwrite / Make a copy
-question. With **Shrink filename** ticked (on by default) movies are uploaded under vowel-less
+question. With **Shrink Filename** ticked (on by default) movies are uploaded under vowel-less
 file names, unless they already have them; nothing on your PC is renamed.
 
 <p align="center">
@@ -420,10 +420,10 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   also be saved as, gets a question: **Cancel** (leave it out; its card's circling arrows put it back),
   **Overwrite**, or **Make a copy**, which saves it as `Title Year (2)` in `title-year-2/`. Tick
   *Do the same for the other duplicates* to answer once for the whole batch.
-* **Slow Encoding (Higher Quality)** (a tick box next to *Shrink filename*, Encode tab only, on by
+* **Slow Encoding (Higher Quality)** (a tick box next to *Shrink Filename*, Encode tab only, on by
   default) uses x264's *slower* preset: a better picture at the same file size, for about twice the
   encode time. Untick it for *medium*. It applies to each movie as it starts encoding.
-* **Shrink filename** (a tick box next to the queue buttons, on by default) saves new encodes under
+* **Shrink Filename** (a tick box next to the queue buttons, on by default) saves new encodes under
   vowel-less file names: the vowels (accented ones too) are removed from the title part, the year
   and any copy number stay, and everything is lowercase with underscores instead of spaces, e.g.
   `nght-f-th-lvng-dd-1968/` holding `nght_f_th_lvng_dd_1968_1080p.mp4`,
@@ -472,7 +472,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   (including your own earlier upload of it), you're asked: **Cancel** (leave it out),
   **Overwrite**, or **Make a copy**, which uploads it as `title-year-2/` with `Title Year (2)`
   file names.
-* **Shrink filename** (a tick box in the Library, on by default) uploads movies under vowel-less file
+* **Shrink Filename** (a tick box in the Library, on by default) uploads movies under vowel-less file
   names, unless their files already have them. Only the uploaded file names change: the files on
   this PC keep theirs, the manifest's links point at the shrunk names, and its title stays complete.
   A card shows *uploads as …* while that applies.
@@ -587,7 +587,7 @@ contain `{{token}}` placeholders:
 
 File names are fixed and share one base name: `Title Year_1080p.mp4`, `Title Year_eng.vtt` (forced/SDH
 tracks get `_forced` / `_sdh`) and `Title Year.json`. A second copy of a movie gets `Title Year (2)` and
-`title-year-2`, and file names can be shrunk (see *Shrink filename* above). A missing year is tidied up, e.g.
+`title-year-2`, and file names can be shrunk (see *Shrink Filename* above). A missing year is tidied up, e.g.
 `Uncle Buck_1080p.mp4`. Each movie's folder is named after its slug, e.g. `uncle-buck-1989`. None of these names are settings.
 
 ## Notes and limitations

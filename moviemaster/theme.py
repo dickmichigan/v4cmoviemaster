@@ -92,7 +92,7 @@ BUTTON = BUTTON_HOVER = BUTTON_PRESSED = BUTTON_BORDER = BUTTON_BORDER_HOVER = "
 DONE = FAILED = DANGER_TEXT = GREEN = RED = BADGE_TODO = RUNNING = RUNNING_HI = RUNNING_DIM = ""
 RUNNING_CARD = ("", "", "", "")
 RUNNING_RGB = (0, 0, 0)
-LIST_CARD = LIST_CARD_HI = LIST_BORDER = LIST_BORDER_HI = ""
+LIST_CARD = LIST_CARD_HI = LIST_BORDER = LIST_BORDER_HI = LIST_CARD_SEL = LIST_BORDER_SEL = ""
 GREEN_TINT = ACCENT_RGB = (0, 0, 0)
 DONE_CARD = FAILED_CARD = ("", "", "", "")
 
@@ -123,6 +123,9 @@ def set_palette(pal: dict | None = None) -> dict:
     # List rows (queue, Library) in a neutral state are plain grey, so colour only ever means
     # something: selected (accent), finished (green), failed (red). Same brightness as the cards.
     g["LIST_CARD"], g["LIST_CARD_HI"] = grey(p["card"]), grey(p["card_hi"])
+    # a selected (neutral) card: a lighter grey with a light grey outline, no theme colour
+    g["LIST_CARD_SEL"] = grey(mix(p["card_hi"], p["text"], 0.07))
+    g["LIST_BORDER_SEL"] = grey(mix(p["card_border_hi"], p["text"], 0.45))
     g["LIST_BORDER"], g["LIST_BORDER_HI"] = grey(p["card_border"]), grey(p["card_border_hi"])
     PILLS["accent"] = (mix(p["accent_hi"], p["text"], 0.15), _rgb(p["accent"]))
     PILLS["neutral"] = (mix(p["text"], p["muted"], 0.4), _rgb(mix(p["text"], p["muted"], 0.55)))
@@ -241,7 +244,7 @@ QPushButton#Danger:disabled {{ color: {FAINT}; }}
 QPushButton#Nav {{ background: transparent; border: 1px solid transparent; color: {MUTED};
                    padding: 6px 16px; font-weight: 600; border-radius: {RADIUS}px; }}
 QPushButton#Nav:hover {{ color: {TEXT}; background: {INPUT}; }}
-QPushButton#Nav:checked {{ color: {ACCENT_HI}; background: {CARD}; border-color: {TAB_BORDER}; }}
+QPushButton#Nav:checked {{ color: {TEXT}; background: {CARD}; border-color: {TAB_BORDER}; }}
 QPushButton#AddCard {{ background: transparent; border: 2px dashed {BORDER_HI}; border-radius: {RADIUS_CARD}px;
                        color: {MUTED}; font-weight: 600; text-align: center; }}
 QPushButton#AddCard:hover {{ border-color: {ACCENT}; color: {ACCENT_HI}; background: rgba({ar},{ag},{ab},0.06); }}
@@ -333,13 +336,13 @@ QTabWidget#Cards > QStackedWidget, QTabWidget#Cards > QStackedWidget > QWidget {
 QTabBar {{ qproperty-drawBase: 0; background: transparent; }}
 QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 6px 16px; margin: 6px 2px 6px 0;
                border: 1px solid transparent; border-radius: {RADIUS}px; }}
-QTabBar::tab:selected {{ color: {ACCENT_HI}; background: {CARD}; border-color: {TAB_BORDER}; }}
+QTabBar::tab:selected {{ color: {TEXT}; background: {CARD}; border-color: {TAB_BORDER}; }}
 QTabBar::tab:hover:!selected {{ color: {TEXT}; background: {INPUT}; }}
 /* Settings: section buttons in two groups (left / right), drawn like the tabs above. */
 QPushButton#SectionTab {{ background: transparent; color: {MUTED}; padding: 6px 16px; margin: 6px 2px 6px 0;
                           border: 1px solid {BORDER_HI}; border-radius: {RADIUS}px; font-weight: 400; }}
 QPushButton#SectionTab:hover:!checked {{ color: {TEXT}; background: {INPUT}; }}
-QPushButton#SectionTab:checked {{ color: {ACCENT_HI}; background: {CARD}; border-color: {TAB_BORDER}; }}
+QPushButton#SectionTab:checked {{ color: {TEXT}; background: {CARD}; border-color: {TAB_BORDER}; }}
 {SECTION_STATES}QGroupBox {{ border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CARD}px; margin-top: 16px; padding-top: 8px; background: {CARD}; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {MUTED}; }}
 QSplitter::handle {{ background: transparent; }}
@@ -473,6 +476,9 @@ class _InputPolisher(QObject):
         et = ev.type()
         if et not in _POLISHER_EVENTS:            # fast exit: this filter sees every event in the app
             return False
+        if et == QEvent.Type.Show and ReorderList.active_drag is not None and isinstance(obj, QWidget) \
+                and obj.isWindow() and (obj.isModal() or obj.inherits("QDialog")):
+            ReorderList.cancel_active_drag()       # a popup mid-drag: don't leave the mouse stuck
         if et in (QEvent.Type.Show, QEvent.Type.Resize) and isinstance(obj, QWidget) and obj.isWindow() \
                 and obj.windowType() in (Qt.WindowType.Popup, Qt.WindowType.ToolTip):
             # Menus, drop-downs, pill editors and tooltips are separate windows: their rounded QSS
@@ -965,8 +971,8 @@ class CardRow(QWidget):
             bg = sel if self.selected else (hover if self._hover else base)
             edge = RED if self.failed else GREEN if self.done else RUNNING
             border, bw = (edge, 2) if self.selected else (line, 1)
-        elif self.selected:
-            bg, border, bw = SELECT, SELECT_BORDER, 2
+        elif self.selected:                       # neutral, whatever the theme's accent
+            bg, border, bw = LIST_CARD_SEL, LIST_BORDER_SEL, 2
         else:
             bg, border, bw = (LIST_CARD_HI, LIST_BORDER_HI, 1) if self._hover else (LIST_CARD, LIST_BORDER, 1)
         p.setPen(QPen(QColor(border), bw))
@@ -1111,9 +1117,17 @@ class _PulsePainter(QObject):
         try:
             self.w.removeEventFilter(self)
             self.w.update()
+            if getattr(self.w, "_pulse_painter", None) is self:
+                self.w._pulse_painter = None      # finished: a later pulse starts afresh
         except RuntimeError:
             pass
-        self.deleteLater()
+        try:
+            self.deleteLater()
+        except RuntimeError:                      # already gone
+            pass
+
+
+NEUTRAL_PULSE = (226, 226, 220)      # an attention pulse that isn't a warning: neutral off-white
 
 
 def pulse(widget: QWidget, rgb=(240, 140, 60), times: int = 3, ms: int = 520):
@@ -1123,10 +1137,16 @@ def pulse(widget: QWidget, rgb=(240, 140, 60), times: int = 3, ms: int = 520):
     import math
     old = getattr(widget, "_pulse_anim", None)
     if old is not None:
-        old.stop()
+        try:
+            old.stop()
+        except RuntimeError:
+            pass
         old_painter = getattr(widget, "_pulse_painter", None)
         if old_painter is not None:
-            old_painter.done()
+            try:
+                old_painter.done()
+            except RuntimeError:
+                pass
     painter = _PulsePainter(widget, rgb)
     anim = QVariantAnimation(widget)
     anim.setStartValue(0.0)
@@ -1371,11 +1391,13 @@ def RedoButton(tooltip: str, parent: QWidget | None = None) -> CardIconButton:
     return CardIconButton("redo", tooltip, parent)
 
 
-def copy_icon(color: str = MUTED):
-    """Two overlapping rounded sheets: the usual "copy" symbol (drawn, so no icon files are needed)."""
+def copy_icon(color: str = MUTED, scale: int = 2):
+    """Two overlapping rounded sheets: the usual "copy" symbol (drawn, so no icon files are needed).
+    Drawn at ``scale``x so it stays sharp when shown large or on high-DPI screens."""
     from PySide6.QtGui import QIcon, QPixmap
-    px = QPixmap(30, 30)
+    px = QPixmap(30 * scale, 30 * scale)
     px.fill(Qt.GlobalColor.transparent)
+    px.setDevicePixelRatio(scale)
     p = QPainter(px)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     pen = QPen(QColor(color), 2.6)
@@ -1954,6 +1976,37 @@ class QueueLine(QWidget):
 LINE_KEY = "__queue_line__"
 
 
+DROP_LINE = "#ececea"         # the drag-and-drop placement line: neutral off-white in every theme
+
+
+class _DropLine(QWidget):
+    """The drop line, on a transparent layer over the list's cards (cards are child widgets drawn
+    above the list's own painting, so a line painted by the list hid under a card flush at the top)."""
+
+    def __init__(self, lst):
+        super().__init__(lst.viewport())
+        self.lst = lst
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.hide()
+
+    def paintEvent(self, _e):
+        y = self.lst._drop_y()
+        if y is None:
+            return
+        w = self.width()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        col = QColor(DROP_LINE)
+        glow = QColor(col)
+        glow.setAlphaF(0.22)
+        p.setPen(QPen(glow, 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(10, y), QPointF(w - 10, y))
+        p.setPen(QPen(col, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(10, y), QPointF(w - 10, y))
+        p.end()
+
+
 class ReorderList(QListWidget):
     """A card list whose rows (cards and the queue line) can be dragged into a new order. Rows are
     moved through the model, so each row keeps its card widget. ``reordered`` fires after a move.
@@ -1962,6 +2015,7 @@ class ReorderList(QListWidget):
     it will land (in the gap between two cards)."""
     reordered = Signal()
     PREVIEW_OPACITY = 0.45
+    active_drag = None        # the list a card is being dragged in right now (see cancel_active_drag)
     SCROLL_ZONE = 56          # px from the top / bottom edge where dragging starts to scroll
     SCROLL_MAX = 22           # px per frame right at the edge (eases in further away)
 
@@ -1975,6 +2029,8 @@ class ReorderList(QListWidget):
         self.setAcceptDrops(True)
         self.setAutoScroll(False)                  # Qt's own steps in jumps: ours glides (see _scroll_tick)
         self._drop_dest = None                     # row the dragged card would land before
+        self.last_moved = None                     # the row moved by the last drag
+        self._drop_overlay = _DropLine(self)       # draws the line above the card widgets
         self._drag_pos = None                      # last drag position (viewport coordinates)
         self._scroll_timer = QTimer(self)
         self._scroll_timer.setInterval(16)         # ~60 fps
@@ -2009,12 +2065,37 @@ class ReorderList(QListWidget):
         hot.setY(max(0, min(hot.y(), rect.height() - 1)))
         drag.setHotSpot(hot)
         self._drag_src = rows[0]
+        ReorderList.active_drag = self
         try:
             drag.exec(Qt.DropAction.MoveAction)
         finally:
+            ReorderList.active_drag = None
             self._drag_src = None
             self._stop_scroll()
             self._set_drop(None)
+
+    @classmethod
+    def cancel_active_drag(cls) -> bool:
+        """A dialog is opening while a card is being dragged: drop the drag (preview, line, mouse
+        grab) so the dialog gets a normal mouse. Returns True if there was one."""
+        lst = cls.active_drag
+        if lst is None:
+            return False
+        from PySide6.QtGui import QDrag
+        try:
+            QDrag.cancel()
+        except Exception:
+            pass
+        try:
+            lst._stop_scroll()
+            lst._set_drop(None)
+        except RuntimeError:
+            pass
+        grabber = QWidget.mouseGrabber()
+        if grabber is not None:
+            grabber.releaseMouse()
+        cls.active_drag = None
+        return True
 
     # ---------------------------------------------------------------- auto-scroll
     def _scroll_speed(self, y: float) -> float:
@@ -2043,6 +2124,7 @@ class ReorderList(QListWidget):
         if step:
             bar.setValue(bar.value() + step)
             self._update_drop(self._drag_pos)      # the cards moved under the mouse
+            self._drop_overlay.update()
 
     def _stop_scroll(self):
         self._scroll_timer.stop()
@@ -2073,7 +2155,14 @@ class ReorderList(QListWidget):
     def _set_drop(self, dest):
         if dest != self._drop_dest:
             self._drop_dest = dest
-            self.viewport().update()
+            ov = self._drop_overlay
+            if dest is None:
+                ov.hide()
+            else:
+                ov.setGeometry(self.viewport().rect())
+                ov.show()
+                ov.raise_()                      # above the cards (they're child widgets on top)
+                ov.update()
 
     def dragMoveEvent(self, e):
         super().dragMoveEvent(e)
@@ -2099,11 +2188,11 @@ class ReorderList(QListWidget):
         self._set_drop(None)
         super().dragLeaveEvent(e)
 
-    def paintEvent(self, e):
-        super().paintEvent(e)
+    def _drop_y(self):
+        """Where the drop line goes for the current gap (viewport y), or None."""
         dest = self._drop_dest
         if dest is None or not self.count():
-            return
+            return None
         if dest < self.count():
             below = self.visualRect(self.model().index(dest, 0))
             if dest > 0:
@@ -2114,18 +2203,7 @@ class ReorderList(QListWidget):
         else:
             above = self.visualRect(self.model().index(self.count() - 1, 0))
             y = above.bottom() + 1 + max(2, self.spacing() / 2)
-        y = max(2.0, min(y, self.viewport().height() - 2.0))   # cards can sit flush with the edges
-        w = self.viewport().width()
-        p = QPainter(self.viewport())
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        col = QColor(ACCENT_HI)
-        glow = QColor(col)
-        glow.setAlphaF(0.28)
-        p.setPen(QPen(glow, 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(10, y), QPointF(w - 10, y))
-        p.setPen(QPen(col, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(10, y), QPointF(w - 10, y))
-        p.end()
+        return max(2.0, min(y, self.viewport().height() - 2.0))   # cards can sit flush with the edges
 
     def dropEvent(self, e):
         self._stop_scroll()
@@ -2141,6 +2219,7 @@ class ReorderList(QListWidget):
         from PySide6.QtCore import QModelIndex
         src = rows[0]
         if len(rows) == 1 and dest not in (src, src + 1):
+            self.last_moved = self.item(src)          # which row was dragged (e.g. the queue line)
             self.model().moveRows(QModelIndex(), src, 1, QModelIndex(), dest)
             self.reordered.emit()
         e.setDropAction(Qt.DropAction.IgnoreAction)   # the move is done: don't let Qt remove the row
