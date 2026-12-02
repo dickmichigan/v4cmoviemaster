@@ -823,6 +823,14 @@ class MainWindow(QMainWindow):
         self.compress_box.setChecked(bool(self.settings.get("shrink_filename_encode", True)))
         self.compress_box.toggled.connect(self._compress_toggled)
         qb.addWidget(self.compress_box)
+        qb.addSpacing(14)
+        self.slow_box = QCheckBox("Slow Encoding (Higher Quality)")
+        self.slow_box.setToolTip("On: x264 uses its \"slower\" preset: better picture for the same file size,\n"
+                                 "roughly twice the encode time. Off: \"medium\", about twice as fast.\n"
+                                 "Applies to movies that start encoding after you change it.")
+        self.slow_box.setChecked(bool(self.settings.get("slow_encoding", True)))
+        self.slow_box.toggled.connect(self._slow_toggled)
+        qb.addWidget(self.slow_box)
         qb.addStretch(1)
         ll.addLayout(qb)
         run = QHBoxLayout()
@@ -1632,6 +1640,10 @@ class MainWindow(QMainWindow):
     def clear_finished(self):
         self._remove([j for j in self.jobs if j.state in (DONE, FAILED, CANCELLED, BAD)])
 
+    def _slow_toggled(self, on: bool):
+        self.settings["slow_encoding"] = bool(on)
+        save_settings(self.settings)
+
     def _compress_toggled(self, on: bool):
         self.settings["shrink_filename_encode"] = bool(on)
         save_settings(self.settings)
@@ -1780,7 +1792,7 @@ class MainWindow(QMainWindow):
 
     # Settings that are changed outside the Settings page (toggles on the Encode / Library tabs, the
     # preset picked in a preview): a Settings page built earlier mustn't put back its older copy.
-    LIVE_KEYS = ("shrink_filename_encode", "shrink_filename_upload", "active_preset")
+    LIVE_KEYS = ("shrink_filename_encode", "shrink_filename_upload", "slow_encoding", "active_preset")
 
     def _settings_saved(self, new: dict):
         new = dict(new)

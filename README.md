@@ -298,7 +298,7 @@ Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifes
 ## Output rules
 
 Every video file is **.mp4 + H.264 (8-bit 4:2:0, High profile, square pixels) at a constant frame rate +
-AAC**. Video and audio are **always re-encoded**, even when the source is already H.264/AAC. x264 always uses the **slower** preset (as in HandBrake), and every MP4 is **web optimized**
+AAC**. Video and audio are **always re-encoded**, even when the source is already H.264/AAC. x264 uses the **slower** preset (as in HandBrake) while *Slow Encoding (Higher Quality)* is ticked on the Encode tab (the default), or **medium**, about twice as fast, when it isn't, and every MP4 is **web optimized**
 (`+faststart`: the index sits at the front, so playback starts before the whole file has downloaded).
 Neither is a setting. While
 encoding, the app also handles these cases:
@@ -400,6 +400,9 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   also be saved as, gets a question: **Cancel** (leave it out; its card's circling arrows put it back),
   **Overwrite**, or **Make a copy**, which saves it as `Title Year (2)` in `title-year-2/`. Tick
   *Do the same for the other duplicates* to answer once for the whole batch.
+* **Slow Encoding (Higher Quality)** (a tick box next to *Shrink filename*, Encode tab only, on by
+  default) uses x264's *slower* preset: a better picture at the same file size, for about twice the
+  encode time. Untick it for *medium*. It applies to each movie as it starts encoding.
 * **Shrink filename** (a tick box next to the queue buttons, on by default) saves new encodes under
   vowel-less file names: the vowels (accented ones too) are removed from the title part, and the
   year and any copy number stay, e.g. `nght-f-th-lvng-dd-1968/` holding `Nght f th Lvng Dd
@@ -421,7 +424,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   *Encode* moves it right under the chosen movie, *Encode Queue* to the bottom. Movies below the one
   being encoded and above the line go next; the ones under the line wait. Cards and the line can be
   dragged freely, also while encoding: a see-through copy of the card follows the mouse, and a bright
-  line with round ends shows where it will land. The line is caramel while the queue runs, turns green with a
+  line shows where it will land. The line is caramel while the queue runs, turns green with a
   ✔ when the queue has reached it (nothing else starts until the next *Encode* / *Encode Queue*), and
   goes grey when you press **Stop**. Files dropped during an *Encode Queue* run join the queue; at
   other times they're added below the line. **Stop** cancels the current movie and halts the queue.

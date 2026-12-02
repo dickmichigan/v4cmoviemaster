@@ -163,7 +163,10 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         for r in plan.reasons:
             rep.log("  " + r)
         passlog = work / f".{fname}-2pass"
-        cmds = enc.build_commands(ffmpeg, str(src), str(dst), srcinfo, v, plan, str(passlog))
+        slow = bool(settings.get("slow_encoding", True))
+        cmds = enc.build_commands(ffmpeg, str(src), str(dst), srcinfo, v, plan, str(passlog), slow=slow)
+        if not slow:
+            rep.log("  Fast encoding: the slow (higher quality) setting is off")
         base, span, acc = W_PROBE + W_ENC * i / len(versions), W_ENC / len(versions), 0.0
         try:
             for argv, weight, step in cmds:

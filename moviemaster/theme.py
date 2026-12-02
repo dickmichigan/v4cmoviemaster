@@ -895,7 +895,7 @@ class CardRow(QWidget):
         p.end()
 
 
-def install_card_list(lst, spacing: int = 12):
+def install_card_list(lst, spacing: int = 10):
     """Make a QListWidget show its row widgets as separate cards and keep their selection state."""
     lst.setObjectName("CardList")
     lst.setSpacing(spacing // 2)
@@ -1692,10 +1692,10 @@ class ReorderList(QListWidget):
     """A card list whose rows (cards and the queue line) can be dragged into a new order. Rows are
     moved through the model, so each row keeps its card widget. ``reordered`` fires after a move.
 
-    While dragging, a see-through copy of the card follows the mouse and a bright line with round
-    ends marks where it will land (in the gap between two cards)."""
+    While dragging, a see-through copy of the card follows the mouse and a bright line marks where
+    it will land (in the gap between two cards)."""
     reordered = Signal()
-    PREVIEW_OPACITY = 0.7
+    PREVIEW_OPACITY = 0.45
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1796,14 +1796,10 @@ class ReorderList(QListWidget):
         col = QColor(ACCENT_HI)
         glow = QColor(col)
         glow.setAlphaF(0.28)
-        p.setPen(QPen(glow, 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setPen(QPen(glow, 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(10, y), QPointF(w - 10, y))
-        p.setPen(QPen(col, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setPen(QPen(col, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(10, y), QPointF(w - 10, y))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(col)
-        for x in (8, w - 8):
-            p.drawEllipse(QPointF(x, y), 4.5, 4.5)
         p.end()
 
     def dropEvent(self, e):

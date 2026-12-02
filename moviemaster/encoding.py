@@ -26,9 +26,12 @@ FALLBACK_AUDIO_KBPS = {"aac": 96, "ac3": 448, "eac3": 640, "dts": 1509, "truehd"
 
 
 
-# Fixed for every x264 encode (like choosing "slower" in HandBrake): noticeably better quality per
-# bit than "medium" at two-pass bitrates, for roughly twice the encode time. Not a setting.
+# x264 speed preset, chosen by the Encode tab's "Slow encoding (higher quality)" box: "slower" (on,
+# like HandBrake's slower) gives noticeably better quality per bit than "medium" at two-pass
+# bitrates, for roughly twice the encode time. NVENC gets the matching p6 / p4.
 X264_PRESET = "slower"
+X264_PRESET_FAST = "medium"
+NVENC_PRESET, NVENC_PRESET_FAST = "p6", "p4"
 
 def kbps_to_gib(kbps: float, seconds: float) -> float:
     return kbps * 1000 * seconds / 8 / 2**30
@@ -320,7 +323,7 @@ def plan_version(src: Source, v: dict, has_zscale: bool = True) -> Plan:
 
 
 def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, plan: Plan,
-                   passlog: str) -> list[tuple[list[str], float, str]]:
+                   passlog: str, slow: bool = True) -> list[tuple[list[str], float, str]]:
     """Return [(argv, progress_weight, label)]."""
     maps = ["-map", f"0:{src.v_index}"]
     if src.a_index is not None:
@@ -333,13 +336,13 @@ def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, p
         vargs += ["-vf", ",".join(plan.filters)]
     vargs += ["-fps_mode", "cfr", "-r", str(src.fps)]
     if v.get("encoder", "libx264") == "h264_nvenc":
-        vargs += ["-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
+        vargs += ["-c:v", "h264_nvenc", "-preset", NVENC_PRESET if slow else NVENC_PRESET_FAST, "-tune", "hq", "-rc", "vbr",
                   "-b:v", f"{br}k", "-maxrate", f"{br * 2}k", "-bufsize", f"{br * 2}k",
                   "-profile:v", "high"]
         if v.get("two_pass", True):
             vargs += ["-multipass", "fullres"]
     else:
-        vargs += ["-c:v", "libx264", "-preset", X264_PRESET,
+        vargs += ["-c:v", "libx264", "-preset", X264_PRESET if slow else X264_PRESET_FAST,
                   "-b:v", f"{br}k", "-profile:v", "high"]
     extra = (v.get("extra_video_args") or "").strip()
     if extra:
