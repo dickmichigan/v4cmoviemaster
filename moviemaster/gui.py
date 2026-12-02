@@ -124,7 +124,7 @@ class Worker(QObject):
 
 # ============================================================================ queue item
 class JobItem(CardRow):
-    ROW_HEIGHT = 120
+    ROW_HEIGHT = 125
     warnings_clicked = Signal(object)      # job
     remove_clicked = Signal(object)        # job: the card's trash can
     redo_clicked = Signal(object)          # job: the card's circling arrows (encode it again)
@@ -159,7 +159,7 @@ class JobItem(CardRow):
         sp.setRetainSizeWhenHidden(True)        # constant row height whether or not the bar shows
         self.bar.setSizePolicy(sp)
         bar_box = QHBoxLayout()
-        bar_box.setContentsMargins(0, 6, 2, 0)  # breathing room around the progress bar
+        bar_box.setContentsMargins(0, 11, 2, 0)  # as much room above the icons as below them
         bar_box.setSpacing(6)
         # bottom-left: remove (trash) and encode again (circling arrows)
         self.trash = theme.TrashButton("Remove from the queue")

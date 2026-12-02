@@ -1217,7 +1217,7 @@ def redo_icon(color: str | None = None, size: int = 36):
 
 class CardIconButton(QPushButton):
     """A small round icon button on a movie card (trash, redo): muted, coloured on hover."""
-    SIZE = 15
+    SIZE = 18
 
     def __init__(self, kind: str, tooltip: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1750,7 +1750,33 @@ class QueueLine(QWidget):
         self._timer.setInterval(30)
         self._timer.timeout.connect(self._tick)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self._grow = 0.0                         # 0..1: hover growth (drawn up to GROW larger)
+        from PySide6.QtCore import QVariantAnimation, QEasingCurve
+        self._grow_anim = QVariantAnimation(self)
+        self._grow_anim.setDuration(150)
+        self._grow_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._grow_anim.valueChanged.connect(self._set_grow)
         self._tip()
+
+    GROW = 0.10        # hovering draws the line and its icon 10 % bigger (within the same row height)
+
+    def _set_grow(self, v):
+        self._grow = float(v)
+        self.update()
+
+    def _animate_grow(self, to: float):
+        self._grow_anim.stop()
+        self._grow_anim.setStartValue(self._grow)
+        self._grow_anim.setEndValue(to)
+        self._grow_anim.start()
+
+    def enterEvent(self, e):
+        self._animate_grow(1.0)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._animate_grow(0.0)
+        super().leaveEvent(e)
 
     def _tip(self):
         verb = "encoded" if self.what == "encode" else "uploaded"
@@ -1786,13 +1812,15 @@ class QueueLine(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         col = {"running": RUNNING, "done": GREEN}.get(self.state, BORDER_HI)
+        k = 1.0 + self.GROW * self._grow         # hover: everything drawn up to 10 % bigger
         cy = self.height() / 2
-        gap = 16                                 # half-width of the negative space round the icon
+        gap = 16 * k                             # half-width of the negative space round the icon
         cx = self.width() / 2
-        p.setPen(QPen(QColor(col), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(10, cy), QPointF(cx - gap, cy))
-        p.drawLine(QPointF(cx + gap, cy), QPointF(self.width() - 10, cy))
-        size = 16
+        end = max(2.0, 10 - (cx - 10) * (k - 1))  # the line reaches a little further out too
+        p.setPen(QPen(QColor(col), 2 * k, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(end, cy), QPointF(cx - gap, cy))
+        p.drawLine(QPointF(cx + gap, cy), QPointF(self.width() - end, cy))
+        size = 16 * k
         rect = QRectF(cx - size / 2, cy - size / 2 + 1, size, size * 0.86)
         mark = {"done": "check", "running": "none"}.get(self.state, "play")
         paint_queue_glyph(p, rect, col, mark)
@@ -1994,6 +2022,13 @@ class ReorderList(QListWidget):
             self.reordered.emit()
         e.setDropAction(Qt.DropAction.IgnoreAction)   # the move is done: don't let Qt remove the row
         e.accept()
+
+    def setItemWidget(self, item, widget):
+        """Cards in a list that can be dragged show the grab cursor (like the queue line); clickable
+        pills and buttons on them keep their own pointing hand."""
+        if isinstance(widget, CardRow):
+            widget.setCursor(Qt.CursorShape.OpenHandCursor)
+        super().setItemWidget(item, widget)
 
     def move_row(self, src: int, dest: int):
         """Move a row programmatically (dest counts rows before the move, like moveRows)."""

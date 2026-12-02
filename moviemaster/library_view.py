@@ -93,7 +93,7 @@ def upload_segments(pkg: lib.Package) -> list[tuple[str, float]]:
 
 # ============================================================================ list rows
 class _Row(CardRow):
-    HEIGHT = 120
+    HEIGHT = 125
 
     def __init__(self):
         super().__init__()
@@ -126,7 +126,7 @@ class _Row(CardRow):
         self.bar.setSizePolicy(sp)
         self.bar.hide()
         bar_box = QHBoxLayout()
-        bar_box.setContentsMargins(0, 6, 2, 0)  # breathing room around the progress bar
+        bar_box.setContentsMargins(0, 11, 2, 0)  # as much room above the icons as below them
         bar_box.setSpacing(6)
         self.icons = QHBoxLayout()              # bottom-left: trash (and redo) buttons
         self.icons.setSpacing(6)
