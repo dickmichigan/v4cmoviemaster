@@ -353,7 +353,7 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
     s = a.source
     warnings: list[tuple[str, str]] = []
     if a.integrity is not None and a.integrity.damaged:
-        warnings.append((WARN, a.integrity.summary()))
+        warnings.append((ERROR, a.integrity.summary()))     # elevated (red): output is likely broken
 
     # ---- source
     src_pills = [(NEUTRAL, ff.format_hms(a.duration))]

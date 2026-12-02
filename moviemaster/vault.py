@@ -175,7 +175,9 @@ MASK = "••••••"
 
 
 def redact(text: str, secrets) -> str:
-    """Remove secret values (and ``apikey=…`` style URL parameters) from text shown or logged."""
+    """Remove secret values from text shown or logged. Covers the exact secret strings, ``apikey=…``
+    URL parameters, and the header / dict forms a key appears as in a traceback or ``requests`` repr
+    (``AccessKey: …``, ``'AccessKey': '…'``, ``Authorization: Bearer …``)."""
     if not text:
         return text
     out = str(text)
@@ -183,8 +185,54 @@ def redact(text: str, secrets) -> str:
         s = str(s or "")
         if len(s) >= 4:
             out = out.replace(s, MASK)
-    return re.sub(r"(?i)((?:api[_-]?key|apikey|password|token|accesskey)=)[^&\s'\"]+", r"\1" + MASK, out)
+    out = re.sub(r"(?i)((?:api[_-]?key|apikey|password|token|accesskey)=)[^&\s'\"]+", r"\1" + MASK, out)
+    # header / dict / assignment forms: <name> [:=] [Bearer] <value>, quoted or not
+    out = re.sub(r"(?i)(['\"]?(?:access[_-]?key|api[_-]?key|apikey|authorization|password|token|secret|"
+                 r"storage[_-]?password)['\"]?\s*[:=]\s*)(?:Bearer\s+)?['\"]?[^\s'\",}&)]+",
+                 lambda m: m.group(1) + MASK, out)
+    return out
 
 
 def settings_secrets(settings: dict) -> list[str]:
     return [settings.get(k, "") for k in SECRET_SETTINGS]
+
+
+# ---------------------------------------------------------------- crash safety
+# Unhandled errors print a traceback to stderr (a crash log or popup in a packaged build). A
+# traceback can carry a secret (a request header dict, a URL, an error message echoing a key), so the
+# global handlers below redact it first, using the keys last applied by the running app.
+_live_secrets: list[str] = []
+
+
+def set_live_secrets(secrets) -> None:
+    """Tell the crash handlers the current secrets to scrub (called whenever settings are applied)."""
+    global _live_secrets
+    _live_secrets = [str(s) for s in secrets if s]
+
+
+def install_excepthook() -> None:
+    """Redact tracebacks from unhandled exceptions, in the main thread and in worker threads, before
+    they reach stderr. Chains to whatever handler was installed before."""
+    import sys
+    import threading
+    import traceback as _tb
+
+    def hook(exc_type, exc, tb):
+        try:
+            text = redact("".join(_tb.format_exception(exc_type, exc, tb)), _live_secrets)
+        except Exception:
+            text = "Unexpected error (details withheld to protect stored credentials).\n"
+        try:                                # stderr can be None in a windowed build; never emit raw
+            if sys.stderr is not None:
+                sys.stderr.write(text)
+                sys.stderr.flush()
+        except Exception:
+            pass
+
+    sys.excepthook = hook
+    if hasattr(threading, "excepthook"):   # Python 3.8+: catches errors in threads too
+        def thread_hook(args):
+            if args.exc_type is SystemExit:
+                return
+            hook(args.exc_type, args.exc_value, args.exc_traceback)
+        threading.excepthook = thread_hook

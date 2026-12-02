@@ -272,6 +272,7 @@ class PreviewPanel(QWidget):
         self.fade = theme.BottomFade(scroll)          # cards fade out above the defaults zone
         self.dim = theme.FocusDim(scroll, painted=scroll.viewport())   # faded + greyer when not in use
         self.warn_card = None
+        self._warn_elevated = False
         self._shown_job = None
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)   # safe place to park focus during rebuilds
         self.stack.addWidget(page)
@@ -502,6 +503,7 @@ class PreviewPanel(QWidget):
         if fw is not None and self.scroll.isAncestorOf(fw):
             self.setFocus(Qt.FocusReason.OtherFocusReason)
         self.warn_card = None
+        self._warn_elevated = False
         try:
             return self._build(job, a, s, editable)
         finally:
@@ -536,8 +538,15 @@ class PreviewPanel(QWidget):
         self.dyn.addSpacing(4)
         if pv.warnings:
             n = sum(1 for k, _ in pv.warnings if k in ("warn", "error"))
+            elevated = any(k == "error" for k, _ in pv.warnings)   # a red, raised warnings box
             card, cl = self._card("WARNINGS", right=f"{n} to check" if n else "notes only")
             self.warn_card = card
+            self._warn_elevated = elevated
+            if elevated:
+                r, g, b = theme.PILLS["error"][1]
+                card.setStyleSheet(f"QFrame#Card {{ background: rgba({r},{g},{b},0.10); "
+                                   f"border: 1px solid rgba({r},{g},{b},0.60); "
+                                   f"border-radius: {theme.RADIUS_CARD}px; }}")
             cl.setSpacing(7)
             for kind, text in pv.warnings:
                 row = QHBoxLayout()
@@ -557,7 +566,7 @@ class PreviewPanel(QWidget):
             self.dim.hold(3000)            # bright while the warning pulses, then fade back if idle
             self.fade.suppress(3000)       # nothing drawn over it while it pulses
             self.scroll.ensureWidgetVisible(card, 0, self.fade.height() + 8)   # and clear of the fade after
-            theme.pulse(card)
+            theme.pulse(card, theme.PILLS["error"][1] if self._warn_elevated else (240, 140, 60))
         QTimer.singleShot(60, go)       # after the preview has been rebuilt and laid out
 
     def _card(self, title: str, right: str = "", grey: bool = False, add: bool = True):
@@ -1854,6 +1863,8 @@ class MainWindow(QMainWindow):
             old_bunny = [self.settings.get(k) for k in bunny_keys]
             old_look = (theme.full_palette(self.settings.get("theme_palette")), self.settings.get("ui_scale") or 1.0)
             self.settings = copy.deepcopy(new)
+            from .vault import set_live_secrets, settings_secrets
+            set_live_secrets(settings_secrets(self.settings))   # crash handler scrubs the current keys
             new_look = (theme.full_palette(self.settings.get("theme_palette")), self.settings.get("ui_scale") or 1.0)
             self._update_robert()
             if new_look != old_look:
@@ -1956,6 +1967,9 @@ def main():
         except Exception:
             pass
     startup = load_settings()             # also encrypts any plain passwords left by older versions
+    from . import vault
+    vault.set_live_secrets(vault.settings_secrets(startup))
+    vault.install_excepthook()            # keep secrets out of any unhandled-crash traceback
     try:
         from .profiles import encrypt_plain_files
         encrypt_plain_files()             # login presets saved in plain text by older versions
