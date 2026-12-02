@@ -339,6 +339,8 @@ recordings) aren't supported.
 
 ## Using it
 
+The window has its own title bar in the theme's colours (Windows 10 layout: minimize, maximize and close on the right). Drag it to move the window (snapping to the screen edges works as usual), double-click it to maximize, and drag any edge or corner to resize.
+
 Switch between the pages with **Encode**, **Library** and **Settings** in the top bar. The status pills next to them (FFmpeg, Subtitle OCR, OpenSubtitles, OMDb, Bunny.net) open the matching Settings section when clicked. A small shield on the Bunny.net pill (and its Settings tab) means the storage *and* the account API key are both connected, so removed movies are cleared from the CDN cache straight away. The Library button shows
 how many encoded movies are waiting to be uploaded.
 

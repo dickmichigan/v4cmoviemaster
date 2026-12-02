@@ -671,6 +671,8 @@ class MainWindow(QMainWindow):
         self._bunny_shield = False
         self._admin_checked.connect(self._update_tool_pills)
         self.setWindowTitle(f"{APP_NAME} {__version__}")
+        from . import titlebar
+        self.titlebar = titlebar.install(self)       # borderless, with a themed Windows 10 style title bar
         self.setMinimumSize(1100, 560)
         self._fit_to_screen()
         self.settings = load_settings()
@@ -1878,6 +1880,7 @@ class MainWindow(QMainWindow):
             self.overlay.restyle()
             if self.robert is not None:
                 self.robert.restyle()
+            self.titlebar.restyle()
             theme.go_icons(self.encode_btn, theme.play_icon, soft=True)
             theme.go_icons(self.start_btn, theme.queue_icon, soft=False)
             theme.go_icons(self.library.upload_btn, theme.play_icon, soft=True)
