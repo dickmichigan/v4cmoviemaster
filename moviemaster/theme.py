@@ -547,12 +547,30 @@ class Pill(QLabel):
         self._bw, self._rgb, self._edited = bw, (r, g, b), edited
         self._hover = False
         self.setStyleSheet(f"QLabel {{ color: {fg}; background: transparent; border: {bw}px solid transparent;"
-                           f" padding: 0 {(7 if small else 9) + (15 if shield else 0)}px 0 {7 if small else 9}px; font-size: {8 if small else 9}pt; font-weight: 600; }}")
+                           f" padding: 0 {(round(2 * SHIELD_GAP + shield_size(h)[0]) if shield else (7 if small else 9))}px 0 {7 if small else 9}px; font-size: {8 if small else 9}pt; font-weight: 600; }}")
         if clickable:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self._clickable = clickable
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        if shield:       # exact width: no slack after the text, so text->shield = shield->edge
+            import math
+            self._pad_l = 7 if small else 9
+            self.ensurePolished()
+            # QLabel indents framed text by half an "x" on its own; make that explicit (same look) so
+            # the shield can be placed from where the text really starts
+            from PySide6.QtGui import QFontMetrics
+            self._indent = QFontMetrics(self.font()).horizontalAdvance("x") // 2
+            self.setIndent(self._indent)
+            self._text_w = self._indent + text_ink_end(self.font(), text)   # where the ink ends
+            sw, _sh = shield_size(h)
+            width = math.ceil(bw + self._pad_l + self._text_w + SHIELD_GAP + sw + SHIELD_GAP + bw)
+            # no right padding: the (left-aligned) text may use the whole width, so its last letter is
+            # never clipped when it renders a touch wider than measured (e.g. at 125-150 % scaling);
+            # the width above already leaves exactly the room for the gaps and the shield
+            old = round(2 * SHIELD_GAP + sw)
+            self.setStyleSheet(self.styleSheet().replace(f"padding: 0 {old}px", "padding: 0 0px", 1))
+            self.setFixedWidth(width)
         tip = tooltip
         if clickable:
             tip = (tip + "\n" if tip else "") + ("Edited for this stream. Click to change or reset."
@@ -584,10 +602,10 @@ class Pill(QLabel):
         p.setPen(QPen(QColor(r, g, b, round(line_a * 255)), self._bw))
         p.setBrush(QColor(r, g, b, round(fill_a * 255)))
         p.drawRoundedRect(rect, rad, rad)
-        if self._shield:
-            sh = self.height() * 0.56
-            paint_shield(p, QRectF(self.width() - self._bw - 7 - sh * 0.9, (self.height() - sh) / 2, sh * 0.9, sh),
-                         PILLS["copy"][0])
+        if self._shield:                     # SHIELD_GAP after the text, SHIELD_GAP before the edge
+            sw, sh = shield_size(self.height())
+            x = self._bw + self._pad_l + self._text_w + SHIELD_GAP
+            paint_shield(p, QRectF(x, (self.height() - sh) / 2, sw, sh), PILLS["copy"][0])
         p.end()
         super().paintEvent(e)
 
@@ -1133,36 +1151,96 @@ def _circle(p: QPainter, color: str, size: float):
     p.drawEllipse(QRectF(m, m, size - 2 * m, size - 2 * m))
 
 
-def paint_shield(p: QPainter, rect: QRectF, color: str):
-    """A small shield with a checkmark: full (admin) API access is connected."""
-    c = QColor(color)
-    w, h = rect.width(), rect.height()
-    x0, y0 = rect.left(), rect.top()
+SHIELD_GAP = 7          # px between a label's text and its shield, and between the shield and the edge
+
+
+def _shield_path(w: float, h: float) -> QPainterPath:
     path = QPainterPath()
-    path.moveTo(x0 + w * 0.5, y0 + h * 0.04)
-    path.lineTo(x0 + w * 0.92, y0 + h * 0.2)
-    path.cubicTo(x0 + w * 0.92, y0 + h * 0.62, x0 + w * 0.74, y0 + h * 0.84, x0 + w * 0.5, y0 + h * 0.97)
-    path.cubicTo(x0 + w * 0.26, y0 + h * 0.84, x0 + w * 0.08, y0 + h * 0.62, x0 + w * 0.08, y0 + h * 0.2)
+    path.moveTo(w * 0.5, h * 0.02)
+    path.lineTo(w * 0.96, h * 0.19)
+    path.cubicTo(w * 0.96, h * 0.62, w * 0.76, h * 0.86, w * 0.5, h * 0.99)
+    path.cubicTo(w * 0.24, h * 0.86, w * 0.04, h * 0.62, w * 0.04, h * 0.19)
     path.closeSubpath()
-    p.save()
+    return path
+
+
+def shield_image(w: float, h: float, color: str, dpr: float = 1.0) -> QImage:
+    """A solid shield with the checkmark cut out of it (the background shows through the tick):
+    full (admin) API access is connected. ``w`` x ``h`` in logical pixels."""
+    img = QImage(max(1, round(w * dpr)), max(1, round(h * dpr)), QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    fill = QColor(c)
-    fill.setAlphaF(0.28)
-    p.setPen(QPen(c, max(1.2, w / 11), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-    p.setBrush(fill)
-    p.drawPath(path)
+    p.scale(dpr, dpr)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(color))
+    p.drawPath(_shield_path(w, h))
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)     # punch the tick out
+    p.setPen(QPen(Qt.GlobalColor.black, max(1.4, w * 0.15), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                  Qt.PenJoinStyle.RoundJoin))
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawPolyline(QPolygonF([QPointF(x0 + w * 0.32, y0 + h * 0.5), QPointF(x0 + w * 0.46, y0 + h * 0.64),
-                              QPointF(x0 + w * 0.70, y0 + h * 0.36)]))
-    p.restore()
+    p.drawPolyline(QPolygonF([QPointF(w * 0.29, h * 0.50), QPointF(w * 0.45, h * 0.65),
+                              QPointF(w * 0.72, h * 0.35)]))
+    p.end()
+    img.setDevicePixelRatio(dpr)
+    return img
+
+
+def paint_shield(p: QPainter, rect: QRectF, color: str):
+    """Draw the shield (see shield_image) into ``rect``."""
+    dpr = p.device().devicePixelRatioF() if p.device() is not None else 1.0
+    p.drawImage(rect.topLeft(), shield_image(rect.width(), rect.height(), color, dpr))
+
+
+_INK_CACHE: dict = {}
+
+
+def text_ink_end(font: QFont, text: str) -> float:
+    """Where ``text``'s last painted pixel ends, in logical px from the text origin. Font metrics
+    (tightBoundingRect) can be a few px off, so the text is drawn once at the screen's pixel density
+    (so the glyphs are hinted the way the widget draws them) and measured; cached."""
+    from PySide6.QtGui import QGuiApplication
+    scr = QGuiApplication.primaryScreen()
+    ss = scr.devicePixelRatio() if scr is not None else 1.0   # render like the screen does (hinting)
+    key = (font.toString(), text, ss)
+    if key in _INK_CACHE:
+        return _INK_CACHE[key]
+    fm = QFontMetricsF(font)
+    w = int((fm.horizontalAdvance(text) + fm.height()) * ss) + 8
+    h = int(fm.height() * ss) + 8
+    img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    img.setDevicePixelRatio(ss)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+    p.setFont(font)
+    p.setPen(QColor("#ffffff"))
+    p.drawText(QPointF(0, fm.ascent()), text)
+    p.end()
+    last = 0
+    for x in range(w - 1, -1, -1):                      # rightmost column with any ink
+        if any(img.pixelColor(x, y).alpha() > 40 for y in range(0, h, 2)):
+            last = x + 1
+            break
+    end = last / ss if last else fm.horizontalAdvance(text)
+    _INK_CACHE[key] = end
+    return end
+
+
+def shield_size(height: float) -> tuple[float, float]:
+    """(width, height) of the shield drawn on a label ``height`` px tall."""
+    sh = height * 0.58
+    return sh * 0.86, sh
 
 
 def shield_icon(color: str | None = None, size: int = 30):
     from PySide6.QtGui import QIcon, QPixmap
-    px = QPixmap(size, size)
+    img = shield_image(size * 0.8, size * 0.88, color or GREEN, 2.0)
+    px = QPixmap(size * 2, size * 2)
     px.fill(Qt.GlobalColor.transparent)
+    px.setDevicePixelRatio(2.0)
     p = QPainter(px)
-    paint_shield(p, QRectF(size * 0.1, size * 0.06, size * 0.8, size * 0.88), color or GREEN)
+    p.drawImage(QPointF(size * 0.1, size * 0.06), img)
     p.end()
     return QIcon(px)
 

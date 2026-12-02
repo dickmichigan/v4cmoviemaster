@@ -5,8 +5,8 @@ from __future__ import annotations
 import copy
 import json
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QFont, QFontDatabase, QIcon
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtGui import QFont, QFontDatabase, QPainter
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox,
@@ -174,6 +174,72 @@ class ProfileBar(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(profiles.folder(self.kind))))
 
 
+class _TabShield(QWidget):
+    """The shield after a section tab's text: the same gap between the text and the shield as
+    between the shield and the tab's edge (theme.SHIELD_GAP); the tab's right padding makes room."""
+    PAD_LEFT = 16                    # the tabs' normal horizontal padding (theme QSS)
+    BORDER = 1
+
+    def __init__(self, button: QPushButton):
+        super().__init__(button)
+        self.b = button
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        button.installEventFilter(self)
+
+    @staticmethod
+    def size_for(button) -> tuple[float, float]:
+        return theme.shield_size(button.fontMetrics().height() * 1.25)
+
+    @classmethod
+    def set(cls, button: QPushButton, on: bool):
+        cur = button.findChild(_TabShield)
+        if on:
+            import math
+            from PySide6.QtGui import QFontMetricsF
+            sw, _sh = cls.size_for(button)
+            button.setStyleSheet("QPushButton#SectionTab { padding-right: 0px; }")   # placeholder, set below
+            button.ensurePolished()
+            fm = QFontMetricsF(button.font())
+            text_w = math.ceil(fm.horizontalAdvance(button.text()))      # the width the text is laid out in
+            ink_end = theme.text_ink_end(button.font(), button.text())  # where its last letter ends
+            # exact width (no slack around the centred text), and the shield SHIELD_GAP after the ink
+            # and SHIELD_GAP before the edge
+            pad_r = math.ceil(2 * theme.SHIELD_GAP + sw - (text_w - ink_end))
+            button.setStyleSheet(f"QPushButton#SectionTab {{ padding-right: {pad_r}px; }}")
+            button.setFixedWidth(cls.BORDER * 2 + cls.PAD_LEFT + text_w + pad_r)
+            if cur is None:
+                cur = _TabShield(button)
+            cur._text_end = cls.BORDER + cls.PAD_LEFT + ink_end
+            cur._place()
+            cur.show()
+            button.setToolTip("Storage and account API key both connected")
+        else:
+            button.setStyleSheet("")
+            button.setMinimumWidth(0)
+            button.setMaximumWidth(16777215)
+            if cur is not None:
+                cur.hide()
+            button.setToolTip("")
+
+    def _place(self):
+        sw, sh = self.size_for(self.b)
+        x = getattr(self, "_text_end", self.b.width() - self.BORDER - 2 * theme.SHIELD_GAP - sw) + theme.SHIELD_GAP
+        self.setGeometry(round(x), round((self.b.height() - sh) / 2), int(sw + 1), int(sh + 1))
+        self._sw, self._sh = sw, sh
+        self.update()
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Move):
+            self._place()
+        return False
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        theme.paint_shield(p, QRectF(0, 0, self._sw, self._sh), theme.PILLS["copy"][0])
+        p.end()
+
+
 class SettingsPage(QWidget):
     """Settings, as a page of the main window (the Settings tab next to Encode and Library).
 
@@ -274,14 +340,7 @@ class SettingsPage(QWidget):
                 b.style().unpolish(b)
                 b.style().polish(b)
             if name == "Bunny.net":
-                if shield:
-                    b.setIcon(theme.shield_icon(theme.PILLS["copy"][0]))
-                    b.setIconSize(QSize(14, 14))
-                    b.setLayoutDirection(Qt.LayoutDirection.RightToLeft)   # icon after the text
-                    b.setToolTip("Storage and account API key both connected")
-                else:
-                    b.setIcon(QIcon())
-                    b.setToolTip("")
+                _TabShield.set(b, shield)
 
     def showEvent(self, e):
         super().showEvent(e)
