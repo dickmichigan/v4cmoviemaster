@@ -246,9 +246,10 @@ You can also drag movie files onto the `.exe` icon to queue them.
   `.json` file; **Delete** removes a saved one; **Open folder** shows
   `%APPDATA%\V4CMovieMaster\profiles\theme\`. *Reset to Midnight* goes back to the default.
 * **Robert background** (on by default): a faint newsprint picture of Robert behind the whole app,
-  a negative of the app icon in a halftone dot screen, blended in at 5 % in the theme's own accent
-  colour (it only ever lightens, so everything stays readable). Untick it for plain backgrounds.
-  `tools/make_robert_background.py` rebuilds the picture from the icon.
+  the app icon in a halftone dot screen, blended in at 5 % in the theme's own accent colour (it only
+  ever lightens, so everything stays readable). Untick it for plain backgrounds. **Evil mode** (off
+  by default) shows him in negative. `tools/make_robert_background.py` rebuilds both pictures from
+  the icon.
 * **UI scale** (80–200 %) makes everything bigger or smaller. *100 %* is a little more compact than
   Windows' own size (95 % of it), and the other steps scale from there.
 * Saving switches the colours straight away. A few parts, and the UI scale, finish switching after

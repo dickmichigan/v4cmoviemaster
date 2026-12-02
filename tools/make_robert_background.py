@@ -1,9 +1,10 @@
-"""Builds moviemaster/assets/robert_bg.png, the app's optional "Robert" background, from the app
-icon (moviemaster/assets/icon.png). Run it again after changing the icon:
+"""Builds the app's optional "Robert" backgrounds from the app icon (moviemaster/assets/icon.png):
+moviemaster/assets/robert_bg.png (normal) and robert_bg_evil.png ("Evil mode": the negative).
+Run it again after changing the icon:
 
     python tools/make_robert_background.py
 
-Steps: standard Lanczos scaling (no AI upscaling) to 1440 px tall -> negative -> black and white ->
+Steps: standard Lanczos scaling (no AI upscaling) to 1440 px tall -> (Evil mode: negative) -> black and white ->
 posterized -> film grain -> a 45-degree newsprint halftone dot screen -> a little speckle. The
 result is greyscale: black means "no effect" and the white dots are what the app blends over the
 window (tinted with the theme's colours; see theme.RobertBackground). Needs Pillow and numpy (both
@@ -20,6 +21,7 @@ from PIL import Image, ImageFilter, ImageOps
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "moviemaster" / "assets" / "icon.png"
 DST = ROOT / "moviemaster" / "assets" / "robert_bg.png"
+DST_EVIL = ROOT / "moviemaster" / "assets" / "robert_bg_evil.png"
 
 HEIGHT = 1440          # "1440p"
 LEVELS = 5             # posterize bands
@@ -30,14 +32,16 @@ SPECKLE = 0.012        # stray ink specks after screening (share of pixels)
 SEED = 1440            # fixed: the same output every time
 
 
-def build(src: Path = SRC, dst: Path = DST) -> Path:
+def build(src: Path = SRC, dst: Path = DST, negative: bool = False) -> Path:
     rng = np.random.default_rng(SEED)
     im = Image.open(src).convert("RGBA")
     w = round(im.width * HEIGHT / im.height)
     im = im.resize((w, HEIGHT), Image.Resampling.LANCZOS)            # standard scaling
 
     alpha = np.asarray(im.getchannel("A"), dtype=np.float32) / 255.0
-    rgb = ImageOps.invert(im.convert("RGB"))                           # negative
+    rgb = im.convert("RGB")
+    if negative:
+        rgb = ImageOps.invert(rgb)                                      # Evil mode: negative
     grey = ImageOps.autocontrast(rgb.convert("L"), cutoff=1)            # black and white
     grey = grey.filter(ImageFilter.GaussianBlur(1.2))
     g = np.asarray(grey, dtype=np.float32) / 255.0
@@ -63,5 +67,5 @@ def build(src: Path = SRC, dst: Path = DST) -> Path:
 
 
 if __name__ == "__main__":
-    p = build()
-    print(f"wrote {p} ({p.stat().st_size // 1024} KiB)")
+    for p in (build(), build(dst=DST_EVIL, negative=True)):
+        print(f"wrote {p} ({p.stat().st_size // 1024} KiB)")

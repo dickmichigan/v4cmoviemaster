@@ -1155,10 +1155,13 @@ class MainWindow(QMainWindow):
     def _update_robert(self):
         """Show or hide the Robert background (Settings → Theme)."""
         on = bool(self.settings.get("robert_background", True))
-        if on and self.robert is None:
-            if not theme.RobertBackground.image_path().exists():
+        evil = bool(self.settings.get("robert_evil", False))
+        if on and self.robert is not None:
+            self.robert.set_evil(evil)
+        elif on and self.robert is None:
+            if not theme.RobertBackground.image_path(evil).exists():
                 return
-            self.robert = theme.RobertBackground(self._central)
+            self.robert = theme.RobertBackground(self._central, evil)
             self.robert.show()
         elif not on and self.robert is not None:
             self.robert.hide()

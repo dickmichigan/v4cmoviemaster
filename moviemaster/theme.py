@@ -1997,8 +1997,9 @@ class ReorderList(QListWidget):
 
 
 class RobertBackground(QWidget):
-    """The optional "Robert" backdrop (Settings → Theme): a newsprint-halftone negative of the app
-    icon (assets/robert_bg.png, made by tools/make_robert_background.py), drawn over the whole window
+    """The optional "Robert" backdrop (Settings → Theme): a newsprint-halftone picture of the app icon
+    (assets/robert_bg.png; "Evil mode" uses the negative, robert_bg_evil.png; both made by
+    tools/make_robert_background.py), drawn over the whole window
     at 5 % opacity with the Screen blend mode, tinted with the theme's accent. Screen only ever
     lightens, and black does nothing, so the dots show on every panel and card in the theme's own
     colour while every control stays readable. Mouse clicks pass straight through.
@@ -2010,8 +2011,9 @@ class RobertBackground(QWidget):
     X_ANCHOR = 0.72           # where its centre sits, as a share of the window's width
     Y_TOP = 0.20              # where its top sits, as a share of the window's height
 
-    def __init__(self, host: QWidget):
+    def __init__(self, host: QWidget, evil: bool = False):
         super().__init__(host)
+        self.evil = evil
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -2023,14 +2025,20 @@ class RobertBackground(QWidget):
         self.raise_()
 
     @staticmethod
-    def image_path():
+    def image_path(evil: bool = False):
         from .icon import assets_dir
-        return assets_dir() / "robert_bg.png"
+        return assets_dir() / ("robert_bg_evil.png" if evil else "robert_bg.png")
+
+    def set_evil(self, on: bool):
+        if bool(on) != self.evil:
+            self.evil = bool(on)
+            self._src, self._key = None, None
+            self.update()
 
     def _source(self):
         if self._src is None:
             from PySide6.QtGui import QImage
-            img = QImage(str(self.image_path()))
+            img = QImage(str(self.image_path(self.evil)))
             self._src = img.convertToFormat(QImage.Format.Format_RGB32) if not img.isNull() else img
         return self._src
 

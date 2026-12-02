@@ -110,7 +110,17 @@ class ThemeTab(QWidget):
         self.robert = QCheckBox("Robert background")
         self.robert.setToolTip("A faint newsprint picture of Robert behind the whole app, in the theme's colour")
         self.robert.setChecked(bool(settings.get("robert_background", True)))
-        left.addWidget(self.robert)
+        self.evil = QCheckBox("Evil mode")
+        self.evil.setToolTip("Robert in negative")
+        self.evil.setChecked(bool(settings.get("robert_evil", False)))
+        self.evil.setEnabled(self.robert.isChecked())
+        self.robert.toggled.connect(self.evil.setEnabled)
+        robert_row = QHBoxLayout()
+        robert_row.setSpacing(18)
+        robert_row.addWidget(self.robert)
+        robert_row.addWidget(self.evil)
+        robert_row.addStretch(1)
+        left.addLayout(robert_row)
 
         grid_host = QWidget()
         grid_host.setObjectName("Hinted")
@@ -425,4 +435,4 @@ class ThemeTab(QWidget):
         default = theme.DEFAULT_PALETTE
         return {"theme_palette": {k: v for k, v in self.pal.items() if v != default[k]},
                 "theme_name": self.name or "Custom", "ui_scale": float(self.scale.currentData()),
-                "robert_background": self.robert.isChecked()}
+                "robert_background": self.robert.isChecked(), "robert_evil": self.evil.isChecked()}
