@@ -1,8 +1,11 @@
 name: Build Windows app
 
-# Produces V4CMovieMaster-<version>-win64.zip (app + bundled ffmpeg/ffprobe).
-# Download it from the run's "Artifacts" section; pushing a tag like v1.2.0
-# also attaches it to a GitHub release.
+# Produces V4CMovieMaster-<version>-setup.exe (the Windows installer) and
+# V4CMovieMaster-<version>-win64.zip (portable), both with bundled ffmpeg/ffprobe and
+# .sha256 checksums. Download them from the run's "Artifacts" section; pushing a tag
+# like v1.2.0 publishes a GitHub release with them, using that version's changelog
+# section (moviemaster/assets/CHANGELOG.md) as the release notes. Installed copies of
+# the app update themselves from the latest release.
 on:
   push:
     branches: [main, "claude/**"]
@@ -30,10 +33,17 @@ jobs:
       - name: Check the code imports
         run: python -c "import moviemaster.gui, moviemaster.pipeline, moviemaster.ffmpeg_setup"
 
-      - name: Build app with bundled ffmpeg
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Build app, installer and zip (with bundled ffmpeg)
         env:
           GITHUB_TOKEN: ${{ github.token }}   # avoids API rate limits when picking the ffmpeg build
-        run: python build.py
+        run: python build.py --installer
 
       - name: Smoke test bundled ffmpeg
         shell: pwsh
@@ -42,15 +52,36 @@ jobs:
           & dist\V4CMovieMaster\ffmpeg\bin\ffprobe.exe -hide_banner -version | Select-Object -First 1
           & dist\V4CMovieMaster\ffmpeg\bin\ffmpeg.exe -hide_banner -filters | Select-String -Pattern " zscale "
           if (-not (Test-Path dist\V4CMovieMaster\V4CMovieMaster.exe)) { throw "exe missing" }
+          if (-not (Get-ChildItem dist\V4CMovieMaster-*-setup.exe)) { throw "installer missing" }
+
+      - name: Check the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = python -c "from moviemaster import __version__; print(__version__)"
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match the app version $v" }
+
+      - name: Release notes from the changelog
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python tools/release_notes.py release_notes.md
 
       - uses: actions/upload-artifact@v4
         with:
           name: V4CMovieMaster-win64
-          path: dist/V4CMovieMaster-*-win64.zip
+          path: |
+            dist/V4CMovieMaster-*-setup.exe
+            dist/V4CMovieMaster-*-win64.zip
+            dist/V4CMovieMaster-*.sha256
           if-no-files-found: error
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/V4CMovieMaster-*-win64.zip
+          name: V4C Movie Master ${{ github.ref_name }}
+          body_path: release_notes.md
+          make_latest: true
+          files: |
+            dist/V4CMovieMaster-*-setup.exe
+            dist/V4CMovieMaster-*-win64.zip
+            dist/V4CMovieMaster-*.sha256

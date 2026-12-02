@@ -1541,7 +1541,9 @@ class TabBadge(QWidget):
             if self.progress > 0:
                 p.setBrush(QColor(RUNNING_HI))
                 p.drawPie(ir, 90 * 16, int(-self.progress * 360 * 16))
-            # the number of files left
+            # the number of files left (none drawn for a plain "working…" throbber, remaining = 0)
+            if self.remaining <= 0:
+                return
             f = QFont(self.font())
             f.setWeight(QFont.Weight.Black)
             f.setPixelSize(max(9, round(inner * (1.55 if self.remaining < 10 else 1.1))))

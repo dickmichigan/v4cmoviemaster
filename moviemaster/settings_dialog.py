@@ -394,6 +394,11 @@ class SettingsPage(QWidget):
                                         "you check here whenever you like.")
         self.notify_updates2.setChecked(self.s.get("notify_updates", True))
         v.addWidget(self.notify_updates2)
+        self.update_on_launch = QCheckBox("Update on launch")
+        self.update_on_launch.setToolTip("When a new version is out, install it as the app starts, then open it. "
+                                         "Only while nothing is queued or running; never asks or pops up.")
+        self.update_on_launch.setChecked(self.s.get("update_on_launch", True))
+        v.addWidget(self.update_on_launch)
         v.addWidget(_section_label("CHANGELOG"))
         from PySide6.QtWidgets import QTextBrowser
         self.changelog = QTextBrowser()
@@ -1177,6 +1182,7 @@ class SettingsPage(QWidget):
             "delete_local_after_upload": self.delete_local.isChecked(),
             "speed_in_megabytes": self.speed_mb.isChecked(),
             "notify_updates": self.notify_updates.isChecked(),
+            "update_on_launch": self.update_on_launch.isChecked(),
             **{k: c.currentData() for k, c in self.dup_combos.items()},
             "extract_subtitles": self.extract_subs.isChecked(),
             "include_sidecar_subtitles": self.sidecar_subs.isChecked(),

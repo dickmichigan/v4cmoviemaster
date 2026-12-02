@@ -2,13 +2,17 @@
 
     python build.py              # full build, downloads ffmpeg
     python build.py --no-ffmpeg  # skip bundling ffmpeg (the app offers to download it on first run)
+    python build.py --installer  # also build the Windows installer (needs Inno Setup 6: iscc.exe)
 
 Used by build.bat and by the GitHub Actions workflow.
 """
 
 from __future__ import annotations
 
+import hashlib
+import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -72,9 +76,40 @@ def main(argv: list[str]) -> int:
     print("== Zipping")
     archive = shutil.make_archive(str(ROOT / "dist" / f"{NAME}-{__version__}-win64"), "zip",
                                   root_dir=DIST.parent, base_dir=NAME)
-    size = Path(archive).stat().st_size / 2**20
-    print(f"\nBuild complete:\n  {DIST / (NAME + '.exe')}\n  {archive}  ({size:.0f} MiB)")
+    built = [Path(archive)]
+
+    if "--installer" in argv:
+        iscc = find_iscc()
+        if iscc is None:
+            print("ERROR: Inno Setup 6 (iscc.exe) not found. Install it from https://jrsoftware.org/isdl.php "
+                  "or set ISCC to its path.", file=sys.stderr)
+            return 1
+        print(f"== Building the installer with {iscc}")
+        defines = [f"/DAppVersion={__version__}", f"/DSourceDir={DIST}", f"/DOutputDir={ROOT / 'dist'}"]
+        if ico:
+            defines.append(f"/DIconFile={ico}")
+        r = subprocess.run([str(iscc), "/Q", *defines, str(ROOT / "packaging" / "windows" / "installer.iss")])
+        if r.returncode != 0:
+            print("ERROR: the installer build failed.", file=sys.stderr)
+            return 1
+        built.append(ROOT / "dist" / f"{NAME}-{__version__}-setup.exe")
+
+    for f in built:                       # checksums: the app's updater verifies the installer with it
+        digest = hashlib.sha256(f.read_bytes()).hexdigest()
+        Path(str(f) + ".sha256").write_text(f"{digest}  {f.name}\n", encoding="ascii")
+    print("\nBuild complete:\n  " + str(DIST / (NAME + ".exe")) + "".join(
+        f"\n  {f}  ({f.stat().st_size / 2**20:.0f} MiB)" for f in built))
     return 0
+
+
+def find_iscc() -> Path | None:
+    """Inno Setup's compiler: $ISCC, on PATH, or in its usual install folders."""
+    cands = [os.environ.get("ISCC", ""), shutil.which("iscc") or "", shutil.which("ISCC") or ""]
+    for base in (os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", ""),
+                 os.environ.get("LOCALAPPDATA", "") + "\\Programs"):
+        if base:
+            cands.append(str(Path(base) / "Inno Setup 6" / "ISCC.exe"))
+    return next((Path(c) for c in cands if c and Path(c).is_file()), None)
 
 
 if __name__ == "__main__":

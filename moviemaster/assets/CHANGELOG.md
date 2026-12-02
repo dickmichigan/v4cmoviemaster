@@ -2,27 +2,14 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
-## 1.1.7 (2026-12-02)
-
-- Title: larger, with a calmer gradient and a slightly cooler bronze that leans toward silver.
-
-## 1.1.6 (2026-12-02)
-
-- The app checks for updates on startup, quietly in the background a moment after the window opens
-  (no slowdown, no popups): Settings → Updates shows the result straight away, and the badge appears
-  if it's switched on.
-
-## 1.1.5 (2026-12-02)
-
-- Title: the bronze is a touch darker and less saturated.
-
-## 1.1.4 (2026-12-02)
-
-- Title: even calmer bronze bands, with a little more warmth back in the colour.
-
 ## 1.1.3 (2026-12-02)
 
-- Softer title: the bronze gradient is calmer and a little less saturated.
+- **Windows installer**: install V4C Movie Master like any other Windows app, with a Start menu
+  entry, a desktop icon and an uninstaller (Settings → Apps). No admin rights needed.
+- **Update on launch** (Settings → Updates, on by default): when a new version is out, the app
+  updates itself as it starts, then opens. Switch it off to update only when you choose.
+- The app checks for updates quietly in the background as it starts.
+- UI adjustments.
 
 ## 1.1.2 (2026-12-02)
 

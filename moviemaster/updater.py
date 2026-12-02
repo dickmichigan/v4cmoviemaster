@@ -1,17 +1,20 @@
 """Updates: find out whether a newer version is on GitHub, and install it on request.
 
-The app is updated the same way ``Update and Run.bat`` does it: the app folder is a git checkout
-of its branch (``tools/Setup V4C Movie Master.bat`` makes it), so
+Two kinds of copy update themselves:
 
-* **checking** is ``git fetch`` plus a look at what the branch on GitHub has that this copy doesn't
-  (its version number and changelog are read straight from the fetched branch, nothing runs);
-* **updating** is ``git pull --ff-only``, ``pip install -r requirements.txt`` when that file
-  changed, and starting the app again.
+* **Installed** (the Windows installer, ``packaging/windows/installer.iss``): checking asks GitHub
+  for the latest release (its version and changelog); updating downloads that release's
+  ``…-setup.exe``, checks its size (and SHA-256 when the release lists one), and runs it silently.
+  The installer replaces the app's files and starts the new version.
+* **The auto-updating folder** (a git checkout, made by ``tools/Setup V4C Movie Master.bat``),
+  the same way ``Update and Run.bat`` does it: checking is ``git fetch`` plus a look at what the
+  branch on GitHub has that this copy doesn't; updating is ``git pull --ff-only``,
+  ``pip install -r requirements.txt`` when that file changed, and starting the app again.
 
 Nothing here ever asks the user anything or opens a window: git runs without a console and with
 credential prompts switched off, and every call has a timeout. The GUI decides what to show (the
-Updates tab in Settings, and a badge). A copy that isn't a git checkout (the zipped .exe build)
-reports ``supported = False`` with a pointer to the download page.
+Updates tab in Settings, and a badge). The portable zip build reports ``supported = False`` with a
+pointer to the download page.
 """
 
 from __future__ import annotations
@@ -28,7 +31,11 @@ from . import __version__
 ROOT = Path(__file__).resolve().parent.parent           # the app folder (a git checkout)
 CHANGELOG = Path(__file__).resolve().parent / "assets" / "CHANGELOG.md"
 CHANGELOG_IN_REPO = "moviemaster/assets/CHANGELOG.md"
-RELEASES_URL = "https://github.com/dickmichigan/v4cmoviemaster/releases"
+REPO = "dickmichigan/v4cmoviemaster"
+RELEASES_URL = f"https://github.com/{REPO}/releases"
+API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+RAW = f"https://raw.githubusercontent.com/{REPO}"
+SETUP_RE = re.compile(r"^V4CMovieMaster-(\d+(?:\.\d+)*)-setup\.exe$")
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 
@@ -46,6 +53,10 @@ class UpdateInfo:
     remote_changelog: str = ""          # the changelog as it is on GitHub ("" if unchanged / unknown)
     error: str = ""
     note: str = ""                      # why updates aren't supported here
+    mode: str = ""                      # "git" or "installer"
+    asset_url: str = ""                 # installer: the new setup.exe
+    asset_size: int = 0
+    asset_sha256: str = ""
 
 
 # ---------------------------------------------------------------- versions and the changelog
@@ -109,11 +120,26 @@ def git(*args: str, timeout: float = 30, check: bool = True) -> str:
     return r.stdout.strip()
 
 
-def supported() -> tuple[bool, str]:
-    """Can this copy update itself? (A git checkout, run from source, with git available.)"""
+def app_dir() -> Path:
+    return Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT
+
+
+def mode() -> str:
+    """"installer" (installed with the Windows installer), "git" (the auto-updating folder),
+    "portable" (the zip build) or "" (run from a plain copy of the source)."""
     if getattr(sys, "frozen", False):
-        return False, ("This copy is the packaged app. Download the newest zip from the releases page: "
-                       + RELEASES_URL)
+        return "installer" if any(app_dir().glob("unins*.exe")) else "portable"
+    return "git" if (ROOT / ".git").exists() else ""
+
+
+def supported() -> tuple[bool, str]:
+    """Can this copy update itself?"""
+    m = mode()
+    if m == "installer":
+        return True, ""
+    if m == "portable":
+        return False, ("This is the portable (zip) copy. Install the app with the installer from the "
+                       "releases page to get automatic updates: " + RELEASES_URL)
     if not (ROOT / ".git").exists():
         return False, ("This copy isn't the auto-updating folder. Use \"Setup V4C Movie Master.bat\" "
                        "to get one that updates itself.")
@@ -149,12 +175,65 @@ def is_installed(sha: str) -> bool:
         return False
 
 
+def _http_get(url: str, timeout: float = 20, stream: bool = False):
+    import requests
+    r = requests.get(url, timeout=timeout, stream=stream,
+                     headers={"Accept": "application/vnd.github+json", "User-Agent": "V4CMovieMaster-updater"})
+    if r.status_code == 404:
+        raise UpdateError("No release has been published yet.")
+    if r.status_code != 200:
+        raise UpdateError(f"GitHub answered HTTP {r.status_code}.")
+    return r
+
+
+def check_release() -> UpdateInfo:
+    """Installed copies: is GitHub's latest release newer than this one?"""
+    info = UpdateInfo(mode="installer")
+    try:
+        try:
+            rel = _http_get(API_LATEST).json()
+        except UpdateError:
+            raise
+        except Exception as e:
+            raise UpdateError("Couldn't reach GitHub (no internet?).") from e
+        tag = str(rel.get("tag_name") or "")
+        info.remote_version = tag.lstrip("vV")
+        info.remote_sha = tag
+        if version_tuple(info.remote_version) <= version_tuple(__version__):
+            return info
+        assets = rel.get("assets") or []
+        setup = next((a for a in assets if SETUP_RE.match(str(a.get("name", "")))), None)
+        if setup is None:
+            raise UpdateError(f"Release {tag} has no installer attached.")
+        info.asset_url = str(setup.get("browser_download_url") or "")
+        info.asset_size = int(setup.get("size") or 0)
+        sums = next((a for a in assets if str(a.get("name", "")) == setup["name"] + ".sha256"), None)
+        if sums is not None:
+            try:
+                info.asset_sha256 = _http_get(sums["browser_download_url"]).text.split()[0].strip().lower()
+            except Exception:
+                info.asset_sha256 = ""
+        try:
+            info.remote_changelog = _http_get(f"{RAW}/{tag}/{CHANGELOG_IN_REPO}").text
+        except Exception:
+            info.remote_changelog = str(rel.get("body") or "")
+        mine = version_tuple(__version__)
+        info.behind = max(1, sum(1 for r in parse_changelog(info.remote_changelog)
+                                 if version_tuple(r.version) > mine))
+        info.available = True
+    except UpdateError as e:
+        info.error = str(e)
+    return info
+
+
 def check(fetch: bool = True) -> UpdateInfo:
-    """Is GitHub's copy of this branch ahead of this one? Never raises; see ``error``."""
+    """Is there a newer version on GitHub? Never raises; see ``error``."""
     ok, note = supported()
     if not ok:
         return UpdateInfo(supported=False, note=note)
-    info = UpdateInfo()
+    if mode() == "installer":
+        return check_release()
+    info = UpdateInfo(mode="git")
     try:
         up = _upstream()
         if fetch:
@@ -172,12 +251,57 @@ def check(fetch: bool = True) -> UpdateInfo:
     return info
 
 
-def apply(log=lambda m: None) -> str:
-    """Install the update: pull, refresh dependencies when they changed. Returns the new version.
-    Raises UpdateError (nothing is changed when the pull can't fast-forward)."""
+_downloaded: Path | None = None        # installer mode: the verified setup.exe, run by restart()
+
+
+def download_installer(info: UpdateInfo, log=lambda m: None) -> Path:
+    """Download the release's setup.exe to a temp folder and verify it."""
+    import hashlib
+    import tempfile
+    if not info.asset_url.startswith(f"https://github.com/{REPO}/releases/download/"):
+        raise UpdateError("Unexpected download address for the update.")
+    name = info.asset_url.rsplit("/", 1)[-1]
+    if not SETUP_RE.match(name):
+        raise UpdateError("Unexpected installer name.")
+    folder = Path(tempfile.gettempdir()) / "V4CMovieMaster-update"
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / name
+    log(f"Downloading {name}…")
+    h = hashlib.sha256()
+    size = 0
+    try:
+        r = _http_get(info.asset_url, timeout=60, stream=True)
+        with open(dest, "wb") as f:
+            for chunk in r.iter_content(1 << 20):
+                f.write(chunk)
+                h.update(chunk)
+                size += len(chunk)
+    except UpdateError:
+        raise
+    except Exception as e:
+        raise UpdateError(f"The download failed: {e}") from e
+    if info.asset_size and size != info.asset_size:
+        raise UpdateError("The download was incomplete. Try again.")
+    if info.asset_sha256 and h.hexdigest() != info.asset_sha256:
+        dest.unlink(missing_ok=True)
+        raise UpdateError("The downloaded installer didn't match its checksum, so it wasn't run.")
+    return dest
+
+
+def apply(log=lambda m: None, info: UpdateInfo | None = None) -> str:
+    """Install the update. Git: pull, refresh dependencies when they changed. Installer: download and
+    verify the new setup.exe (``restart()`` runs it). Returns the new version. Raises UpdateError
+    (nothing is changed when the pull can't fast-forward or the download fails)."""
+    global _downloaded
     ok, note = supported()
     if not ok:
         raise UpdateError(note)
+    if mode() == "installer":
+        info = info if info is not None and info.asset_url else check_release()
+        if info.error or not info.available:
+            raise UpdateError(info.error or "No newer version found.")
+        _downloaded = download_installer(info, log)
+        return info.remote_version
     dirty = git("status", "--porcelain", "--untracked-files=no", timeout=20)
     if dirty:
         raise UpdateError("Files in the app folder were edited, so git won't overwrite them. "
@@ -214,9 +338,22 @@ def python_exe(console: bool = False) -> str:
 
 
 def restart(env: dict | None = None) -> None:
-    """Start a fresh copy of the app (the caller then quits this one)."""
-    cmd = [python_exe(), str(ROOT / "app.py")]
-    kw = {"cwd": str(ROOT), "env": env or dict(os.environ), "stdin": subprocess.DEVNULL,
+    """Start the new version (the caller then quits this one). Installed copies: run the downloaded
+    installer silently; it waits for this app to close, replaces its files and starts it again."""
+    env = dict(env or os.environ)
+    env["V4C_JUST_UPDATED"] = "1"            # the new copy won't try to update itself again at once
+    if mode() == "installer":
+        if _downloaded is None:
+            raise UpdateError("The update hasn't been downloaded.")
+        cmd = [str(_downloaded), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
+               f"/DIR={app_dir()}"]
+        if not os.access(app_dir(), os.W_OK):
+            cmd.append("/ALLUSERS")             # installed for all users: Windows asks for admin rights
+        cwd = str(_downloaded.parent)
+    else:
+        cmd = [python_exe(), str(ROOT / "app.py")]
+        cwd = str(ROOT)
+    kw = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL,
           "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
     if sys.platform == "win32":
         kw["creationflags"] = 0x00000008 | 0x00000200          # DETACHED_PROCESS | NEW_PROCESS_GROUP

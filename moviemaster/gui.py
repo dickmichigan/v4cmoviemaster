@@ -2177,6 +2177,7 @@ class MainWindow(QMainWindow):
         self._update_checking = True
         if manual and self.settings_page is not None:
             self.settings_page.set_update_busy("Checking for updates…")
+        self._startup_check = startup
 
         def work():
             from . import updater
@@ -2198,6 +2199,36 @@ class MainWindow(QMainWindow):
         self._show_update_state()
         if manual and info.available:
             self.install_update()                 # you asked: offer it right away
+        elif getattr(self, "_startup_check", False) and info.available and self._may_update_on_launch():
+            self._auto_update(info)
+        self._startup_check = False
+
+    # Update on launch (Settings → Updates, on by default): a new version found by the startup check
+    # is installed straight away, but only while the app is idle (nothing queued, running or
+    # unsaved), and never twice in a row. No questions, no popups: a throbber on the Settings tab.
+    def _idle_for_update(self) -> bool:
+        return not self.jobs and not self._busy_work()
+
+    def _may_update_on_launch(self) -> bool:
+        return (self.settings.get("update_on_launch", True) and os.environ.get("V4C_JUST_UPDATED") != "1"
+                and self._idle_for_update())
+
+    def _auto_update(self, info):
+        self._updating = self._auto_updating = True
+        v = info.remote_version or "the new version"
+        self.update_badge.set_busy(0, 0.0)
+        self.update_badge.setToolTip(f"Updating to {v}…")
+        if self.settings_page is not None:
+            self.settings_page.set_update_busy(f"Updating to {v}…")
+        self.log_app(f"Update on launch: installing {v}…")
+
+        def work():
+            from . import updater
+            try:
+                self._update_sig.installed.emit(updater.apply(info=info), "")
+            except Exception as e:
+                self._update_sig.installed.emit("", str(e))
+        threading.Thread(target=work, daemon=True, name="update-on-launch").start()
 
     def _busy_work(self) -> list[str]:
         """What an update restart would interrupt."""
@@ -2248,7 +2279,7 @@ class MainWindow(QMainWindow):
         def work():
             from . import updater
             try:
-                ver = updater.apply(log=lambda m: None)
+                ver = updater.apply(log=lambda m: None, info=info)
                 self._update_sig.installed.emit(ver, "")
             except Exception as e:
                 self._update_sig.installed.emit("", str(e))
@@ -2256,13 +2287,27 @@ class MainWindow(QMainWindow):
 
     def _update_installed_done(self, version: str, error: str):
         from . import updater
+        auto = getattr(self, "_auto_updating", False)
+        self._auto_updating = False
         if error:
             self._updating = False
             self.log_app(f"✘ Update failed: {error}")
             self._show_update_state()
             if self.settings_page is not None:
                 self.settings_page.update_status.setText(f"The update couldn't be installed: {error}")
-            QMessageBox.warning(self, "Update", f"The update couldn't be installed.\n\n{error}")
+            if not auto:                           # you pressed the button: say so; on launch: log only
+                QMessageBox.warning(self, "Update", f"The update couldn't be installed.\n\n{error}")
+            return
+        if auto and not self._idle_for_update():
+            # you started working while it downloaded: don't restart under you
+            self._updating = False
+            self._show_update_state()
+            msg = (f"Version {version} is installed and starts next time you open the app."
+                   if updater.mode() == "git" else
+                   f"Version {version} is ready: press Update and restart in Settings → Updates when it suits you.")
+            self.log_app(msg)
+            if self.settings_page is not None:
+                self.settings_page.update_status.setText(msg)
             return
         self.log_app(f"Updated to {version}. Restarting…")
         env = dict(os.environ)

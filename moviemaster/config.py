@@ -101,6 +101,7 @@ DEFAULT_SETTINGS = {
     "speed_in_megabytes": False,       # upload speed on the Library cards: Mbps (False) or MB/s
     "duplicate_encode": "ask",         # an encoded movie already exists: ask / cancel / overwrite / copy
     "duplicate_upload": "ask",         # a movie's folder is already on the server: the same choices
+    "update_on_launch": True,          # Settings → Updates: install a new version as the app starts (when idle)
     "notify_updates": True,            # badge on the Settings tab when an update is waiting (never a popup)
     "update_pending": {},              # {"sha", "version"}: newest commit found on GitHub, until installed
     "auto_start": False,         # start as soon as files are dropped (off: review the preview first)
