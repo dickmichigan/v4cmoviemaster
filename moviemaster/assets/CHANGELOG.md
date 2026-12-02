@@ -2,6 +2,11 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.1.4 (2026-12-02)
+
+- Fixed issue where Robert would reach through the screen and grab users. Grab strength has been
+  limited as a failsafe.
+
 ## 1.1.3 (2026-12-02)
 
 - **Windows installer**: install V4C Movie Master like any other Windows app, with a Start menu
