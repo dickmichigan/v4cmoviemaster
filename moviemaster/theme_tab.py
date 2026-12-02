@@ -112,7 +112,7 @@ class ThemeTab(QWidget):
         self.robert.setChecked(bool(settings.get("robert_background", True)))
         self.evil = QCheckBox("Evil mode")
         self.evil.setToolTip("Robert in negative")
-        self.evil.setChecked(bool(settings.get("robert_evil", False)))
+        self.evil.setChecked(bool(settings.get("robert_evil", True)))
         self.evil.setEnabled(self.robert.isChecked())
         self.robert.toggled.connect(self.evil.setEnabled)
         robert_row = QHBoxLayout()

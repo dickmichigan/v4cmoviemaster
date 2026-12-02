@@ -784,7 +784,7 @@ class MainWindow(QMainWindow):
         tl = QHBoxLayout(top)
         tl.setContentsMargins(16, 8, 10, 8)
         tl.setSpacing(10)
-        brand = _label("V4C Movie Master", "Brand")
+        brand = theme.TitleLabel("V4C Movie Master")     # Limelight, frosted gold
         tl.addWidget(brand)
         tl.addWidget(_label(f"v{__version__}", "Faint"))
         tl.addSpacing(18)
@@ -1260,7 +1260,7 @@ class MainWindow(QMainWindow):
     def _update_robert(self):
         """Show or hide the Robert background (Settings → Theme)."""
         on = bool(self.settings.get("robert_background", True))
-        evil = bool(self.settings.get("robert_evil", False))
+        evil = bool(self.settings.get("robert_evil", True))
         if on and self.robert is not None:
             self.robert.set_evil(evil)
         elif on and self.robert is None:

@@ -129,7 +129,7 @@ DEFAULT_SETTINGS = {
     "theme_palette": {},               # colour roles that differ from the default (see theme.DEFAULT_PALETTE)
     "check_source_damage": True,       # sample each source for corruption (see integrity.py)
     "robert_background": True,         # Settings → Theme: the newsprint Robert backdrop over the window
-    "robert_evil": False,              # Settings → Theme → Evil mode: the negative version of it
+    "robert_evil": True,               # Settings → Theme → Evil mode: the negative version of it
     "ui_scale": 1.0,                   # 1.0 = 100 %; applied at startup
     # bunny.net
     "bunny_storage_zone": "",
@@ -189,6 +189,11 @@ def load_settings() -> dict:
     for k in ("metadata_provider", "tmdb_api_key", "metadata_language"):
         settings.pop(k, None)
     # Built-in presets added in a later version are offered once (one you then delete stays gone).
+    # 1.1.2: Evil mode became the default. Switch it on once for settings saved before that (they
+    # stored the old default); turning it off afterwards sticks.
+    if not settings.get("_evil_default_applied"):
+        settings["robert_evil"] = True
+        settings["_evil_default_applied"] = True
     offered = set(settings.get("_presets_offered") or [])
     if settings.get("presets"):
         have = {p.get("name") for p in settings["presets"]}

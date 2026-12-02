@@ -2,6 +2,13 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.1.2 (2026-12-02)
+
+- The title in the top bar uses **Limelight** (SIL Open Font License, bundled with the app) in
+  frosted, reflective bronze with a subtle drop shadow, the same in every colour scheme.
+- **Evil mode** is now on by default (switched on once for existing settings; turning it off in
+  Settings → Theme sticks).
+
 ## 1.1.1 (2026-12-02)
 
 - New built-in theme: **Twilight**, Midnight with a gentle lavender lean (violet-navy greys and a

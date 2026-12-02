@@ -1645,6 +1645,87 @@ class NavButton(QPushButton):
         self._place()
 
 
+class TitleLabel(QWidget):
+    """The app's name in the top bar: Limelight (SIL Open Font License, bundled in assets/fonts) in
+    frosted, reflective bronze, the same in every colour scheme, over a subtle drop shadow."""
+
+    FAMILY = None                  # the bundled font's family, once loaded ("" = not available)
+    FONT_FILE = "Limelight-Regular.ttf"
+    POINT_SIZE = 13.5
+    TRACKING = 0.4                 # extra letter spacing in points
+    # frosted bronze, top -> bottom: pale highlight, a darker band, a bright "horizon" reflection just
+    # below the middle, deep bronze, and a little reflected light at the bottom edge
+    GOLD = ((0.00, "#f3e4cf"), (0.20, "#d9b893"), (0.40, "#9c6e44"), (0.48, "#7f5633"), (0.53, "#ecd3b0"),
+            (0.62, "#c39a6e"), (0.83, "#7a5232"), (1.00, "#ad8560"))
+    SHADOW = ((1.4, 120), (2.4, 45))    # (offset in px, alpha): a crisp near shadow and a soft far one
+
+    def __init__(self, text: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._text = text
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setAccessibleName(text)
+
+    @classmethod
+    def family(cls) -> str:
+        if cls.FAMILY is None:
+            cls.FAMILY = ""
+            try:
+                from PySide6.QtGui import QFontDatabase
+                from .icon import assets_dir
+                fid = QFontDatabase.addApplicationFont(str(assets_dir() / "fonts" / cls.FONT_FILE))
+                fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
+                cls.FAMILY = fams[0] if fams else ""
+            except Exception:
+                cls.FAMILY = ""
+        return cls.FAMILY
+
+    def _font(self) -> QFont:
+        fam = self.family()
+        f = QFont(fam) if fam else QFont(self.font())
+        if not fam:                            # the font couldn't be loaded: the UI font, bold
+            f.setWeight(QFont.Weight.Bold)
+        f.setPointSizeF(self.POINT_SIZE)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, self.TRACKING * self.logicalDpiY() / 72.0)
+        return f
+
+    def _path(self) -> QPainterPath:
+        path = QPainterPath()
+        path.addText(QPointF(0, 0), self._font(), self._text)
+        return path
+
+    def sizeHint(self) -> QSize:
+        r = self._path().boundingRect()
+        pad = max(o for o, _a in self.SHADOW) + 2
+        return QSize(int(r.width() + pad * 2) + 1, int(QFontMetricsF(self._font()).height() + pad * 2))
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def paintEvent(self, _e):
+        path = self._path()
+        r = path.boundingRect()
+        path.translate(1 - r.left(), (self.height() - r.height()) / 2 - r.top() - 1)
+        r = path.boundingRect()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        for off, alpha in reversed(self.SHADOW):         # soft far shadow first, then the near one
+            p.setBrush(QColor(0, 0, 0, alpha))
+            p.drawPath(path.translated(off * 0.35, off))
+        g = QLinearGradient(0, r.top(), 0, r.bottom())
+        for at, c in self.GOLD:
+            g.setColorAt(at, QColor(c))
+        p.setBrush(g)
+        p.drawPath(path)
+        # frost: a faint pale sheen over the upper half
+        sheen = QLinearGradient(0, r.top(), 0, r.top() + r.height() * 0.55)
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 46))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.setBrush(sheen)
+        p.drawPath(path)
+
+
 class BottomFade(QWidget):
     """A soft gradient over the bottom edge of a scroll area, so content fades out instead of being
     cut off; hidden when scrolled to the bottom (or when nothing scrolls). ``strength`` (0..1) is how
