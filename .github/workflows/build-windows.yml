@@ -141,13 +141,15 @@ jobs:
             dist/V4CMovieMaster-*-win64.zip
             dist/V4CMovieMaster-*.sha256
 
-      # A release made on GitHub's website (this run, or a later push of the same version while it still
-      # has no installer): attach the files, keep its title, fill in the notes only if it has none.
+      # A release made on GitHub's website (this run, or a later push of the same version to the release
+      # branch while it still has no installer; never from dev branches): attach the files, keep its
+      # title, fill in the notes only if it has none.
       - name: "Attach to the release (keep its title; it has notes)"
         if: >-
           !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) &&
           steps.rel.outputs.exists == 'true' && steps.rel.outputs.empty_body != 'true' &&
-          (github.event_name == 'release' || steps.rel.outputs.needs_files == 'true')
+          (github.event_name == 'release' ||
+           (steps.rel.outputs.needs_files == 'true' && github.ref_name == github.event.repository.default_branch))
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.rel.outputs.tag }}
@@ -161,7 +163,8 @@ jobs:
         if: >-
           !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) &&
           steps.rel.outputs.exists == 'true' && steps.rel.outputs.empty_body == 'true' &&
-          (github.event_name == 'release' || steps.rel.outputs.needs_files == 'true')
+          (github.event_name == 'release' ||
+           (steps.rel.outputs.needs_files == 'true' && github.ref_name == github.event.repository.default_branch))
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.rel.outputs.tag }}
