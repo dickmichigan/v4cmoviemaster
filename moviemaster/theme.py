@@ -1647,16 +1647,16 @@ class NavButton(QPushButton):
 
 class TitleLabel(QWidget):
     """The app's name in the top bar: Limelight (SIL Open Font License, bundled in assets/fonts) in
-    frosted, reflective bronze, the same in every colour scheme, over a subtle drop shadow."""
+    frosted bronze leaning silver, the same in every colour scheme, over a subtle drop shadow."""
 
     FAMILY = None                  # the bundled font's family, once loaded ("" = not available)
     FONT_FILE = "Limelight-Regular.ttf"
-    POINT_SIZE = 13.5
+    POINT_SIZE = 16.0
     TRACKING = 0.4                 # extra letter spacing in points
     # frosted bronze, top -> bottom: pale highlight, a darker band, a bright "horizon" reflection just
     # below the middle, deep bronze, and a little reflected light at the bottom edge
-    GOLD = ((0.00, "#d2b07f"), (0.20, "#bf9a70"), (0.40, "#a67c56"), (0.48, "#9d724d"), (0.53, "#cfa973"),
-            (0.62, "#b28e68"), (0.83, "#9b6f4d"), (1.00, "#a58567"))
+    GOLD = ((0.00, "#c3a880"), (0.20, "#b69a7b"), (0.40, "#a7896f"), (0.48, "#a48468"), (0.53, "#c1a47a"),
+            (0.62, "#ad9479"), (0.83, "#a38168"), (1.00, "#a58e7a"))
     SHADOW = ((1.4, 120), (2.4, 45))    # (offset in px, alpha): a crisp near shadow and a soft far one
 
     def __init__(self, text: str, parent: QWidget | None = None):

@@ -2,6 +2,10 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.1.7 (2026-12-02)
+
+- Title: larger, with a calmer gradient and a slightly cooler bronze that leans toward silver.
+
 ## 1.1.6 (2026-12-02)
 
 - The app checks for updates on startup, quietly in the background a moment after the window opens
