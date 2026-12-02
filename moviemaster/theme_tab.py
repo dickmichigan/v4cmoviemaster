@@ -18,7 +18,7 @@ from . import profiles
 from . import theme
 from . import themes
 
-SCALES = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]
+SCALES = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]    # as shown; applied × theme.SCALE_BASE
 KIND = "theme"
 
 
@@ -56,7 +56,7 @@ class ThemeTab(QWidget):
     def __init__(self, settings: dict, parent=None):
         super().__init__(parent)
         self.pal = theme.full_palette(settings.get("theme_palette") or {})
-        self.name = settings.get("theme_name") or themes.DEFAULT_NAME
+        self.name = themes.matching(self.pal) or settings.get("theme_name") or themes.DEFAULT_NAME
         self._rows: dict[str, tuple[_Swatch, QLineEdit]] = {}
 
         outer = QHBoxLayout(self)
@@ -151,7 +151,7 @@ class ThemeTab(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(grid_host)
         left.addWidget(scroll, 1)
-        reset = QPushButton("Reset to Coffee (default)")
+        reset = QPushButton(f"Reset to {themes.DEFAULT_NAME} (default)")
         reset.clicked.connect(lambda: self._load(themes.BUILTIN[themes.DEFAULT_NAME], themes.DEFAULT_NAME))
         left.addWidget(reset, 0, Qt.AlignmentFlag.AlignLeft)
         outer.addLayout(left, 3)

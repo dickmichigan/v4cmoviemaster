@@ -1927,8 +1927,8 @@ def main():
         encrypt_plain_files()             # login presets saved in plain text by older versions
     except Exception:
         pass
-    scale = float(startup.get("ui_scale") or 1.0)
-    if abs(scale - 1.0) > 0.01 and "QT_SCALE_FACTOR" not in os.environ:
+    scale = float(startup.get("ui_scale") or 1.0) * theme.SCALE_BASE   # "100 %" = 95 % of Qt's size
+    if abs(scale - 1.0) > 0.001 and "QT_SCALE_FACTOR" not in os.environ:
         os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"     # Settings → Theme → UI scale (needs a restart)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)

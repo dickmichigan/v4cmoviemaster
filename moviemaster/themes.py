@@ -1,6 +1,6 @@
 """Theme presets: the built-in colour schemes and the user's saved ones.
 
-The built-in schemes are made from the default ("Coffee") palette by moving each colour's hue and
+The built-in schemes are made from the base ("Coffee") palette by moving each colour's hue and
 saturation, then re-solving its lightness so its *luminance* (perceived brightness) is exactly what
 it was. Every light/dark relationship, and so all the contrast, carries over: only the colour
 changes. Task-state colours (in progress, finished, failed) keep their meaning and stay as they are.
@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import colorsys
 
-from .theme import DEFAULT_PALETTE, PALETTE_KEYS
+from .theme import COFFEE_PALETTE, PALETTE_KEYS
 
 ACCENT_KEYS = {"accent", "accent_hi", "accent_dim", "accent_text", "select", "select_border", "tab_border"}
 FIXED_KEYS = {"running", "running_card", "done", "done_card", "failed", "failed_card", "danger_text"}
-DEFAULT_NAME = "Coffee"
+DEFAULT_NAME = "Midnight"     # the app's default scheme
+BASE_NAME = "Coffee"          # the scheme the others are derived from
 
 
 def _lin(c: float) -> float:
@@ -55,7 +56,7 @@ def derive(name: str, surface_shift: float, surface_sat: float, accent_shift: fl
            accent_sat: float) -> dict:
     out = {}
     for k in PALETTE_KEYS:
-        v = DEFAULT_PALETTE[k]
+        v = COFFEE_PALETTE[k]
         if k in FIXED_KEYS:
             out[k] = v
         elif k in ACCENT_KEYS:
@@ -74,12 +75,14 @@ _RECIPES = {
     "Slate": (180, 0.35, 150, 0.9),         # near-neutral cool greys, teal accent
 }
 
-BUILTIN: dict[str, dict] = {DEFAULT_NAME: dict(DEFAULT_PALETTE)}
-BUILTIN.update({n: derive(n, *r) for n, r in _RECIPES.items()})
+BUILTIN: dict[str, dict] = {n: derive(n, *r) for n, r in _RECIPES.items() if n == DEFAULT_NAME}
+BUILTIN[BASE_NAME] = dict(COFFEE_PALETTE)
+BUILTIN.update({n: derive(n, *r) for n, r in _RECIPES.items() if n != DEFAULT_NAME})
 
 
 def matching(palette: dict) -> str | None:
     """The built-in scheme a palette is identical to, if any."""
+    from .theme import DEFAULT_PALETTE
     full = {k: palette.get(k, DEFAULT_PALETTE[k]).lower() for k in PALETTE_KEYS}
     for name, p in BUILTIN.items():
         if all(full[k] == p[k].lower() for k in PALETTE_KEYS):

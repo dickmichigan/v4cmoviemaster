@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QGraphicsEffect, 
 # cards that sit on them, a cooler grey for inputs, and caramel as the single accent.
 # Every colour the app draws comes from these roles (Settings → Theme edits them); a few tints,
 # like the green "finished" and red "failed" cards, are derived from them in set_palette().
-DEFAULT_PALETTE = {
+# This is the "Coffee" scheme: the base every built-in scheme is derived from (see themes.py). The
+# app's default scheme (DEFAULT_PALETTE, below) is "Midnight".
+COFFEE_PALETTE = {
     # backgrounds
     "bg": "#121110",             # page: near-black charcoal
     "panel": "#1b1918",          # panels: neutral grey
@@ -78,6 +80,20 @@ PALETTE_GROUPS = [
     ("Other", [("danger_text", "Delete / remove text")]),
 ]
 PALETTE_KEYS = [k for _, rows in PALETTE_GROUPS for k, _ in rows]
+
+
+# "100 %" UI scale draws everything at 95 % of Qt's natural size; every other step is relative to
+# it (Settings → Theme → UI scale shows and saves the user-facing value).
+SCALE_BASE = 0.95
+
+
+def _default_palette() -> dict:
+    from .themes import BUILTIN, DEFAULT_NAME      # themes.py derives the schemes from COFFEE_PALETTE
+    return dict(BUILTIN[DEFAULT_NAME])
+
+
+# The app's default colours ("Midnight"). Saved themes are stored as the roles that differ from it.
+DEFAULT_PALETTE = _default_palette()
 STATE_GROUPS = ("In progress", "Finished", "Failed")     # Theme tab: each has its own Reset
 
 # pill kind -> (text colour, rgb for tinted background/border). "accent" and "neutral" follow the

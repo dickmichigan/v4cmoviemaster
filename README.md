@@ -232,8 +232,8 @@ You can also drag movie files onto the `.exe` icon to queue them.
   <img src="docs/screenshots/theme_tab.png" width="900" alt="Settings, Theme tab: presets, UI scale, colour fields and a live preview">
 </p>
 
-* **Presets.** Five built-in schemes: **Coffee** (the default), **Midnight**, **Forest**, **Plum** and
-  **Slate**. They're made from Coffee by changing each colour's hue and saturation while keeping its
+* **Presets.** Five built-in schemes: **Midnight** (the default), **Coffee**, **Forest**, **Plum** and
+  **Slate**. They're all made from Coffee by changing each colour's hue and saturation while keeping its
   exact *luminance* (perceived brightness), so every light/dark relationship and all the contrast
   are the same, only the colour changes. The task-state colours are shared by every scheme:
   in progress is caramel orange-yellow (running cards, progress bars, throbbers, the tab badges),
@@ -244,8 +244,9 @@ You can also drag movie files onto the `.exe` icon to queue them.
   updates as you go.
 * **Save as…** stores the colours as a named theme; **Import…** / **Export…** share them as a
   `.json` file; **Delete** removes a saved one; **Open folder** shows
-  `%APPDATA%\V4CMovieMaster\profiles\theme\`. *Reset to Coffee* goes back to the default.
-* **UI scale** (80–200 %) makes everything bigger or smaller.
+  `%APPDATA%\V4CMovieMaster\profiles\theme\`. *Reset to Midnight* goes back to the default.
+* **UI scale** (80–200 %) makes everything bigger or smaller. *100 %* is a little more compact than
+  Windows' own size (95 % of it), and the other steps scale from there.
 * Saving switches the colours straight away. A few parts, and the UI scale, finish switching after
   a restart, which the app offers to do for you.
 

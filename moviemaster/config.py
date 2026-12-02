@@ -104,7 +104,7 @@ DEFAULT_SETTINGS = {
     "default_volume_db": 0.0,
     "default_drc": 6.0,                  # compressor ratio N:1, 0 = off
     # look (Settings → Theme)
-    "theme_name": "Coffee",            # the preset the colours came from (informational)
+    "theme_name": "Midnight",          # the preset the colours came from (informational)
     "theme_palette": {},               # colour roles that differ from the default (see theme.DEFAULT_PALETTE)
     "ui_scale": 1.0,                   # 1.0 = 100 %; applied at startup
     # bunny.net
