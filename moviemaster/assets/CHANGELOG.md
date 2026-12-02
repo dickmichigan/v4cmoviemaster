@@ -2,6 +2,10 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.1.5 (2026-12-02)
+
+- Title: the bronze is a touch darker and less saturated.
+
 ## 1.1.4 (2026-12-02)
 
 - Title: even calmer bronze bands, with a little more warmth back in the colour.
