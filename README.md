@@ -587,7 +587,7 @@ contain `{{token}}` placeholders:
 |---|---|
 | Movie | `display_title` ("Uncle Buck (1989)"), `title original_title year slug imdb_id tmdb_id overview tagline genres cast director rating content_rating release_date poster_url backdrop_url source_filename` |
 | Runtime | `duration` (whole seconds, e.g. 5980), `runtime_seconds` (exact), `runtime_minutes`, `runtime_hms` ("01:39:40") |
-| Videos | `video_N_url video_N_quality` (1080/720) `video_N_label video_N_filename video_N_size video_N_width video_N_height video_N_bitrate_kbps`; `sources` (all, in the format above); `videos` (all fields) |
+| Videos | `video_N_url video_N_quality` (always one of 2160 / 1080 / 720 / 480, the only values the player accepts: the nearest to the video's real size, judged as 16:9, so 1920×800 is 1080 and a 576-line PAL video 480) `video_N_label video_N_filename video_N_size video_N_width video_N_height video_N_bitrate_kbps`; `sources` (all, in the format above); `videos` (all fields) |
 | Subtitles | `subtitle_N_url subtitle_N_name` ("English", "Spanish (Forced)") `subtitle_N_language subtitle_N_label subtitle_N_filename subtitle_N_default subtitle_N_forced`; `textTracks` (all, in the format above); `subtitles`, `subtitle_urls` |
 | Locations | `manifest_url folder_url remote_folder` |
 | Other | `generated_at` |

@@ -242,7 +242,7 @@ Movie:      display_title ("Uncle Buck (1989)"), title, original_title,
             poster_url, backdrop_url, source_filename
 Runtime:    duration (whole seconds, e.g. 5980), runtime_seconds (exact),
             runtime_minutes, runtime_hms ("01:39:40")
-Videos:     video_N_url, video_N_quality (1080, 720…), video_N_label,
+Videos:     video_N_url, video_N_quality (2160 / 1080 / 720 / 480 only), video_N_label,
             video_N_filename, video_N_size, video_N_width, video_N_height,
             video_N_bitrate_kbps   (N = 1, 2, …)
             sources: every video as {url, contentType, quality}

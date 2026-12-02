@@ -245,12 +245,30 @@ def manifest_name(settings: dict, pkg: Package, names: dict | None = None) -> st
     return name if name.lower().endswith(".json") and len(name) > 5 else (name or "movie") + ".json"
 
 
+QUALITY_SLOTS = (2160, 1080, 720, 480)   # the only "quality" values the player's manifest parser accepts
+
+
+def quality_slot(width, height) -> int | None:
+    """The player's quality slot for a ``width`` x ``height`` picture. Judged by the 16:9 height the
+    picture is equivalent to, so a 1920x800 widescreen film is 1080, a 1280x534 one 720 and a
+    720x576 PAL DVD (or a custom 576p stream) 480; the nearest slot wins (a tie goes up)."""
+    w, h = int(width or 0), int(height or 0)
+    eq = max(h, round(w * 9 / 16))
+    if eq <= 0:
+        return None
+    return min(QUALITY_SLOTS, key=lambda s: (abs(s - eq), -s))
+
+
 def _quality(v: dict) -> Optional[int]:
-    """1080 / 720 …: the version's target height (not the cropped picture height)."""
-    if v.get("quality"):
-        return int(v["quality"])
-    m = re.search(r"(\d{3,4})", str(v.get("label", "")))
-    return int(m.group(1)) if m else v.get("height")
+    """The manifest's quality for a video: one of QUALITY_SLOTS. From the real encoded size when
+    package.json has it, else from the version's target height (1080 / 720 / a custom 576 …)."""
+    if v.get("width") and v.get("height"):
+        return quality_slot(v["width"], v["height"])
+    target = v.get("quality")
+    if not target:
+        m = re.search(r"(\d{3,4})", str(v.get("label", "")))
+        target = int(m.group(1)) if m else v.get("height")
+    return quality_slot(round(int(target) * 16 / 9), target) if target else None
 
 
 def _subtitle_name(s: dict) -> str:
