@@ -1696,6 +1696,7 @@ class MainWindow(QMainWindow):
             self._anchor, self._anchor_pos = None, 0
         self._check_duplicates([j for j in self.jobs if j.state == READY])
         if not any(j.state in (READY, ANALYZING) for j in self.jobs):
+            self._set_line_state("idle")         # everything skipped (e.g. "already encoded"): nothing ran
             return
         self._start_worker()
 
@@ -1805,8 +1806,10 @@ class MainWindow(QMainWindow):
             self.thread.wait()
         self.thread = None
         self.worker = None
-        # Reached the queue line: it turns green until the next start. (Stopped: back to grey.)
-        self._set_line_state("idle" if self._stopping else "done")
+        # Reached the queue line: it turns green until the next start, but only if something was
+        # actually encoded. (Stopped, or everything skipped / cancelled / failed: back to grey.)
+        encoded = any(j.state == DONE for j in self._run_jobs if j in self.jobs)
+        self._set_line_state("done" if encoded and not self._stopping else "idle")
         self.log_app("Queue stopped." if self._stopping else "Queue finished.")
         run = [j for j in self._run_jobs if j in self.jobs]
         if run:
