@@ -180,6 +180,11 @@ def set_palette(pal: dict | None = None) -> dict:
     # what gets encoded (1080p 3200k, H.264 x264 2-pass, ...): Settings → Theme → Encode pills, a
     # near-neutral grey with a hint of the accent
     PILLS["encode"] = encode_pill_colours(p)
+    # "ready" green eased towards the card: the metadata pill's resting look, also the card's subs pill
+    fg, (r, g, b) = PILLS["copy"]
+    cr, cg, cb = _rgb(p["card"])
+    PILLS["ready_faint"] = (mix(fg, p["card"], 0.4),
+                            (round(r + (cr - r) * 0.45), round(g + (cg - g) * 0.45), round(b + (cb - b) * 0.45)))
     GO.update(go_colors(p))
     return p
 
@@ -646,6 +651,16 @@ class Pill(QLabel):
             return
         self._rgb = rgb
         self.setStyleSheet(_re.sub(r"color: [^;]+;", f"color: {fg};", self.styleSheet(), count=1))
+        self.update()
+
+    def set_edited(self, edited: bool):
+        """Thick outline (a value changed from its default) on or off."""
+        import re as _re
+        if edited == self._edited:
+            return
+        self._edited, self._bw = edited, 3 if edited else 2
+        self.setStyleSheet(_re.sub(r"border: \d+px solid transparent", f"border: {self._bw}px solid transparent",
+                                   self.styleSheet(), count=1))
         self.update()
 
     def pulse(self, times: int = 3, ms: int = 520):

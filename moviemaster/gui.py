@@ -180,13 +180,13 @@ class JobItem(CardRow):
         bar_box.addWidget(self.clear_btn)
         bar_box.addWidget(self.trash)
         # volume boost, adjustable right here: click for a list of levels, or scroll over it (±1 dB)
-        self.vol = Pill("Vol +0 dB", "neutral", small=True, clickable=True)
+        self.vol = Pill("Vol +0 dB", "audio", small=True, clickable=True)
         self.vol.clicked.connect(self._volume_menu)
         self.vol.installEventFilter(self)
         bar_box.addSpacing(2)
         bar_box.addWidget(self.vol)
         # audio channels, right next to it: the most the source has (up to 5.1) unless changed here
-        self.ch = Pill("Stereo", "neutral", small=True, clickable=True)
+        self.ch = Pill("Stereo", "audio", small=True, clickable=True)
         self.ch.clicked.connect(self._channels_menu)
         bar_box.addWidget(self.ch)
         bar_box.addSpacing(4)
@@ -274,7 +274,7 @@ class JobItem(CardRow):
         self.trash.setEnabled(done)
         vol = self._volume()
         self.vol.setText(f"Vol {vol:+g} dB" if vol else "Vol 0 dB")
-        self.vol.set_kind("accent" if vol else "neutral")
+        self.vol.set_edited(bool(vol))          # aqua, as in the preview; thick outline when changed
         self.vol.setEnabled(self._volume_editable())
         self.vol.setToolTip("Volume boost for this movie (every stream that doesn't have its own): click for "
                             "levels, or scroll over it" if self._volume_editable() else
@@ -282,7 +282,7 @@ class JobItem(CardRow):
         ch = self._channels()
         self.ch.setText(self.CHANNEL_NAMES[ch])
         changed = ch != self._channel_options()[0]
-        self.ch.set_kind("accent" if changed else "neutral")
+        self.ch.set_edited(bool(changed))
         self.ch.setEnabled(self._volume_editable() and j.analysis is not None)
         self.ch.setToolTip("Audio channels: click to change (the default is the most the source has, up to 5.1; "
                            "never upmixed)" if self._volume_editable() else
@@ -322,7 +322,8 @@ class JobItem(CardRow):
                     target = ("video", n_video) if k == "encode" else ("sub", 0)
                     n_video += k == "encode"
                     edited = k == "encode" and t.endswith(" *")       # changed for this stream: thick outline
-                    sp = Pill(t[:-2] if edited else t, k, small=True, clickable=True, edited=edited)
+                    sp = Pill(t[:-2] if edited else t, "ready_faint" if k == "sub" else k, small=True,
+                              clickable=True, edited=edited)
                     sp.setToolTip("No subtitle track chosen: click to add one" if t == "no subs" else
                                   ("Bitrate changed for this stream. " if edited else "")
                                   + "Click to change this stream's bitrate" if k == "encode" else

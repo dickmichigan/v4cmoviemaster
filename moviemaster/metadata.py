@@ -134,15 +134,18 @@ def lookup(settings: dict, title: str, year, imdb_id=None) -> dict:
             if not _not_found(e):
                 raise
     best = fuzzy_match(key, title, year)
-    if best is None:
+    if best is not None:
+        return omdb_lookup(key, title, year, best)
+    found = spelling_match(key, title, year)        # a typo inside a word: try likely corrections
+    if found is None:
         raise first
-    return omdb_lookup(key, title, year, best)
+    return found
 
 
 # --------------------------------------------------------------------------- loose matching
 _STOP = {"the", "a", "an", "and", "of", "in", "on", "to", "for", "with", "at", "by", "from", "part", "movie"}
 MATCH_THRESHOLD = 0.72                  # how alike (0..1) a search result must be to be taken
-SEARCH_LIMIT = 5                        # OMDb searches per lookup, at most (the free key allows 1000 a day)
+SEARCH_LIMIT = 4                        # OMDb searches per lookup, at most (the free key allows 1000 a day)
 
 
 def _not_found(e: Exception) -> bool:
@@ -150,13 +153,17 @@ def _not_found(e: Exception) -> bool:
     return "not found" in msg or "no match" in msg or "too many results" in msg
 
 
-def _norm(t: str) -> str:
-    """Lower case, no accents or punctuation, "&" as "and", a leading "the"/"a"/"an" dropped."""
+def _plain(t: str) -> str:
+    """Lower case, no accents or punctuation, "&" as "and"."""
     import unicodedata
     t = unicodedata.normalize("NFKD", str(t)).encode("ascii", "ignore").decode()
     t = t.lower().replace("&", " and ")
-    t = re.sub(r"[^a-z0-9]+", " ", t).strip()
-    return re.sub(r"^(the|a|an) ", "", t)
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def _norm(t: str) -> str:
+    """``_plain``, with a leading "the"/"a"/"an" dropped."""
+    return re.sub(r"^(the|a|an) ", "", _plain(t))
 
 
 def _words(t: str) -> list[str]:
@@ -200,6 +207,101 @@ def _queries(title: str) -> list[str]:
             seen.add(q)
             res.append(q)
     return res[:SEARCH_LIMIT]
+
+
+# ---- spelling variants: a few likely corrections of the title's words, looked up in one batch
+# A typo usually brings in letter runs English rarely has ("godfahter": "fah", "aht"); the
+# corrected word swaps them for common ones ("godfather": "fat", "ath"). Candidates are the
+# one-slip edits of each word, ranked by how much more English they look, minus a cost for
+# the kind of slip (a swap or a doubled letter is cheaper than a stray or missing letter).
+SPELLING_VARIANTS = 8                   # titles looked up (all at once) when nothing else matched
+PLURAL_VARIANTS = 2                     # of those, ones with an "s" added or dropped
+PLAUSIBLE_WORD = 3.0                    # _english() score above which a word looks correctly spelled
+_LETTERS = "abcdefghijklmnopqrstuvwxyz"
+_VOWELS = "aeiou"
+
+
+def _english(word: str) -> float:
+    """How English-like ``word`` looks: the average commonness of its letter trios, pulled down
+    by its rarest one."""
+    from .trigrams import TRIGRAM_LEVEL
+    w = "^" + word + "$"
+    levels = [TRIGRAM_LEVEL.get(w[i:i + 3], -4) for i in range(len(w) - 2)]
+    return sum(levels) / len(levels) + 0.3 * min(levels)
+
+
+def _edits(w: str) -> dict[str, float]:
+    """The one-slip typos of ``w``, undone, each with a cost for how unlikely that slip is."""
+    out: dict[str, float] = {}
+
+    def add(v, cost):
+        if v != w and out.get(v, 99) > cost:
+            out[v] = cost
+    for i in range(len(w) - 1):
+        add(w[:i] + w[i + 1] + w[i] + w[i + 2:], 0)                 # two letters swapped
+    for i in range(len(w) + 1):
+        for c in _LETTERS:                                           # a letter left out
+            add(w[:i] + c + w[i:], 0.5 if c in _VOWELS or (i and w[i - 1] == c) else 1)
+    for i, ch in enumerate(w):
+        add(w[:i] + w[i + 1:], 0.3 if i and w[i - 1] == ch else 1)   # a stray letter
+        for c in _LETTERS:                                           # a wrong letter
+            add(w[:i] + c + w[i + 1:], 0.5 if ch in _VOWELS and c in _VOWELS else 1.2)
+    return out
+
+
+def _plurals(words: list[str]) -> list[str]:
+    """Titles with one word's plural "s" added or dropped, last word first (the usual slip)."""
+    out = []
+    for n in range(len(words) - 1, -1, -1):
+        w = words[n]
+        if len(w) < 3 or w in _STOP or w.isdigit() or (len(w) > 4 and _english(w) < PLAUSIBLE_WORD):
+            continue                    # (a garbled word's slip is the spelling, not the "s")
+        v = w[:-1] if w.endswith("s") and not w.endswith("ss") else w + "s"
+        out.append(" ".join(words[:n] + [v] + words[n + 1:]))
+    return out
+
+
+def spelling_variants(title: str, limit: int = SPELLING_VARIANTS) -> list[str]:
+    """Up to ``limit`` versions of ``title`` with one word changed: a couple with a plural "s"
+    added or dropped, then the likeliest single-typo corrections."""
+    words = _plain(title).split()
+    out = _plurals(words)[:min(PLURAL_VARIANTS, limit)]
+    cands = []
+    for n, w in enumerate(words):
+        if len(w) < 4 or w in _STOP or w.isdigit():
+            continue
+        base = _english(w)
+        for v, cost in _edits(w).items():
+            gain = _english(v) - base - 1.5 * cost
+            if gain > 0:
+                cands.append((gain, " ".join(words[:n] + [v] + words[n + 1:])))
+    cands.sort(key=lambda c: -c[0])
+    for _g, t in cands:
+        if len(out) >= limit:
+            break
+        if t not in out:
+            out.append(t)
+    return out
+
+
+def spelling_match(key: str, title: str, year) -> dict | None:
+    """Look the spelling variants up on OMDb all at once; the closest hit, or None."""
+    from concurrent.futures import ThreadPoolExecutor
+    variants = spelling_variants(title)
+    if not variants:
+        return None
+
+    def get(t):
+        try:
+            return omdb_lookup(key, t, None)
+        except MetadataError:
+            return None
+    with ThreadPoolExecutor(max_workers=len(variants)) as ex:
+        hits = [m for m in ex.map(get, variants) if m]
+    best = max(hits, key=lambda m: title_score(title, year, m["title"], m.get("year")), default=None)
+    if best is not None and title_score(title, year, best["title"], best.get("year")) >= MATCH_THRESHOLD:
+        return best
+    return None
 
 
 def omdb_search(key: str, query: str) -> list[dict]:
