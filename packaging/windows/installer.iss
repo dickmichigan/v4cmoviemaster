@@ -24,7 +24,10 @@
 
 #define AppName "V4C Movie Master"
 #define AppExe "V4CMovieMaster.exe"
-#define AppUserModelID "V4C.MovieMaster"
+#ifndef AppUserModelID
+  ; the taskbar identity; dev builds get "V4C.MovieMaster.Dev" from build.py (as the app itself uses)
+  #define AppUserModelID "V4C.MovieMaster"
+#endif
 
 [Setup]
 AppId={{1F42423E-2BF0-52F6-95BA-4467204478D5}

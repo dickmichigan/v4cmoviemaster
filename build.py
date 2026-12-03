@@ -89,6 +89,8 @@ def main(argv: list[str]) -> int:
         defines = [f"/DAppVersion={__version__}", f"/DSourceDir={DIST}", f"/DOutputDir={ROOT / 'dist'}"]
         if ico:
             defines.append(f"/DIconFile={ico}")
+        from moviemaster.desktop import app_id
+        defines.append(f"/DAppUserModelID={app_id()}")      # the shortcuts' taskbar identity
         r = subprocess.run([str(iscc), "/Q", *defines, str(ROOT / "packaging" / "windows" / "installer.iss")])
         if r.returncode != 0:
             print("ERROR: the installer build failed.", file=sys.stderr)

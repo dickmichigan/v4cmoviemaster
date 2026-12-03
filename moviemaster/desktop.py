@@ -27,18 +27,31 @@ IS_WINDOWS = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
 
-APP_ID = "V4C.MovieMaster"              # Windows AppUserModelID
+APP_ID = "V4C.MovieMaster"              # Windows AppUserModelID (a dev build adds ".Dev", see app_id)
 DESKTOP_ID = "v4cmoviemaster"           # Linux: the .desktop file name (without .desktop)
 
 
 # ---------------------------------------------------------------- identity
+def app_id() -> str:
+    """The Windows AppUserModelID: a dev build has its own, so Windows doesn't group it with (and give
+    it the colour icon of) an installed release in the taskbar. The installer's shortcuts carry the
+    same id (build.py passes it on)."""
+    try:
+        from .icon import is_dev
+        if is_dev():
+            return APP_ID + ".Dev"
+    except Exception:
+        pass
+    return APP_ID
+
+
 def set_app_identity(app=None) -> None:
     """Group the window under the app's own taskbar / dock entry. Call before the main window
     shows (Windows) / with the QApplication (Linux)."""
     if IS_WINDOWS:
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id())
         except Exception:
             pass
     elif app is not None:
