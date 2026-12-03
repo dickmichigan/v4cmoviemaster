@@ -9,3 +9,4 @@ output/
 ffmpeg.exe
 ffprobe.exe
 tesseract/
+moviemaster/assets/build.json

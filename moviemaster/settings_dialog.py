@@ -368,14 +368,15 @@ class SettingsPage(QWidget):
 
     # ------------------------------------------------------------------ Updates
     def _updates_tab(self) -> QWidget:
-        from . import __version__
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(*TAB_MARGINS)
         v.setSpacing(10)
         top = QHBoxLayout()
         top.setSpacing(10)
-        ver = QLabel(f"V4C Movie Master <b>{__version__}</b>")
+        from . import updater as _upd
+        ver = QLabel(f"V4C Movie Master <b>{_upd.version_label()}</b>")
+        ver.setToolTip(_upd.build_tooltip())
         ver.setTextFormat(Qt.TextFormat.RichText)
         top.addWidget(ver)
         top.addStretch(1)

@@ -97,6 +97,53 @@ def version_in(init_py: str) -> str:
     return m.group(1) if m else ""
 
 
+# ---------------------------------------------------------------- build identity (dev builds)
+RELEASE_BRANCH = "claude/windows-movie-conversion-gui-nh8i4a"     # releases are made from this branch
+BUILD_INFO = Path(__file__).resolve().parent / "assets" / "build.json"  # written by build.py
+_build: dict | None = None
+
+
+def build_info() -> dict:
+    """Where this copy was built from: {"branch", "commit", "dev"}. ``dev`` is True for anything
+    that isn't the release branch or a release tag (a dev branch checkout, or an installer built by
+    CI from a dev branch). Cached; never raises."""
+    global _build
+    if _build is not None:
+        return _build
+    info = {"branch": "", "commit": "", "dev": False}
+    try:
+        if getattr(sys, "frozen", False) or not (ROOT / ".git").exists():
+            import json
+            from .icon import assets_dir
+            f = assets_dir() / "build.json"
+            if f.is_file():
+                info.update(json.loads(f.read_text(encoding="utf-8")))
+        else:
+            info["branch"] = git("rev-parse", "--abbrev-ref", "HEAD", timeout=5)
+            info["commit"] = git("rev-parse", "--short=7", "HEAD", timeout=5)
+    except Exception:
+        pass
+    b = str(info.get("branch") or "")
+    info["dev"] = bool(b) and b != RELEASE_BRANCH and not re.fullmatch(r"v\d+(\.\d+)*", b)
+    _build = info
+    return info
+
+
+def version_label() -> str:
+    """The version as the GUI shows it: "1.1.4", or "1.1.4-dev · 5990181" for a dev build."""
+    b = build_info()
+    if b.get("dev"):
+        return f"{__version__}-dev" + (f" · {b['commit']}" if b.get("commit") else "")
+    return __version__
+
+
+def build_tooltip() -> str:
+    b = build_info()
+    if not b.get("dev"):
+        return ""
+    return f"Development build\nBranch: {b.get('branch')}\nCommit: {b.get('commit') or 'unknown'}"
+
+
 # ---------------------------------------------------------------- git
 def _env() -> dict:
     env = dict(os.environ)

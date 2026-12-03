@@ -30,6 +30,7 @@ def main(argv: list[str]) -> int:
     from moviemaster.icon import write_ico
 
     print(f"== Building {NAME} {__version__}")
+    write_build_info()
     ico = write_ico(ROOT / "build" / "icon.ico")
     icon_args = ["--icon", str(ico)] if ico else []
     print(f"== Icon: {ico}" if ico else "== No moviemaster/assets/icon.* found: default exe icon")
@@ -100,6 +101,25 @@ def main(argv: list[str]) -> int:
     print("\nBuild complete:\n  " + str(DIST / (NAME + ".exe")) + "".join(
         f"\n  {f}  ({f.stat().st_size / 2**20:.0f} MiB)" for f in built))
     return 0
+
+
+def write_build_info() -> None:
+    """moviemaster/assets/build.json: the branch (or tag) and commit this build comes from, so a
+    build from a dev branch shows "1.1.4-dev · <commit>" (see updater.build_info)."""
+    import json
+    branch = os.environ.get("GITHUB_HEAD_REF") or os.environ.get("GITHUB_REF_NAME") or ""
+    commit = (os.environ.get("GITHUB_SHA") or "")[:7]
+    if not branch or not commit:
+        def git(*a):
+            try:
+                return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+            except OSError:
+                return ""
+        branch = branch or git("rev-parse", "--abbrev-ref", "HEAD")
+        commit = commit or git("rev-parse", "--short=7", "HEAD")
+    info = {"branch": branch, "commit": commit}
+    (ROOT / "moviemaster" / "assets" / "build.json").write_text(json.dumps(info), encoding="utf-8")
+    print(f"== Build of {branch or '?'} @ {commit or '?'}")
 
 
 def find_iscc() -> Path | None:

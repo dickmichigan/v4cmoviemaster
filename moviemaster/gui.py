@@ -745,7 +745,8 @@ class MainWindow(QMainWindow):
         self._admin_checked.connect(self._update_tool_pills)
         theme.ATTENTION_HOOK = self.request_attention          # popups flash the taskbar button too
         QApplication.instance().applicationStateChanged.connect(self._app_state_changed)
-        self.setWindowTitle(f"{APP_NAME} {__version__}")
+        from . import updater as _upd
+        self.setWindowTitle(f"{APP_NAME} {_upd.version_label()}")   # dev builds: "1.1.4-dev · <commit>"
         from . import titlebar
         self.titlebar = titlebar.install(self)       # borderless, with a themed Windows 10 style title bar
         self.setMinimumSize(1100, 560)
@@ -786,7 +787,9 @@ class MainWindow(QMainWindow):
         tl.setSpacing(10)
         brand = theme.TitleLabel("V4C Movie Master")     # Limelight, frosted gold
         tl.addWidget(brand)
-        tl.addWidget(_label(f"v{__version__}", "Faint"))
+        ver_lbl = _label(f"v{_upd.version_label()}", "Faint")
+        ver_lbl.setToolTip(_upd.build_tooltip())
+        tl.addWidget(ver_lbl)
         tl.addSpacing(18)
         self.nav_encode = theme.NavButton("Encode")
         self.nav_library = theme.NavButton("Library")
