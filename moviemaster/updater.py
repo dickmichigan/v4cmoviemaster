@@ -121,6 +121,12 @@ def build_info() -> dict:
         else:
             info["branch"] = git("rev-parse", "--abbrev-ref", "HEAD", timeout=5)
             info["commit"] = git("rev-parse", "--short=7", "HEAD", timeout=5)
+            if info["branch"] == "HEAD":          # detached (CI checks out a tag like this)
+                import json
+                f = BUILD_INFO
+                info["branch"] = ""
+                if f.is_file():                   # build.py's record of what it's building
+                    info.update(json.loads(f.read_text(encoding="utf-8")))
     except Exception:
         pass
     b = str(info.get("branch") or "")
