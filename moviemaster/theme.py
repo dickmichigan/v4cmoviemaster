@@ -1938,9 +1938,9 @@ def menu_icon(color: str = MUTED, scale: int = 2, expanded: bool | None = None):
     if expanded is not None:              # the chevron: its own little mark, well apart from the bars
         p.setPen(QPen(QColor(color), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         if expanded:
-            pts = [QPointF(7.2, 4.8), QPointF(9.8, 7.4), QPointF(7.2, 10.0)]    # >
+            pts = [QPointF(5.0, 4.8), QPointF(7.6, 7.4), QPointF(5.0, 10.0)]    # >
         else:
-            pts = [QPointF(9.8, 4.8), QPointF(7.2, 7.4), QPointF(9.8, 10.0)]    # <
+            pts = [QPointF(7.6, 4.8), QPointF(5.0, 7.4), QPointF(7.6, 10.0)]    # <
         p.drawPolyline(QPolygonF(pts))
     p.end()
     return QIcon(px)

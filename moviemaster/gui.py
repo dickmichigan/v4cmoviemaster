@@ -1750,7 +1750,7 @@ class MainWindow(QMainWindow):
     def set_preview_visible(self, on: bool, save: bool = True):
         self.preview_panel.setVisible(bool(on))
         self.preview_btn.setToolTip("Hide the preview (more room for the queue)" if on else "Show the preview")
-        self.preview_btn.setIcon(theme.menu_icon(theme.MUTED if on else theme.ACCENT_HI, expanded=bool(on)))
+        self.preview_btn.setIcon(theme.menu_icon(theme.MUTED, expanded=bool(on)))   # one neutral colour, open or hidden
         if save and self.settings.get("preview_visible", True) != bool(on):
             self.settings["preview_visible"] = bool(on)
             save_settings(self.settings)

@@ -201,7 +201,7 @@ class PackageRow(_Row):
             pills.append(("encode", f"{v.get('label')} {_size(v.get('size_bytes') or 0)}"))
         n = len(p.data.get("subtitles", []))
         if n:
-            pills.append(("sub", f"{n} sub{'s' if n > 1 else ''}"))
+            pills.append(("ready_faint", f"{n} sub{'s' if n > 1 else ''}"))
         self.set_pills(pills)
 
         up = p.upload
@@ -282,7 +282,7 @@ class ServerRow(_Row):
         if mp4:
             pills.append(("encode", f"{mp4} video{'s' if mp4 > 1 else ''}"))
         if vtt:
-            pills.append(("sub", f"{vtt} sub{'s' if vtt > 1 else ''}"))
+            pills.append(("ready_faint", f"{vtt} sub{'s' if vtt > 1 else ''}"))
         self.set_pills(pills)
         if e.manifest_url:
             cp = QPushButton(self)                 # bottom-right corner, large: the card's main action
@@ -570,7 +570,7 @@ class ServerBrowser(QDialog):
             row.set_state("Movie", "copy")
             pills = [("encode", f"{info['mp4']} video{'s' if info['mp4'] > 1 else ''}")]
             if info["vtt"]:
-                pills.append(("sub", f"{info['vtt']} sub{'s' if info['vtt'] > 1 else ''}"))
+                pills.append(("ready_faint", f"{info['vtt']} sub{'s' if info['vtt'] > 1 else ''}"))
             pills.append(("neutral", _size(info["size"])))
             row.set_pills(pills)
         elif info["dirs"]:
