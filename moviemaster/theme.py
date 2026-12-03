@@ -2154,7 +2154,7 @@ def package_icon(color: str = TEXT, scale: int = 2):
 class StatusDot(QWidget):
     """The app's overall status, top right: a glowing dot. green = everything is set up, yellow =
     something optional is missing (an account or a package), red = Bunny.net can't connect (it pulses
-    harder). ``clicked`` opens Settings → Credentials."""
+    harder). ``clicked``: the window toggles its help bubble."""
     clicked = Signal()
     COLORS = {"green": "#5fd17a", "yellow": "#f2c14e", "red": "#f0565a", "unknown": "#8a93a0"}
 
@@ -2218,10 +2218,12 @@ class StatusDot(QWidget):
 
 
 class SpeechBubble(QWidget):
-    """A small horizontal bubble pointing right (at the status dot): a message, a square action button
-    with an icon, and a ×. It fades in gently; ``show_at(anchor_widget, ...)`` places it to the
-    anchor's left. ``action`` fires when the button is pressed."""
+    """A small horizontal bubble pointing right (at the status dot): a message and a square action
+    button with an icon. It fades in gently; ``show_at(anchor_widget, ...)`` places it to the anchor's
+    left, its top level with ``top_widget``'s (the top bar), with a soft shadow below it. ``action``
+    fires when the button is pressed."""
     action = Signal(str)
+    SHADOW = 9                      # room under the bubble for its drop shadow
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -2229,7 +2231,7 @@ class SpeechBubble(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._kind = ""
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(14, 10, 22, 10)          # the right margin holds the arrow
+        lay.setContentsMargins(14, 10, 22, 10 + self.SHADOW)   # right: the arrow; bottom: the shadow
         lay.setSpacing(12)
         self.text = QLabel()
         self.text.setWordWrap(True)
@@ -2248,13 +2250,6 @@ class SpeechBubble(QWidget):
             f"QToolButton#BubbleAction:hover {{ background: {ACCENT}; color: {BG}; }}")
         self.button.clicked.connect(lambda: self.action.emit(self._kind))
         lay.addWidget(self.button)
-        self.close_btn = QToolButton()
-        self.close_btn.setText("×")
-        self.close_btn.setToolTip("Hide")
-        self.close_btn.setStyleSheet(f"QToolButton {{ color: {MUTED}; background: transparent; border: none;"
-                                     f" font-size: 13pt; padding: 0 2px; }} QToolButton:hover {{ color: {TEXT}; }}")
-        self.close_btn.clicked.connect(self.fade_out)
-        lay.addWidget(self.close_btn, 0, Qt.AlignmentFlag.AlignTop)
         self._fx = QGraphicsOpacityEffect(self)
         self._fx.setOpacity(0.0)
         self.setGraphicsEffect(self._fx)
@@ -2263,7 +2258,13 @@ class SpeechBubble(QWidget):
         self._fade.valueChanged.connect(lambda v: self._fx.setOpacity(float(v)))
         self._fade.finished.connect(lambda: self.hide() if self._fx.opacity() < 0.05 else None)
         self._anchor = None
+        self.top_widget = None          # its top lines up with this widget's top (set by the window)
+        self._leaving = False
         self.hide()
+
+    def showing(self) -> bool:
+        """Shown (or fading in), not on its way out."""
+        return self.isVisible() and not self._leaving
 
     def show_at(self, anchor: QWidget, html: str, kind: str, label: str, icon):
         self._anchor, self._kind = anchor, kind
@@ -2275,6 +2276,7 @@ class SpeechBubble(QWidget):
         self.reposition()
         self.raise_()
         if not self.isVisible() or self._fx.opacity() < 0.99:
+            self._leaving = False
             self.show()
             self._fade.stop()
             self._fade.setDuration(650)
@@ -2288,12 +2290,19 @@ class SpeechBubble(QWidget):
             return
         tip = a.mapTo(self.parentWidget(), QPoint(0, a.height() // 2))
         x = max(8, tip.x() - self.width() + 4)
-        y = max(4, tip.y() - self.height() // 2 + 18)        # hangs a little below the dot's centre
+        t = self.top_widget
+        if t is not None:                                    # flush with the top bar's top edge
+            y = t.mapTo(self.parentWidget(), QPoint(0, 0)).y()
+        else:
+            y = max(4, tip.y() - self.height() // 2 + 18)    # hangs a little below the dot's centre
         self.move(x, y)
+        self._arrow_y = tip.y() - y                          # the arrow points level with the dot
+        self.update()
 
     def fade_out(self):
         if not self.isVisible():
             return
+        self._leaving = True
         self._fade.stop()
         self._fade.setDuration(350)
         self._fade.setStartValue(self._fx.opacity())
@@ -2303,11 +2312,18 @@ class SpeechBubble(QWidget):
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1, -12, -1)
+        r = QRectF(self.rect()).adjusted(1, 0, -12, -1 - self.SHADOW)
+        rad = RADIUS_PANEL + 1                       # as square-cornered as the panels around it
+        # a soft shadow falling below it: stacked, fading, slightly lower and wider copies
+        p.setPen(Qt.PenStyle.NoPen)
+        for i in range(self.SHADOW, 0, -1):
+            sh = r.adjusted(-i * 0.25, i * 0.35, i * 0.25, i * 0.9)
+            p.setBrush(QColor(0, 0, 0, round(30 * (1 - i / (self.SHADOW + 1)) ** 2)))
+            p.drawRoundedRect(sh, rad + i * 0.5, rad + i * 0.5)
         path = QPainterPath()
-        path.addRoundedRect(r, 12, 12)
-        # the arrow, pointing right at the dot (level with the dot: 18 px above the middle)
-        ay = min(r.bottom() - 14, max(r.top() + 14, self.height() / 2 - 18))
+        path.addRoundedRect(r, rad, rad)
+        # the arrow, pointing right at the dot (level with it)
+        ay = min(r.bottom() - 14, max(r.top() + 14, getattr(self, "_arrow_y", self.height() / 2 - 18)))
         arrow = QPainterPath()
         arrow.moveTo(r.right() - 1, ay - 8)
         arrow.lineTo(r.right() + 10, ay)

@@ -1006,7 +1006,7 @@ class MainWindow(QMainWindow):
         # status dot; _update_tool_pills still works out each one's state (Settings' tabs and the
         # Credentials section use them). _tool_pill() is kept for if the pills come back.
         self.status_dot = theme.StatusDot()
-        self.status_dot.clicked.connect(lambda: self.open_settings("Credentials"))
+        self.status_dot.clicked.connect(self.toggle_bubble)    # shows / hides the help bubble
         tl.addWidget(self.status_dot)
         root.addWidget(top)
 
@@ -1196,6 +1196,7 @@ class MainWindow(QMainWindow):
         self.overlay = DropOverlay(central)
         # reminder bubble beside the status dot (missing credentials / packages); fades out by itself
         self.bubble = theme.SpeechBubble(central)
+        self.bubble.top_widget = self.top_bar             # its top is flush with the top bar's
         self.bubble.action.connect(self._bubble_action)
         self._bubble_hide = QTimer(self)
         self._bubble_hide.setSingleShot(True)
@@ -1593,7 +1594,7 @@ class MainWindow(QMainWindow):
         missing = [n for n, (state, _t) in cs.items() if state != "ok" and n != "Bunny.net"]
         state = "red" if red else "yellow" if missing else "green"
         lines = [f"{'●' if v[0] == 'ok' else '○'} {n}: {v[1]}" for n, v in cs.items()]
-        self.status_dot.set_state(state, "\n".join(lines) + "\n\nClick to open Settings → Credentials")
+        self.status_dot.set_state(state, "\n".join(lines) + "\n\nClick to show or hide the help bubble")
 
     def _bubble_text(self, context: str = "") -> tuple[str, str, str] | None:
         """(html, action kind "key" / "packages", button label) for the reminder, or None if all's set.
@@ -1636,6 +1637,18 @@ class MainWindow(QMainWindow):
         self.bubble.show_at(self.status_dot, html, kind, label, icon)
         self._bubble_hide.start()
         return True
+
+    def toggle_bubble(self):
+        """The status dot was clicked: hide the bubble if it's showing, else show what's missing (or,
+        when everything is set up, say so)."""
+        if self.bubble.showing():
+            self._bubble_hide.stop()
+            self.bubble.fade_out()
+            return
+        if not self.remind_credentials():
+            self.bubble.show_at(self.status_dot, "<b>All set.</b> Bunny.net is connected, and every account "
+                                "and package is in place.", "", "", QIcon())
+            self._bubble_hide.start()
 
     def _bubble_action(self, kind: str):
         self.bubble.fade_out()
