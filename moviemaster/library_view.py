@@ -343,6 +343,7 @@ class ServerRow(_Row):
     on_download = None              # set by LibraryPage: called with the entry (download it)
     on_cancel_download = None       # set by LibraryPage: cancel the entry's running download
     on_make_json = None             # set by LibraryPage: write a manifest for a folder that has none
+    FOLDER_ALPHA = 0.07             # the big folder drawn behind a folder card (not a movie)
 
     def __init__(self, entry: lib.ServerEntry, in_library: bool, opensubs: bool = False):
         super().__init__()
@@ -355,7 +356,11 @@ class ServerRow(_Row):
         self.down.clicked.connect(self._down_clicked)
         self.icons.addWidget(self.down)
         self.downloading = False
+        self.is_folder = entry.is_folder
         e = entry
+        if self.is_folder:
+            self._as_folder(e)
+            return
         self.title.setText(f"{e.title} ({e.year})" if e.year else e.title)
         bare = re.sub(r"\s*\(\d{4}\)\s*$", "", e.title) or e.title
         if e.manifest and e.manifest_url:
@@ -364,7 +369,7 @@ class ServerRow(_Row):
             self.title.set_editable(False, why_not="No manifest here, so there's no title to change")
         self.sub.setText(f"{e.remote}/" + (f"  ·  changed {_date(e.last_changed)}" if e.last_changed else ""))
         self.setToolTip(e.manifest_url or e.remote)
-        pills = [("neutral", f"{len(e.files)} files"), ("neutral", _size(e.size_bytes))]
+        pills = [("neutral", f"{len(e.files)} file{'s' if len(e.files) != 1 else ''}"), ("neutral", _size(e.size_bytes))]
         mp4 = sum(1 for f in e.files if str(f.get("ObjectName", "")).lower().endswith(".mp4"))
         vtt = sum(1 for f in e.files if str(f.get("ObjectName", "")).lower().endswith(".vtt"))
         if mp4:
@@ -406,7 +411,7 @@ class ServerRow(_Row):
                                                                      if vtt else "") + " through your pull zone",
                            on_click=lambda: ServerRow.on_make_json and ServerRow.on_make_json(self.entry)
                            ).set_paper()
-        elif e.manifest is None:
+        elif e.manifest is None:                 # subtitles / .json files, but no videos and no manifest
             self.set_state("No JSON!", "warn", "No JSON manifest (and no .mp4 videos) in this folder").set_paper()
         elif not mp4:
             self.set_state("No videos", "warn", "The manifest is there, but the folder has no .mp4 files")
@@ -419,6 +424,44 @@ class ServerRow(_Row):
             self.set_linked(True, "This movie's package is on this PC: its card on the left has a plug too")
         else:
             self.set_state("Live", "copy", e.manifest_url)
+
+    def _as_folder(self, e: lib.ServerEntry):
+        """A folder to open (none of a movie's files in it): no status, a big faint folder behind it;
+        double-clicking it lists what's inside."""
+        self.title.setText(e.folder)
+        self.title.set_editable(False, why_not="A folder, not a movie: double-click the card to open it")
+        self.sub.setText(f"{e.remote}/" + (f"  ·  changed {_date(e.last_changed)}" if e.last_changed else ""))
+        self.setToolTip(f"/{e.remote}\nDouble-click to open this folder")
+        pills = []
+        if e.subdirs:
+            pills.append(("neutral", f"{e.subdirs} folder{'s' if e.subdirs != 1 else ''}"))
+        if e.files:
+            pills += [("neutral", f"{len(e.files)} file{'s' if len(e.files) != 1 else ''}"),
+                      ("neutral", _size(e.size_bytes))]
+        if not pills:
+            pills.append(("neutral", "Empty"))
+        self.set_pills(pills)
+        self.down.hide()
+        self.trash.setToolTip("Remove this empty folder from the server" if e.is_empty else
+                              "Remove from server… (only files this app uploaded are ever deleted)")
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        if not self.is_folder:
+            return
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QPainter
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        h = self.height() * 0.78                 # big, slightly right of the middle, clipped by nothing
+        w = h * 1.3
+        r = QRectF(self.width() * 0.62 - w / 2, (self.height() - h) / 2, w, h)
+        c = QColor(theme.TEXT)
+        c.setAlphaF(self.FOLDER_ALPHA)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(c)
+        p.drawPath(theme.folder_path(r))
+        p.end()
 
     def _down_clicked(self):
         if self.downloading:
@@ -519,6 +562,8 @@ def server_issue(e: lib.ServerEntry) -> str:
     """Why a server folder isn't a complete movie ("" when it is)."""
     if e.error:
         return "error"
+    if e.is_folder:                          # a folder to open (or an empty one), not a movie
+        return ""
     if e.is_empty:
         return "empty folder"
     if e.manifest is None:
@@ -998,6 +1043,13 @@ class LibraryPage(QWidget):
         fl.setContentsMargins(10, 5, 5, 5)
         fl.setSpacing(8)
         fl.addWidget(_label("SERVER FOLDER", "Section"))
+        self.up_btn = QPushButton()               # to the parent folder (double-click a folder card to open it)
+        self.up_btn.setObjectName("IconBtn")
+        self.up_btn.setIcon(theme.up_icon(theme.MUTED, 16))
+        self.up_btn.setIconSize(QSize(16, 16))
+        self.up_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.up_btn.clicked.connect(self.server_up)
+        fl.addWidget(self.up_btn)
         self.folder_lbl = QLabel()
         self.folder_lbl.setObjectName("ServerFolder")   # darker grey, as the log below
         self.folder_lbl.setWordWrap(True)           # always show the whole path
@@ -1030,7 +1082,7 @@ class LibraryPage(QWidget):
             "QListWidget#CardList { padding: 8px 5px 8px 5px; }"
             "QListWidget#CardList QScrollBar:vertical { width: 14px; margin: 0 3px 0 5px; }")
         self.server_list.itemSelectionChanged.connect(self._update_buttons)
-        self.server_list.itemDoubleClicked.connect(lambda it: self._open_manifest())
+        self.server_list.itemDoubleClicked.connect(self._server_double_clicked)
         self.server_stack.addWidget(self.server_list)
         rl.addWidget(self.server_stack, 1)
         # Delete removes the selected server movies (as their trash cans do); a card's copy icon
@@ -1119,6 +1171,7 @@ class LibraryPage(QWidget):
             UPLOAD_PAUSE.resume()
         self.refresh_btn.setEnabled(not self._listing)
         self.browse_btn.setEnabled(self._configured())
+        self._update_up_btn()
 
     # ------------------------------------------------------------------ local packages
     def reload_local(self):
@@ -1688,6 +1741,8 @@ class LibraryPage(QWidget):
         self.server_list.clear()
         uploaded = {p.upload["remote_folder"].rsplit("/", 1)[-1]: p for p in self.packages
                     if p.upload and p.upload.get("remote_folder")}
+        back_to, self._came_from = getattr(self, "_came_from", None), None   # went up: show where from
+        back_item = None
         for e in self.server:
             item = QListWidgetItem()
             item.setSizeHint(QSize(100, _Row.HEIGHT))
@@ -1697,6 +1752,8 @@ class LibraryPage(QWidget):
             self.server_list.setItemWidget(item, row)
             if sel and sel.folder == e.folder:
                 item.setSelected(True)
+            if back_to and e.folder == back_to:
+                back_item = item
         self.server_list._sync_cards()
         self._mark_deleting()                       # still being removed: keep them red
         self._mark_renaming()                       # still being renamed: keep them yellow
@@ -1704,12 +1761,21 @@ class LibraryPage(QWidget):
         self._mark_downloading()
         self._mark_uploading()
         self.server_list.verticalScrollBar().setValue(keep)
+        if back_item is not None:
+            back_item.setSelected(True)
+            self.server_list.scrollToItem(back_item)
         n = len(self.server)
-        total = sum(e.size_bytes for e in self.server)
-        self.server_count.setText(f"{n} movie{'s' if n != 1 else ''} · {_size(total)}" if n else "")
+        movies = [e for e in self.server if not e.is_folder]
+        folders = n - len(movies)
+        total = sum(e.size_bytes for e in movies)
+        parts = ([f"{len(movies)} movie{'s' if len(movies) != 1 else ''} · {_size(total)}"] if movies else []) + \
+                ([f"{folders} folder{'s' if folders != 1 else ''}"] if folders else [])
+        self.server_count.setText(" · ".join(parts))
         self.server_count.setVisible(bool(n))
         if not n:
-            self.server_empty.desc.setText("The storage zone has no movie folders under the base path yet.")
+            self.server_empty.desc.setText(
+                "This folder is empty." + (" The ↑ button goes back up." if self.server_base else "") +
+                " Movies you upload are put here.")
         self.server_stack.setCurrentIndex(1 if n else 0)
 
     # ------------------------------------------------------------------ folder, presets, browser
@@ -1726,6 +1792,41 @@ class LibraryPage(QWidget):
         self.folder_lbl.setToolTip(f"Storage zone '{zone}', folder /{base}\n"
                                    "Movies are uploaded into this folder and listed from it.")
         self.browse_btn.setEnabled(self._configured())
+        self._update_up_btn()
+
+    def _update_up_btn(self):
+        base = self._settings().get("bunny_base_path", "").strip("/")
+        up = base.rsplit("/", 1)[0] if "/" in base else ""
+        self.up_btn.setEnabled(self._configured() and bool(base) and not self._uploading())
+        self.up_btn.setToolTip("Wait for the uploads to finish to change folders" if base and self._uploading()
+                               else f"Up to /{up}" if base else "Already at the top of the storage zone")
+
+    def _server_double_clicked(self, item: QListWidgetItem):
+        row = self.server_list.itemWidget(item)
+        if isinstance(row, ServerRow) and row.is_folder:
+            self.open_server_folder("/".join(p for p in (self.server_base, row.entry.folder) if p))
+        else:
+            self._open_manifest()
+
+    def server_up(self):
+        base = self._settings().get("bunny_base_path", "").strip("/")
+        if base:
+            self._came_from = base.rsplit("/", 1)[-1]
+            self.open_server_folder(base.rsplit("/", 1)[0] if "/" in base else "")
+
+    def open_server_folder(self, path: str):
+        """List another server folder (double-clicking a folder card, the ↑ button): it becomes the
+        server folder, as choosing it with Browse… does, so uploads go there too."""
+        path = path.strip("/")
+        if self._uploading():
+            QMessageBox.information(self, "Bunny.net", "Wait for the current upload to finish first.")
+            return
+        if path == self._settings().get("bunny_base_path", "").strip("/"):
+            return
+        self.win.settings["bunny_base_path"] = path
+        save_settings(self.win.settings)
+        self.log(f"Server folder is now /{path}")
+        self._folder_changed()
 
     def reload_profiles(self):
         names = profiles.list_profiles("bunny")

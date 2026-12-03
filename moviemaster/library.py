@@ -517,6 +517,9 @@ def preview_manifest(settings: dict, template_text: str) -> tuple[dict, str]:
 
 
 # ============================================================================ server listing
+MOVIE_FILE_EXTS = (".mp4", ".vtt", ".json")     # what a movie folder on the server is made of
+
+
 @dataclass
 class ServerEntry:
     folder: str                     # folder name under the base path
@@ -528,6 +531,13 @@ class ServerEntry:
     local_title: str = ""            # from the local package that uploaded this folder (full metadata)
     local_year: object = None
     subdirs: int = 0                 # folders inside it (the app never makes any)
+
+    @property
+    def is_folder(self) -> bool:
+        """Just a folder to open, not a movie: none of a movie's files (videos, subtitles, a JSON
+        manifest) are in it, e.g. a folder of movie folders, or an empty one."""
+        return not self.error and self.manifest is None and not any(
+            str(f.get("ObjectName", "")).lower().endswith(MOVIE_FILE_EXTS) for f in self.files)
 
     @property
     def is_empty(self) -> bool:

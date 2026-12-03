@@ -2171,6 +2171,42 @@ def download_icon(color: str | None = None, size: int = 36):
     return QIcon(px)
 
 
+def up_icon(color: str | None = None, size: int = 20):
+    """An up arrow (go to the parent folder)."""
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(size * 2, size * 2)
+    px.setDevicePixelRatio(2)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    s = size / 20
+    p.setPen(QPen(QColor(color or MUTED), 2.0 * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                  Qt.PenJoinStyle.RoundJoin))
+    p.drawLine(QPointF(10 * s, 16 * s), QPointF(10 * s, 4.5 * s))                        # shaft
+    p.drawPolyline(QPolygonF([QPointF(5 * s, 9.5 * s), QPointF(10 * s, 4.5 * s),         # head
+                              QPointF(15 * s, 9.5 * s)]))
+    p.end()
+    return QIcon(px)
+
+
+def folder_path(r: QRectF) -> QPainterPath:
+    """A folder silhouette filling ``r``: a tab at the top left over a rounded body."""
+    w, h = r.width(), r.height()
+    rad = min(w, h) * 0.08
+    tab_h, tab_w = h * 0.16, w * 0.42
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(r.left(), r.top() + tab_h, w, h - tab_h), rad, rad)
+    tab = QPainterPath()
+    tab.moveTo(r.left(), r.top() + tab_h + rad)
+    tab.lineTo(r.left(), r.top() + rad)
+    tab.quadTo(r.left(), r.top(), r.left() + rad, r.top())
+    tab.lineTo(r.left() + tab_w - tab_h * 0.6, r.top())
+    tab.lineTo(r.left() + tab_w + tab_h * 0.4, r.top() + tab_h + 1)
+    tab.lineTo(r.left(), r.top() + tab_h + 1)
+    tab.closeSubpath()
+    return path.united(tab)
+
+
 class CardIconButton(QPushButton):
     """A small round icon button on a movie card (trash, redo): muted, coloured on hover."""
     SIZE = 18
