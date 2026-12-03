@@ -160,10 +160,19 @@ class _Row(CardRow):
 
     def set_pills(self, pills):
         _clear(self.pills)
-        for kind, text in pills:                # faint: information only, nothing to click
+        for kind, text, *cloud in pills:        # faint: information only, nothing to click
             faint = kind if kind.endswith("_faint") else kind + "_faint"
-            self.pills.addWidget(Pill(text, faint if faint in theme.PILLS else kind, small=True))
+            pill = Pill(text, faint if faint in theme.PILLS else kind, small=True)
+            if cloud and cloud[0]:                 # some subtitles came from OpenSubtitles
+                pill.set_cloud()
+                pill.setToolTip("Includes subtitles downloaded from OpenSubtitles")
+            self.pills.addWidget(pill)
         self.pills.addStretch(1)
+
+
+def package_has_opensubs(p) -> bool:
+    """Any of the package's subtitles downloaded from OpenSubtitles (recorded since this version)."""
+    return any(st.get("source") == "OpenSubtitles" for st in (p.data.get("subtitles") or []))
 
 
 class PackageRow(_Row):
@@ -214,7 +223,7 @@ class PackageRow(_Row):
             pills.append(("encode", f"{v.get('label')} {_size(v.get('size_bytes') or 0)}"))
         n = len(p.data.get("subtitles", []))
         if n:
-            pills.append(("ready_faint", f"{n} sub{'s' if n > 1 else ''}"))
+            pills.append(("ready_faint", f"{n} sub{'s' if n > 1 else ''}", package_has_opensubs(p)))
         self.set_pills(pills)
 
         up = p.upload
@@ -281,7 +290,7 @@ class ServerRow(_Row):
     on_trash = None                 # set by LibraryPage: called with the entry (Remove from server…)
     on_rename = None                # set by LibraryPage: called with (entry, new title)
 
-    def __init__(self, entry: lib.ServerEntry, in_library: bool):
+    def __init__(self, entry: lib.ServerEntry, in_library: bool, opensubs: bool = False):
         super().__init__()
         self.entry = entry
         self.title.renamed.connect(lambda t: ServerRow.on_rename and ServerRow.on_rename(self.entry, t))
@@ -303,7 +312,7 @@ class ServerRow(_Row):
         if mp4:
             pills.append(("encode", f"{mp4} video{'s' if mp4 > 1 else ''}"))
         if vtt:
-            pills.append(("ready_faint", f"{vtt} sub{'s' if vtt > 1 else ''}"))
+            pills.append(("ready_faint", f"{vtt} sub{'s' if vtt > 1 else ''}", opensubs))
         self.set_pills(pills)
         if e.manifest_url:
             cp = QPushButton(self)                 # bottom-right corner, large: the card's main action
@@ -1460,6 +1469,8 @@ class LibraryPage(QWidget):
         local = {p.name for p in self.packages} | {   # also folders uploaded under shortened / copy names
             p.upload["remote_folder"].rsplit("/", 1)[-1] for p in self.packages
             if p.upload and p.upload.get("remote_folder")}
+        with_os = {n for p in self.packages if package_has_opensubs(p)       # (their server folders too)
+                   for n in (p.name, ((p.upload or {}).get("remote_folder") or "").rsplit("/", 1)[-1]) if n}
         sel = self._selected_server()
         keep = self.server_list.verticalScrollBar().value()
         self.server_list.clear()
@@ -1467,7 +1478,7 @@ class LibraryPage(QWidget):
             item = QListWidgetItem()
             item.setSizeHint(QSize(100, _Row.HEIGHT))
             self.server_list.addItem(item)
-            self.server_list.setItemWidget(item, ServerRow(e, e.folder in local))
+            self.server_list.setItemWidget(item, ServerRow(e, e.folder in local, e.folder in with_os))
             if sel and sel.folder == e.folder:
                 item.setSelected(True)
         self.server_list._sync_cards()

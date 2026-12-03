@@ -267,6 +267,15 @@ class JobItem(CardRow):
             return True
         return super().eventFilter(obj, ev)
 
+    def _has_opensubs(self) -> bool:
+        a = self.job.analysis
+        if a is None:
+            return False
+        try:
+            return any(st.get("origin") == "OpenSubtitles" for st in an.resolve_sub_streams(a, self.job.sub_streams))
+        except Exception:
+            return False
+
     def refresh(self, summary=None, segments=None):
         j = self.job
         self.clear_btn.set_kind("cancel",
@@ -335,6 +344,9 @@ class JobItem(CardRow):
                                   "Click to edit the subtitle tracks")
                     sp.clicked.connect(lambda j=self.job, tg=target: self.stream_clicked.emit(j, *tg))
                     sp.right_clicked.connect(lambda j=self.job, tg=target: self.stream_reset.emit(j, *tg))
+                    if k == "sub" and self._has_opensubs():
+                        sp.set_cloud()                 # some tracks come from OpenSubtitles
+                        sp.setToolTip(sp.toolTip() + "\n☁ Includes subtitles downloaded from OpenSubtitles")
                     sp.setToolTip(sp.toolTip() + "\nRight-click: back to the default")
                     self.pills_lay.addWidget(sp)
                 elif k == "meta":                      # metadata: missing / searching / found (see MetaPill)

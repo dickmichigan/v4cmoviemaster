@@ -99,6 +99,7 @@ RADIUS = 4       # buttons, inputs, small surfaces
 RADIUS_CARD = 5  # cards and list rows
 READY_SOFT = 0.12      # how far the resting metadata / subs green eases towards the card
 CARD_SEL_SHADE = 0.07  # a selected card's gradient: this much darker at the top, lighter at the bottom
+CARD_EDGE_SHADE = 0.22  # a selected card's outline: this much lighter at the top, darker at the bottom
 CARD_SEL_FAINT = 0.5   # how far a selected card's fill goes back towards the unselected card
 RADIUS_PANEL = 7  # the big panels
 
@@ -657,6 +658,44 @@ class Pill(QLabel):
         if tip:
             self.setToolTip(tip)
 
+    def set_cloud(self, on: bool = True):
+        """A little cloud after the text (e.g. the subs pill: some tracks came from OpenSubtitles)."""
+        import re as _re
+        if on == bool(getattr(self, "_cloud", False)):
+            return
+        self._cloud = on
+        m = _re.search(r"padding: 0 (\d+)px", self.styleSheet())
+        if m:
+            right = int(m.group(1))
+            n = self._cloud_size()
+            right = right + n + 3 if on else max(7, right - n - 3)
+            self.setStyleSheet(self.styleSheet().replace(m.group(0), f"padding: 0 {right}px", 1))
+        self.update()
+
+    def _cloud_size(self) -> int:
+        return max(9, round(self.fontMetrics().height() * 0.8))
+
+    def _paint_cloud(self):
+        n = self._cloud_size()
+        w, h = n, n * 0.62
+        x = self.width() - self._bw - 7 - w
+        y = (self.height() - h) / 2
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fg = QColor(self.palette().color(self.foregroundRole()))
+        m = __import__("re").search(r"color: (#[0-9a-fA-F]{6})", self.styleSheet())
+        if m:
+            fg = QColor(m.group(1))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(fg)
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.WindingFill)                                       # overlaps stay solid
+        path.addRoundedRect(QRectF(x, y + h * 0.45, w, h * 0.55), h * 0.27, h * 0.27)   # the flat base
+        path.addEllipse(QPointF(x + w * 0.33, y + h * 0.55), w * 0.2, w * 0.2)          # two puffs on top
+        path.addEllipse(QPointF(x + w * 0.62, y + h * 0.42), w * 0.27, w * 0.27)
+        p.drawPath(path)
+        p.end()
+
     def set_kind(self, kind: str):
         """Recolour the pill (e.g. neutral -> encode when a value is set)."""
         import re as _re
@@ -732,6 +771,8 @@ class Pill(QLabel):
             paint_shield(p, QRectF(x, (self.height() - sh) / 2, sw, sh), PILLS["copy"][0])
         p.end()
         super().paintEvent(e)
+        if getattr(self, "_cloud", False):
+            self._paint_cloud()
 
     # Open editors on *release*: opening a popup during the press left Windows' implicit mouse grab
     # on this pill, and once the preview rebuilt, the window stopped receiving clicks.
@@ -1266,8 +1307,14 @@ class CardRow(QWidget):
             bg, border, bw = LIST_CARD_SEL, LIST_BORDER_SEL, 2
         else:
             bg, border, bw = (LIST_CARD_HI, LIST_BORDER_HI, 1) if self._hover else (LIST_CARD, LIST_BORDER, 1)
-        p.setPen(QPen(QColor(border), bw))
         rect = QRectF(self.rect()).adjusted(bw / 2, bw / 2, -bw / 2, -bw / 2)
+        if self.selected:                        # the outline: the fill's gradient upside down
+            edge_grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+            edge_grad.setColorAt(0.0, QColor(mix(border, TEXT, CARD_EDGE_SHADE)))
+            edge_grad.setColorAt(1.0, QColor(mix(border, "#000000", CARD_EDGE_SHADE)))
+            p.setPen(QPen(edge_grad, bw))
+        else:
+            p.setPen(QPen(QColor(border), bw))
         if self.selected:                        # selected: a gradient, darker on top, lighter below
             if not (self.failed or self.done or self.running):
                 base = LIST_CARD

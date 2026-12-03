@@ -320,6 +320,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         subtitles=[{"language": s["language"], "label": s.get("label", ""), "filename": s["path"].name,
                     "default": bool(s.get("default")), "forced": bool(s.get("forced")),
                     "sdh": bool(s.get("sdh")), "origin": s.get("codec", ""),
+                    **({"source": "OpenSubtitles"} if s.get("origin") == "OpenSubtitles" else {}),
                     **({"main": s["main"]} if "main" in s.get("_edits", ()) else {})} for s in subs],
         streams={"video_edits": [sorted(v.get("_edits", ())) for v in versions],
                  "subtitle_edits": [sorted(s.get("_edits", ())) for s in subs]},
