@@ -40,7 +40,6 @@ class Job:
         self.log: list[str] = []
         self.video_streams: list[dict] | None = None   # per-job output streams (None = preset defaults)
         self.sub_streams: list[dict] | None = None
-        self.audio_delay_ms = 0.0               # sound delayed this much (negative: earlier), from the sync pill
         self.copy_n = 0                         # 2, 3… = encode as "Title Year (2)" next to an existing copy
 
 
@@ -153,14 +152,6 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
             f"volume {float(o.get('volume_db', 0)):+g} dB, DRC "
             f"{str(versions[0]['drc']) + ':1' if versions[0]['drc'] > 1 else 'off'}")
 
-    gap = enc.audio_start_gap(srcinfo)
-    if gap is not None and abs(gap) >= 0.05:     # (smaller: the usual AAC lead-in)
-        rep.log(f"Sound starts {abs(gap) * 1000:.0f} ms {'after' if gap > 0 else 'before'} the picture in the "
-                "source: kept exactly in the encode")
-    delay = float(getattr(job, "audio_delay_ms", 0) or 0)
-    if delay:
-        rep.log(f"Audio sync: sound {'delayed' if delay > 0 else 'moved earlier'} by {abs(delay):.0f} ms")
-
     # 3. Encode the video streams ---------------------------------------
     outputs = []
     used_files: set[str] = set()
@@ -188,8 +179,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         speed = enc.encode_speed(settings)
         slow = speed == "slow"
         vv = {**v, "two_pass": False} if speed == "turbo" else v     # turbo: one pass, every stream
-        cmds = enc.build_commands(ffmpeg, str(src), str(dst), srcinfo, vv, plan, str(passlog), slow=slow,
-                                  audio_delay_ms=float(getattr(job, "audio_delay_ms", 0) or 0))
+        cmds = enc.build_commands(ffmpeg, str(src), str(dst), srcinfo, vv, plan, str(passlog), slow=slow)
         if speed == "fast":
             rep.log("  Fast encoding (medium quality): quicker encoder preset")
         elif speed == "turbo":
