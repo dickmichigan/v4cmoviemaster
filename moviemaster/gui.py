@@ -992,7 +992,6 @@ class MainWindow(QMainWindow):
         self.preview_btn.setObjectName("Flat")
         self.preview_btn.setIcon(theme.menu_icon(theme.MUTED, expanded=True))
         self.preview_btn.setIconSize(QSize(30, 20))
-        self.preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.preview_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.preview_btn.clicked.connect(lambda: self.set_preview_visible(not self.preview_panel.isVisible()))
         lh.addWidget(self.preview_btn)

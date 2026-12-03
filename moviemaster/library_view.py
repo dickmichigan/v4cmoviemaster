@@ -287,7 +287,6 @@ class ServerRow(_Row):
                              f"min-height: {side}px; max-height: {side}px; }}")
             cp.setFixedSize(side, side)
             cp.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            cp.setCursor(Qt.CursorShape.PointingHandCursor)
             cp.setToolTip(f"Copy the JSON link\n{e.manifest_url}")
             cp.clicked.connect(lambda _=False, b=cp: self._copy(b))
             self.copy_btn = cp

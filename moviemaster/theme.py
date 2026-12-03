@@ -562,7 +562,6 @@ class Pill(QLabel):
         self.setStyleSheet(f"QLabel {{ color: {fg}; background: transparent; border: {bw}px solid transparent;"
                            f" padding: 0 {(round(2 * SHIELD_GAP + shield_size(h)[0]) if shield else (7 if small else 9))}px 0 {7 if small else 9}px; font-size: {8 if small else 9}pt; font-weight: 600; }}")
         if clickable:
-            self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self._clickable = clickable
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -1083,25 +1082,106 @@ class ElideLabel(QLabel):
 
 
 class EditableTitle(ElideLabel):
-    """A card's title that can be renamed in place: double-click it (when ``editable``) to edit,
-    Enter or clicking away saves, Esc cancels. ``renamed`` carries the new text (only when it
-    changed). Double-clicks on a title that can't be edited go to the card as usual."""
+    """A card's title that can be renamed in place. When ``editable``, hovering it fades in an edit
+    box around it and one click starts editing (the card is selected too); Enter or clicking away
+    saves, Esc cancels. ``renamed`` carries the new text (only when it changed). Clicks on a title
+    that can't be edited go to the card as usual."""
     renamed = Signal(str)
+    PAD = (6, 3)                       # the box / editor reach this far outside the label
 
     def __init__(self, text: str = "", name: str = ""):
         self.editable = False
         self.edit_text = ""            # what the editor starts with (e.g. the title without its year)
         self.why_not = ""              # tooltip when it can't be renamed right now
         self._ed = None
+        self._box = None               # the hover box (a sibling under the label), made on first hover
         super().__init__(text, name)
+
+    def _box_rect(self) -> QRect:
+        px, py = self.PAD
+        return self.geometry().adjusted(-px, -py, px, py)
+
+    def _fade_box(self, show: bool):
+        if self._box is None:
+            if not show or self.parentWidget() is None:
+                return
+            from PySide6.QtWidgets import QFrame, QGraphicsOpacityEffect
+            from PySide6.QtCore import QPropertyAnimation
+            box = QFrame(self.parentWidget())
+            box.setObjectName("TitleHover")
+            box.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            box.setStyleSheet(f"QFrame#TitleHover {{ background: {INPUT}; border: 1px solid {BORDER_HI}; "
+                              f"border-radius: {RADIUS}px; }}")
+            eff = QGraphicsOpacityEffect(box)
+            eff.setOpacity(0.0)
+            box.setGraphicsEffect(eff)
+            self._box_anim = QPropertyAnimation(eff, b"opacity", box)
+            self._box_anim.setDuration(140)
+            self._box_anim.finished.connect(lambda: box.setVisible(eff.opacity() > 0.01))
+            self._box = box
+        self._box.setGeometry(self._box_rect())
+        self._box.stackUnder(self)
+        if show:
+            self._box.show()
+        a = self._box_anim
+        a.stop()
+        a.setStartValue(self._box.graphicsEffect().opacity())
+        a.setEndValue(1.0 if show else 0.0)
+        a.start()
+
+    def enterEvent(self, e):
+        if self.editable and self._ed is None:
+            self._fade_box(True)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._fade_box(False)
+        super().leaveEvent(e)
+
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        if self._box is not None:
+            self._box.setGeometry(self._box_rect())
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self._box is not None:
+            self._box.setGeometry(self._box_rect())
+
+    def paintEvent(self, e):
+        if self._ed is None:               # while editing the editor sits on top: don't show through
+            super().paintEvent(e)
+
+    def mousePressEvent(self, e):
+        if not self.editable or e.button() != Qt.MouseButton.LeftButton:
+            e.ignore()                     # the card / list handles it (select, drag...)
+            return
+        e.accept()
+        self._select_card(e.globalPosition().toPoint())
+        self.start_edit()
+
+    def _select_card(self, gpos):
+        """One click edits, and still selects the card it's on (the list doesn't see the click)."""
+        w = self.parentWidget()
+        while w is not None and not isinstance(w, QListWidget):
+            w = w.parentWidget()
+        if w is not None:
+            item = w.itemAt(w.viewport().mapFromGlobal(gpos))
+            if item is not None:
+                w.setCurrentItem(item)
 
     def set_editable(self, on: bool, edit_text: str = "", why_not: str = ""):
         self.editable, self.edit_text, self.why_not = bool(on), edit_text, why_not
         self._apply()
+        if not self.editable:
+            self._fade_box(False)
 
     def _apply(self):
-        super()._apply()
-        hint = "Double-click to rename" if self.editable else self.why_not
+        self._apply_tip(super()._apply)
+
+    def _apply_tip(self, apply):
+        apply()
+        hint = "Click to rename" if self.editable else self.why_not
         full = self.toolTip()
         self.setToolTip("\n".join(t for t in (full, hint) if t))
 
@@ -1115,16 +1195,21 @@ class EditableTitle(ElideLabel):
     def start_edit(self):
         if self._ed is not None or self.parentWidget() is None:
             return
+        if self._box is not None:          # the editor takes the hover box's place
+            self._box_anim.stop()
+            self._box.graphicsEffect().setOpacity(0.0)
+            self._box.hide()
         ed = QLineEdit(self.parentWidget())
         ed.setObjectName("TitleEdit")
         ed.setFont(self.font())
         ed.setText(self.edit_text or self.text())
-        ed.setGeometry(self.geometry().adjusted(-6, -3, 6, 3))
+        ed.setGeometry(self._box_rect())
         ed.selectAll()
         ed.installEventFilter(self)
         ed.returnPressed.connect(lambda: self._finish(True))
         ed.editingFinished.connect(lambda: self._finish(True))
         self._ed = ed
+        self.update()
         ed.show()
         ed.raise_()
         ed.setFocus()
@@ -1143,6 +1228,7 @@ class EditableTitle(ElideLabel):
         ed.removeEventFilter(self)
         ed.hide()
         ed.deleteLater()
+        self.update()
         if commit and text and text != (self.edit_text or self.text()):
             self.renamed.emit(text)
 
@@ -1454,7 +1540,6 @@ class CardIconButton(QPushButton):
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setIconSize(QSize(self.SIZE, self.SIZE))
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(tooltip)
         self._build(kind)
 
@@ -1588,7 +1673,6 @@ class StatusDot(QWidget):
         super().__init__(parent)
         self.setFixedSize(30, 30)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.state = "unknown"
         self._phase = 0.0
         self._anim = QVariantAnimation(self)
@@ -1669,7 +1753,6 @@ class SpeechBubble(QWidget):
         self.button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.button.setIconSize(QSize(22, 22))
         self.button.setFixedSize(88, 64)
-        self.button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.button.setStyleSheet(
             f"QToolButton#BubbleAction {{ background: {ACCENT_DIM}; color: {TEXT}; border: 1px solid {ACCENT};"
             f" border-radius: 8px; font-weight: 600; font-size: 8.5pt; padding: 4px; }}"
@@ -1678,7 +1761,6 @@ class SpeechBubble(QWidget):
         lay.addWidget(self.button)
         self.close_btn = QToolButton()
         self.close_btn.setText("×")
-        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.setToolTip("Hide")
         self.close_btn.setStyleSheet(f"QToolButton {{ color: {MUTED}; background: transparent; border: none;"
                                      f" font-size: 13pt; padding: 0 2px; }} QToolButton:hover {{ color: {TEXT}; }}")
@@ -2328,7 +2410,6 @@ class QueueLine(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(30)
         self._timer.timeout.connect(self._tick)
-        self.setCursor(Qt.CursorShape.OpenHandCursor)
         self._grow = 0.0                         # 0..1: hover growth (drawn up to GROW larger)
         from PySide6.QtCore import QVariantAnimation, QEasingCurve
         self._grow_anim = QVariantAnimation(self)
@@ -2667,13 +2748,6 @@ class ReorderList(QListWidget):
             self.reordered.emit()
         e.setDropAction(Qt.DropAction.IgnoreAction)   # the move is done: don't let Qt remove the row
         e.accept()
-
-    def setItemWidget(self, item, widget):
-        """Cards in a list that can be dragged show the grab cursor (like the queue line); clickable
-        pills and buttons on them keep their own pointing hand."""
-        if isinstance(widget, CardRow):
-            widget.setCursor(Qt.CursorShape.OpenHandCursor)
-        super().setItemWidget(item, widget)
 
     def move_row(self, src: int, dest: int):
         """Move a row programmatically (dest counts rows before the move, like moveRows)."""

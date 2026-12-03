@@ -235,7 +235,6 @@ def add_card(text: str, enabled: bool, on_click: Callable[[QPushButton], None],
     b = QPushButton(f"＋  {text}")
     b.setObjectName("AddCard")
     b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    b.setCursor(Qt.CursorShape.PointingHandCursor)
     b.setEnabled(enabled)
     b.setFixedHeight(ADD_CARD_DEFAULT_HEIGHT)
     b.clicked.connect(lambda: on_click(b))

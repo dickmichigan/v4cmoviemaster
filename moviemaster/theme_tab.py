@@ -35,7 +35,6 @@ class _Swatch(QPushButton):
     def __init__(self, on_pick):
         super().__init__()
         self.setFixedSize(46, 24)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._on_pick = on_pick
         self.clicked.connect(self._pick)
         self.colour = "#000000"
