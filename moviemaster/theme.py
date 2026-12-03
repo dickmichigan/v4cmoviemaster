@@ -815,11 +815,13 @@ class MetaPill(Pill):
     * "missing":  "No Metadata Match" (orange) with a refresh arrow; click to search OMDb again
     * "searching": "Searching…" while it looks
     * "flash":    "Metadata Found!" (bright green) with a checkmark for a second, then it fades to
-    * "found":    "Metadata" (a fainter green) with a refresh arrow; click to check again
+    * "found":    "Metadata" (a fainter green) with a checkmark (a refresh arrow while hovered);
+                  click to check again
     ``faded`` (0..1) goes from the bright to the faint look."""
     TEXT = {"missing": "No Metadata Match", "searching": "Searching…", "flash": "Metadata Found!",
             "found": "Metadata"}
-    ICON = {"missing": "refresh", "searching": None, "flash": "check", "found": "refresh"}
+    ICON = {"missing": "refresh", "searching": None, "flash": "check", "found": "check"}   # green: a
+    # checkmark, which turns into the refresh arrow while hovered (click = search again)
     finished = Signal()                     # the found flash has faded
 
     def __init__(self, state: str, tooltip: str = ""):
@@ -844,7 +846,6 @@ class MetaPill(Pill):
             self.setText(self.TEXT["found"])
         except RuntimeError:
             return                           # the card rebuilt its pills meanwhile
-        self._icon = "refresh"
         a = QVariantAnimation(self)
         a.setStartValue(0.0)
         a.setEndValue(1.0)
@@ -889,7 +890,10 @@ class MetaPill(Pill):
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         p.setPen(pen)
         r = QRectF(x, y, n, n).adjusted(1, 1, -1, -1)
-        if self._icon == "check":
+        icon = self._icon
+        if icon == "check" and self._hover and self._clickable:
+            icon = "refresh"                             # hovered: click to search again
+        if icon == "check":
             p.drawPolyline(QPolygonF([QPointF(r.left() + r.width() * 0.08, r.top() + r.height() * 0.55),
                                       QPointF(r.left() + r.width() * 0.40, r.bottom() - r.height() * 0.10),
                                       QPointF(r.right() - r.width() * 0.04, r.top() + r.height() * 0.14)]))

@@ -331,6 +331,17 @@ class ServerRow(_Row):
         self.trash.setEnabled(False)
         self.title.set_editable(False, why_not="Being removed from the server")
 
+    def set_renaming(self, title: str = ""):
+        """Its manifest is being rewritten with a new title: the in-progress colour, with a throbber
+        (and the new title already showing)."""
+        if title:
+            self.title.setText(title)
+        self.set_state("Renaming…", "running", "Rewriting this movie's manifest with the new title")
+        self.spinner._fixed = None
+        self.spinner.start()
+        self.trash.setEnabled(False)
+        self.title.set_editable(False, why_not="Being renamed on the server")
+
     @staticmethod
     def _missing_files(e: lib.ServerEntry) -> list[str]:
         """Files the manifest links to (in this folder) that the folder doesn't have."""
@@ -1437,6 +1448,7 @@ class LibraryPage(QWidget):
                 item.setSelected(True)
         self.server_list._sync_cards()
         self._mark_deleting()                       # still being removed: keep them red
+        self._mark_renaming()                       # still being renamed: keep them yellow
         self._mark_uploading()
         self.server_list.verticalScrollBar().setValue(keep)
         n = len(self.server)
@@ -1555,6 +1567,10 @@ class LibraryPage(QWidget):
             self.refresh_server()           # puts the old title back on the card
             return
         self.log(f"Renaming /{entry.remote} to \"{title}\"…")
+        yr = entry.year or (re.search(r"\((\d{4})\)\s*$", entry.title or "") or [None, None])[1]
+        shown = f"{title} ({yr})" if yr else title     # (read before the work changes the entry)
+        self._renaming = {**getattr(self, "_renaming", {}), entry.remote: shown}
+        self._mark_renaming()                       # yellow with a throbber until it's done
         local = list(self.packages)
 
         def work():
@@ -1566,6 +1582,7 @@ class LibraryPage(QWidget):
         threading.Thread(target=work, daemon=True, name="server-rename").start()
 
     def _on_server_renamed(self, remote: str, url: str, error: str):
+        getattr(self, "_renaming", {}).pop(remote, None)
         if error:
             self.log(f"✘ Couldn't rename /{remote}: {error}")
             QMessageBox.warning(self, "Rename on the server", f"The movie couldn't be renamed.\n\n{error}")
@@ -1713,6 +1730,12 @@ class LibraryPage(QWidget):
             row = self.server_list.itemWidget(self.server_list.item(i))
             if isinstance(row, ServerRow) and row.entry.remote in busy and not row.entry.manifest:
                 row.set_uploading()
+
+    def _mark_renaming(self):
+        for i in range(self.server_list.count()):
+            row = self.server_list.itemWidget(self.server_list.item(i))
+            if isinstance(row, ServerRow) and row.entry.remote in getattr(self, "_renaming", {}):
+                row.set_renaming(self._renaming[row.entry.remote])
 
     def _mark_deleting(self):
         for i in range(self.server_list.count()):
