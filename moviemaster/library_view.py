@@ -343,7 +343,7 @@ class ServerRow(_Row):
     on_download = None              # set by LibraryPage: called with the entry (download it)
     on_cancel_download = None       # set by LibraryPage: cancel the entry's running download
     on_make_json = None             # set by LibraryPage: write a manifest for a folder that has none
-    FOLDER_ALPHA = 0.07             # the big folder drawn behind a folder card (not a movie)
+    FOLDER_ALPHA = 0.05             # the big folder drawn behind a folder card (not a movie)
 
     def __init__(self, entry: lib.ServerEntry, in_library: bool, opensubs: bool = False):
         super().__init__()
@@ -453,13 +453,16 @@ class ServerRow(_Row):
         from PySide6.QtGui import QColor, QPainter
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        h = self.height() * 0.78                 # big, slightly right of the middle, clipped by nothing
+        h = self.height() * 0.62                 # big, right of the middle: a thick outline, not filled
         w = h * 1.3
-        r = QRectF(self.width() * 0.62 - w / 2, (self.height() - h) / 2, w, h)
+        pen_w = max(4.0, h * 0.07)
+        r = QRectF(self.width() * 0.70 - w / 2, (self.height() - h) / 2, w, h)
+        r = r.adjusted(pen_w / 2, pen_w / 2, -pen_w / 2, -pen_w / 2)
         c = QColor(theme.TEXT)
         c.setAlphaF(self.FOLDER_ALPHA)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(c)
+        from PySide6.QtGui import QPen
+        p.setPen(QPen(c, pen_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(theme.folder_path(r))
         p.end()
 
