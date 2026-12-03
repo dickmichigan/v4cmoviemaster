@@ -99,7 +99,8 @@ RADIUS = 4       # buttons, inputs, small surfaces
 RADIUS_CARD = 5  # cards and list rows
 READY_SOFT = 0.12      # how far the resting metadata / subs green eases towards the card
 CARD_HI_LUM = 1.15     # a hovered or selected card's fill: the resting fill with 15 % more luminance
-CARD_EDGE_SHADE = 0.22  # a selected card's outline: this much lighter at the top, darker at the bottom
+CARD_EDGE_SHADE = 0.22  # a selected card's outline: this much darker at the top, lighter at the bottom
+CARD_FILE_FADE = 0.4    # the file name under a card's title: the faint text this far towards the card
 RADIUS_PANEL = 7  # the big panels
 
 
@@ -282,6 +283,7 @@ QLabel#CardTitle {{ font-size: 12pt; font-weight: 600; color: {TEXT}; }}
 QLabel#Section {{ font-size: 8pt; font-weight: 700; color: {MUTED}; letter-spacing: 1px; }}
 QLabel#Muted {{ color: {MUTED}; }}
 QLabel#Faint {{ color: {FAINT}; }}
+QLabel#CardFile {{ color: {mix(FAINT, LIST_CARD, CARD_FILE_FADE)}; }}
 QLabel#Brand {{ font-size: 12pt; font-weight: 700; color: {ACCENT_HI}; letter-spacing: 0.5px; }}
 QLabel#Badge {{ background: {INPUT_HI}; color: {MUTED}; border-radius: 9px; padding: 1px 8px; font-size: 8.5pt; font-weight: 600; }}
 
@@ -1483,10 +1485,10 @@ class CardRow(QWidget):
         # the fill: one solid colour; hovered or selected only a little (CARD_HI_LUM) more luminance than at rest
         bg = lift_luminance(base, CARD_HI_LUM) if (self.selected or self._hover) else base
         rect = QRectF(self.rect()).adjusted(bw / 2, bw / 2, -bw / 2, -bw / 2)
-        if self.selected:                        # the outline: lighter at the top, darker below
+        if self.selected:                        # the outline: darker at the top, lighter below
             edge_grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            edge_grad.setColorAt(0.0, QColor(mix(border, TEXT, CARD_EDGE_SHADE)))
-            edge_grad.setColorAt(1.0, QColor(mix(border, "#000000", CARD_EDGE_SHADE)))
+            edge_grad.setColorAt(0.0, QColor(mix(border, "#000000", CARD_EDGE_SHADE)))
+            edge_grad.setColorAt(1.0, QColor(mix(border, TEXT, CARD_EDGE_SHADE)))
             p.setPen(QPen(edge_grad, bw))
         else:
             p.setPen(QPen(QColor(border), bw))

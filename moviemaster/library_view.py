@@ -22,6 +22,7 @@ from . import profiles
 from .bunny import UPLOAD_PAUSE, BunnyStorage
 from .config import save_settings
 from . import theme
+from .eta import Eta
 from .theme import CardRow, Pill, Spinner
 
 
@@ -115,7 +116,7 @@ class _Row(CardRow):
         top.addWidget(self.plug)
         lay.addLayout(top)
         lay.addSpacing(1)
-        self.sub = theme.ElideLabel(name="Faint")
+        self.sub = theme.ElideLabel(name="CardFile")
         self.sub.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lay.addWidget(self.sub)
         self.pills = QHBoxLayout()
@@ -846,6 +847,7 @@ class LibraryPage(QWidget):
         self.sig.download_progress.connect(self._on_download_progress)
         self.sig.downloaded.connect(self._on_downloaded)
         self.server_base = ""                 # base path of the last listing
+        self._etas: dict[str, Eta] = {}       # package name -> time left of its running upload
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 12, 0, 12)
@@ -1475,6 +1477,8 @@ class LibraryPage(QWidget):
         name = PackageRow.uploading_name
         for d in (self._speed_hist, self._last_speed, self._speed_shown):
             d.pop(name, None)                  # the speed starts over (paused time isn't averaged in)
+        if name in self._etas:
+            self._etas[name].reset()           # time left too
         entry = self._rows.get(name) if name else None
         if on and entry and entry[1].upload_progress:
             self._on_progress(name, entry[1].upload_progress)   # shows 0.0 straight away
@@ -1489,6 +1493,8 @@ class LibraryPage(QWidget):
             self.log("Stopping upload…")
 
     def _set_progress(self, name: str, p: float | None):
+        if p is None:
+            self._etas.pop(name, None)             # finished / failed / cancelled: time left starts over
         entry = self._rows.get(name)
         if entry:
             if p is not None:
@@ -1549,10 +1555,14 @@ class LibraryPage(QWidget):
         entry = self._rows.get(name)
         if entry:
             row = entry[1]
+            eta = self._etas.setdefault(name, Eta())
             if UPLOAD_PAUSE.paused:            # nothing is moving: 0, not the last speed
                 speed = "0.0 " + ("MB/s" if self._settings().get("speed_in_megabytes", False) else "Mbps")
+                left = ""
             else:
                 speed = self._speed_text(self._speed(name, p), name)
+                eta.feed(p)
+                left = eta.text()
             row.upload_progress = p
             r = self._run
             if r["total"]:
@@ -1562,7 +1572,7 @@ class LibraryPage(QWidget):
             row.spinner.start()
             step, frac = row.bar.segment_progress()
             text = f"{step} · {frac * 100:.0f}%" if step else f"Uploading {p * 100:.0f}%"
-            row.set_state(text + (f" · {speed}" if speed else ""), "running")
+            row.set_state(text + (f" · {speed}" if speed else "") + (f" · {left}" if left else ""), "running")
 
     def _on_uploaded(self, name: str, rec: dict):
         self.log(f"✔ {name} is live: {rec.get('manifest_url')}")

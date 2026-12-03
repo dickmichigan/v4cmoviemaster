@@ -28,6 +28,7 @@ from . import bitmap_subs as bs
 from . import encoding as enc
 from . import ffmpeg_tools as ff
 from . import theme
+from .eta import Eta
 from .config import get_preset, load_settings, save_settings
 from .pipeline import Job, Reporter, encode_segments, process
 from .library_view import LibraryPage
@@ -37,6 +38,14 @@ from .theme import CardRow, Pill, PillRow, Spinner, pill_row
 
 VIDEO_EXTS = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".ts", ".m2ts", ".mts", ".webm",
               ".mpg", ".mpeg", ".vob", ".flv"}
+
+
+def job_eta_text(job) -> str:
+    """ "12m left" for an encoding movie ("" while paused or before there's an estimate)."""
+    eta = getattr(job, "eta", None)
+    if eta is None or ff.ENCODE_PAUSE.paused or theme.queue_paused("encode"):
+        return ""
+    return eta.text()
 
 # job.state values
 ANALYZING, READY, BAD, RUNNING, DONE, FAILED, CANCELLED = (
@@ -159,7 +168,7 @@ class JobItem(CardRow):
         top.addLayout(self.state_slot)
         lay.addLayout(top)
         lay.addSpacing(1)
-        self.file = theme.ElideLabel(name="Faint")
+        self.file = theme.ElideLabel(name="CardFile")
         self.file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lay.addWidget(self.file)
         self.pills_lay = QHBoxLayout()
@@ -322,6 +331,9 @@ class JobItem(CardRow):
         if j.state == RUNNING:
             self.bar.set_progress(j.progress)
             text = f"{j.status} · {self.bar.segment_progress()[1] * 100:.0f}%"   # % of the current step
+            left = job_eta_text(j)
+            if left:
+                text += f" · {left}"
         self.state_slot.addWidget(Pill(text, kind, small=True, tooltip=j.error or ""))
         if summary is not None and summary != self._summary_key:
             self._summary_key = summary
@@ -2664,6 +2676,13 @@ class MainWindow(QMainWindow):
         else:
             ff.ENCODE_PAUSE.resume()
             self.log_app("Encoding resumed.")
+        for job in self.jobs:                 # time left: hidden while paused, measured afresh after
+            if job.state == RUNNING:
+                if getattr(job, "eta", None) is not None:
+                    job.eta.reset()
+                entry = self._items.get(id(job))
+                if entry:
+                    entry[1].refresh()
 
     def stop(self):
         self._stopping = True
@@ -2686,6 +2705,10 @@ class MainWindow(QMainWindow):
     def _on_stage(self, job: Job, status: str, p: float):
         job.status, job.progress = status, p
         self._update_encode_badge()
+        if job.state != RUNNING or getattr(job, "eta", None) is None:
+            job.eta = Eta()                   # time left: measured afresh for every encode
+        if not ff.ENCODE_PAUSE.paused:
+            job.eta.feed(p)
         if job.state != RUNNING:
             job.state = RUNNING
             self._refresh_job(job)
@@ -2695,7 +2718,9 @@ class MainWindow(QMainWindow):
                 entry[1].refresh()
             if self.preview.job is job and entry:
                 step_pct = entry[1].bar.segment_progress()[1] * 100
-                self.preview.h_pills_lay.itemAt(0).widget().setText(f"{status} · {step_pct:.0f}%")
+                left = job_eta_text(job)
+                self.preview.h_pills_lay.itemAt(0).widget().setText(
+                    f"{status} · {step_pct:.0f}%" + (f" · {left}" if left else ""))
 
     def _on_done(self, job: Job, result: dict):
         job.state, job.status, job.progress, job.result = DONE, "Done", 1.0, result
