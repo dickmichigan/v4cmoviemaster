@@ -1393,10 +1393,16 @@ class MainWindow(QMainWindow):
             JobItem.queue_busy = running
             for _item, w in self._items.values():
                 w.refresh()
-        if not n and self._line_item is not None:      # nothing queued: the line goes too
-            self.list.takeItem(self.list.row(self._line_item))
-            self._line_item = self._line = None
-            self._sync_order()
+        if self._line_item is not None:
+            # Nothing queued: hide the queue line (and reset it to neutral) rather than removing its row.
+            # Taking the list's last row out crashed PySide6 (removing the last movie closed the app).
+            row = self.list.row(self._line_item)
+            if not n and not self.list.isRowHidden(row):
+                self.list.setRowHidden(row, True)
+                if self._line is not None:
+                    self._line.set_state("idle")
+            elif n and self.list.isRowHidden(row):
+                self.list.setRowHidden(row, False)
 
     def _summary_for(self, job: Job):
         if job.analysis is None:

@@ -623,6 +623,14 @@ class SettingsPage(QWidget):
         self.sidecar_subs = QCheckBox("Also convert subtitle files next to the movie (Movie.en.srt, Movie.sup, …)")
         self.sidecar_subs.setChecked(self.s.get("include_sidecar_subtitles", True))
         f.addRow("", self.sidecar_subs)
+        self.max_subs = QSpinBox()
+        self.max_subs.setRange(0, 20)
+        self.max_subs.setValue(int(self.s.get("max_auto_subtitles", 3)))
+        self.max_subs.setMaximumWidth(90)
+        f.addRow("Subtitles added automatically:", _hinted(self.max_subs,
+                 "A new movie gets at most this many subtitle tracks: the main one (full subtitles in your "
+                 "preferred language) first, then the file's default, then the rest. The others stay "
+                 "available under + Add subtitle stream. 0 = none."))
 
         f.addRow(_section_label("AUDIO"))
         self.audio_lang = QLineEdit(self.s.get("preferred_audio_language", ""))
@@ -1187,6 +1195,7 @@ class SettingsPage(QWidget):
             **{k: c.currentData() for k, c in self.dup_combos.items()},
             "extract_subtitles": self.extract_subs.isChecked(),
             "include_sidecar_subtitles": self.sidecar_subs.isChecked(),
+            "max_auto_subtitles": self.max_subs.value(),
             "ocr_picture_subtitles": self.ocr_subs.isChecked(),
             "tesseract_path": self.tesseract.text().strip(),
             "preferred_audio_language": self.audio_lang.text().strip(),

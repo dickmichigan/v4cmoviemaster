@@ -41,6 +41,8 @@ class Analysis:
     auto_subs: list = field(default_factory=list)   # streams fetched from OpenSubtitles (file_sub_stream)
     subs_note: str = ""              # what happened with the OpenSubtitles auto-download
     integrity: object = None         # integrity.Report: signs that the source file is damaged
+    sub_limit: int = 3               # Settings → General: subtitle tracks added automatically (the best ones)
+    sub_lang: str = "eng"            # preferred language: picks the main track first
 
 
 def default_overrides(settings: dict, preset_name: str) -> dict:
@@ -230,7 +232,14 @@ def sub_key(st: dict) -> str:
 
 
 def default_sub_streams(a: "Analysis") -> list[dict]:
-    return [{"key": sub_key(st), "edits": {}} for st in a.subtitles if st["kind"] != "unsupported"]
+    """The subtitle tracks a new movie starts with: the best ``a.sub_limit`` usable ones (main track
+    first, then the file's default, then the rest; see library.order_subtitles), in the file's order.
+    The others stay available under "+ Add subtitle stream"."""
+    from .library import order_subtitles
+    usable = [st for st in a.subtitles if st["kind"] != "unsupported"]
+    limit = max(0, int(getattr(a, "sub_limit", 3)))
+    keep = {id(st) for st in order_subtitles(usable, getattr(a, "sub_lang", "eng") or "eng")[:limit]}
+    return [{"key": sub_key(st), "edits": {}} for st in usable if id(st) in keep]
 
 
 def file_sub_stream(path: str, language: str | None = None, origin: str = "",
@@ -311,6 +320,11 @@ def analyze_file(path: str, settings: dict, title: str, year, imdb=None, preset_
                          "codec": Path(s["path"]).suffix.lstrip(".").lower(), "index": None})
 
     a = Analysis(info, duration, src, subs, has_zscale, tesseract, langs)
+    try:
+        a.sub_limit = max(0, int(settings.get("max_auto_subtitles", 3)))
+    except (TypeError, ValueError):
+        a.sub_limit = 3
+    a.sub_lang = settings.get("preferred_audio_language") or "eng"
     if settings.get("check_source_damage", True) and src.v_index is not None:
         from . import integrity
         try:
@@ -626,6 +640,9 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
             summary.append((ENCODE, f"{vp.label} {vp.plan.video_kbps:.0f}k" + (" *" if edited else "")))
     if sps:
         summary.append((SUB, f"{len(sps)} sub{'s' if len(sps) > 1 else ''}"))
+    elif preset_has_subtitles(settings, preset_name) and not a.auto_subs and \
+            not any(st["kind"] != "unsupported" for st in a.subtitles):
+        summary.append((ERROR, "no subs"))      # none in the file, next to it, or downloaded
     n_warn = sum(1 for k, _ in warnings if k in (WARN, ERROR))
     if n_warn:
         summary.append((ERROR if any(k == ERROR for k, _ in warnings) else WARN,
