@@ -131,7 +131,7 @@ class JobItem(CardRow):
     stream_clicked = Signal(object, str, int)   # job, "video" / "sub", stream number
     remove_clicked = Signal(object)        # job: the card's trash can
     cancel_clicked = Signal(object)        # job: the card's X (cancel the running encode)
-    redo_clicked = Signal(object)          # job: the card's circling arrows (encode it again)
+    delete_clicked = Signal(object)        # job: the card's trash can (delete the encoded movie)
     title_renamed = Signal(object, str)    # job, new title (double-click the title to rename)
     volume_changed = Signal(object, float) # job, volume boost in dB (the card's volume pill)
     VOLUME_STEPS = (-6.0, -3.0, 0.0, 3.0, 6.0, 9.0, 12.0)
@@ -169,13 +169,14 @@ class JobItem(CardRow):
         bar_box = QHBoxLayout()
         bar_box.setContentsMargins(0, 11, 2, 0)  # as much room above the icons as below them
         bar_box.setSpacing(6)
-        # bottom-left: remove (trash) and encode again (circling arrows)
-        self.trash = theme.TrashButton("Remove from the queue")
-        self.trash.clicked.connect(self._trash_clicked)
-        self.redo = theme.RedoButton("Encode this movie (again)")
-        self.redo.clicked.connect(lambda: self.redo_clicked.emit(self.job))
+        # bottom-left: X clears the card (cancels a running encode); the trash can deletes the encoded movie
+        self.clear_btn = theme.TrashButton("Clear from the list")
+        self.clear_btn.set_kind("cancel", "Clear from the list")
+        self.clear_btn.clicked.connect(self._clear_clicked)
+        self.trash = theme.TrashButton("Delete the encoded movie from this PC")
+        self.trash.clicked.connect(lambda: self.delete_clicked.emit(self.job))
+        bar_box.addWidget(self.clear_btn)
         bar_box.addWidget(self.trash)
-        bar_box.addWidget(self.redo)
         # volume boost, adjustable right here: click for a list of levels, or scroll over it (±1 dB)
         self.vol = Pill("Vol +0 dB", "neutral", small=True, clickable=True)
         self.vol.clicked.connect(self._volume_menu)
@@ -185,11 +186,20 @@ class JobItem(CardRow):
         bar_box.addSpacing(4)
         bar_box.addWidget(self.bar, 1)
         lay.addLayout(bar_box)
+        # the subtitle pill opens this: the movie's subtitle tracks, editable right on the card
+        self.subs_box = QFrame()
+        self.subs_box.setObjectName("CardSubs")
+        self.subs_box.setStyleSheet(f"QFrame#CardSubs {{ background: transparent; border-top: 1px solid {theme.BORDER}; }}")
+        self.subs_lay = QVBoxLayout(self.subs_box)
+        self.subs_lay.setContentsMargins(0, 8, 0, 0)
+        self.subs_lay.setSpacing(4)
+        self.subs_box.hide()
+        lay.addWidget(self.subs_box)
         self._summary_key = None
         self.setFixedHeight(self.ROW_HEIGHT)
         self.refresh()
 
-    def _trash_clicked(self):
+    def _clear_clicked(self):
         (self.cancel_clicked if self.job.state == RUNNING else self.remove_clicked).emit(self.job)
 
     def _volume(self) -> float:
@@ -223,15 +233,14 @@ class JobItem(CardRow):
 
     def refresh(self, summary=None, segments=None):
         j = self.job
-        if j.state == RUNNING:                       # the trash can becomes an X: cancel this encode
-            self.trash.set_kind("cancel", "Cancel this encode (the queue moves on to the next movie)")
-            self.trash.setEnabled(True)
-        elif j.state == DONE:                        # finished: an X clears the card; the files stay
-            self.trash.set_kind("cancel", "Clear from the list (the encoded movie is kept in the Upload tab)")
-            self.trash.setEnabled(True)
-        else:
-            self.trash.set_kind("trash", "Remove from the queue")
-            self.trash.setEnabled(True)
+        self.clear_btn.set_kind("cancel",
+            "Cancel this encode (the queue moves on to the next movie)" if j.state == RUNNING else
+            "Clear from the list (the encoded movie is kept in the Upload tab)" if j.state == DONE else
+            "Clear from the list (no files are touched)")
+        done = j.state == DONE and bool((j.result or {}).get("folder"))
+        self.trash.set_kind("trash", "Delete the encoded movie from this PC, and clear it from the list" if done
+                            else "Delete the encoded movie (once it's encoded)")
+        self.trash.setEnabled(done)
         vol = self._volume()
         self.vol.setText(f"Vol {vol:+g} dB" if vol else "Vol 0 dB")
         self.vol.set_kind("accent" if vol else "neutral")
@@ -239,12 +248,6 @@ class JobItem(CardRow):
         self.vol.setToolTip("Volume boost for this movie (every stream that doesn't have its own): click for "
                             "levels, or scroll over it" if self._volume_editable() else
                             "Volume boost (can't change it while it's encoding or once it's encoded)")
-        can_redo = not JobItem.queue_busy and j.state in (READY, DONE, FAILED, CANCELLED)
-        self.redo.setEnabled(can_redo)
-        self.redo.setToolTip(("Encode this movie again" if j.state == DONE else "Encode this movie") +
-                             " (like ▶ Encode: the queue line moves under it)" if can_redo else
-                             "Wait for the queue to finish (or press Stop)" if JobItem.queue_busy else
-                             "Not ready to encode")
         if segments is not None:
             self.bar.set_segments(segments)
         meta = j.analysis.meta if j.analysis and j.analysis.meta else None
@@ -785,22 +788,8 @@ class PreviewPanel(QWidget):
     def _preset_changed(self, name: str):
         if self._loading or self.job is None or not name:
             return
-        self.job.preset_name = name
-        self.win._default_preset_changed(name)      # new files use the preset picked last
-        fresh = an.default_overrides(self.win.settings, name)
-        # keep the audio tweaks, take the new preset's bitrates
-        if self.job.overrides:
-            fresh.update({k: self.job.overrides[k] for k in ("audio_channels", "volume_db", "drc")})
-        self.job.overrides = fresh
-        if self.job.video_streams is not None:     # keep added streams; preset ones follow the new preset
-            customs = [st for st in self.job.video_streams if "custom" in st]
-            self.job.video_streams = (an.default_video_streams(self.win.settings, name) + customs) if customs else None
-        from .config import preset_has_subtitles
-        if not preset_has_subtitles(self.win.settings, name):
-            self.job.sub_streams = []              # e.g. the Basic preset: no subtitle tracks
-        elif self.job.sub_streams == []:           # back from a no-subtitle preset: the usual tracks
-            self.job.sub_streams = None
-        self._load_overrides(fresh)
+        self.win.set_job_preset(self.job, name)
+        self._load_overrides(self.job.overrides)
         self.changed.emit(self.job)
 
     def _reset(self):
@@ -1041,6 +1030,7 @@ class MainWindow(QMainWindow):
         self.list.reordered.connect(self._on_reordered)
         self.list.itemSelectionChanged.connect(
             lambda: self.del_sel_btn.setVisible(len(self._selected_jobs()) > 1))
+        self._subs_open = None                    # the queue card whose subtitle tracks are open (sub pill)
         self._line_item = None                    # the queue line's row (created with the first movie)
         self._line = None
         self._line_at = None                      # how many movies sit above the line
@@ -1820,7 +1810,7 @@ class MainWindow(QMainWindow):
             w.stream_clicked.connect(self._show_stream)
             w.remove_clicked.connect(lambda j: self._remove([j]))
             w.cancel_clicked.connect(self.cancel_job)
-            w.redo_clicked.connect(self.redo_job)
+            w.delete_clicked.connect(self.delete_job_output)
             w.title_renamed.connect(self._rename_job)
             w.volume_changed.connect(self._set_job_volume)
             item = QListWidgetItem()
@@ -1993,22 +1983,233 @@ class MainWindow(QMainWindow):
             self.settings_page.set_duplicate_pref(key, value)
 
     def _show_stream(self, job: Job, kind: str, n: int):
-        """A stream pill on a queue card: select that movie and point at that stream in the preview."""
-        if not self.preview_panel.isVisible():
-            self.set_preview_visible(True)          # the pill points into the preview: show it
+        """A stream pill on a queue card. A video pill ("1080p 3200k") offers the presets right there;
+        the subtitle pill opens the card's subtitle tracks. Either one also points at that stream in the
+        preview, but only while the Preview tab is showing (it never opens a hidden preview)."""
         if job not in self.jobs:
             return
         row = self._row_of(job)
         if self.list.currentRow() != row:
             self.list.setCurrentRow(row)
-        self.tabs.setCurrentIndex(0)
-        self.preview.focus_stream(kind, n)
+        if self.preview_panel.isVisible() and self.tabs.currentIndex() == 0:
+            self.preview.focus_stream(kind, n)
+        if kind == "video":
+            self._preset_menu(job)
+        else:
+            self._toggle_subs(job)
+
+    # ------------------------------------------------------------------ presets + subtitles on the card
+    def set_job_preset(self, job: Job, name: str):
+        """Switch a movie to preset ``name`` (from its card or its preview): new bitrates, the audio
+        tweaks kept, added streams kept, no subtitles for a no-subtitle preset (and back)."""
+        job.preset_name = name
+        self._default_preset_changed(name)           # new files use the preset picked last
+        fresh = an.default_overrides(self.settings, name)
+        if job.overrides:
+            fresh.update({k: job.overrides[k] for k in ("audio_channels", "volume_db", "drc") if k in job.overrides})
+        job.overrides = fresh
+        if job.video_streams is not None:            # keep added streams; preset ones follow the new preset
+            customs = [st for st in job.video_streams if "custom" in st]
+            job.video_streams = (an.default_video_streams(self.settings, name) + customs) if customs else None
+        from .config import preset_has_subtitles
+        if not preset_has_subtitles(self.settings, name):
+            job.sub_streams = []                     # e.g. the Basic preset: no subtitle tracks
+        elif job.sub_streams == []:                  # back from a no-subtitle preset: the usual tracks
+            job.sub_streams = None
+
+    def _preset_menu(self, job: Job):
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        editable = job.state in EDITABLE
+        for p in self.settings.get("presets", []):
+            a = m.addAction(p["name"])
+            a.setCheckable(True)
+            a.setChecked(p["name"] == job.preset_name)
+            a.setEnabled(editable)
+            a.triggered.connect(lambda _=False, n=p["name"]: self._pick_preset(job, n))
+        if not editable:
+            m.addSeparator()
+            note = m.addAction("Can't change the preset while it's encoding or once it's encoded")
+            note.setEnabled(False)
+        m.exec(QCursor.pos())
+
+    def _pick_preset(self, job: Job, name: str):
+        if job not in self.jobs or job.state not in EDITABLE or name == job.preset_name:
+            return
+        self.set_job_preset(job, name)
+        self.log_job(job, f"Preset: {name}")
+        if self.preview.job is job:
+            self.preview.show_job(job)
+        self._refresh_job(job)
+        if self._subs_open is job:
+            self._fill_subs(job)
+
+    SUB_LANGS = ("eng", "spa", "fre", "ger", "ita", "por", "dut", "swe", "nor", "dan", "fin", "pol", "rus",
+                 "jpn", "kor", "chi", "ara", "hin", "tur", "gre", "heb", "cze", "hun", "rum", "und")
+
+    def _toggle_subs(self, job: Job):
+        if self._subs_open is job:
+            self._close_subs()
+            return
+        self._close_subs()
+        if job.analysis is None:
+            return
+        self._subs_open = job
+        self._fill_subs(job)
+
+    def _close_subs(self):
+        job, self._subs_open = self._subs_open, None
+        if job is None or id(job) not in self._items:
+            return
+        item, w = self._items[id(job)]
+        w.subs_box.hide()
+        w.setFixedHeight(JobItem.ROW_HEIGHT)
+        item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
+
+    def _sub_streams_of(self, job: Job) -> list:
+        if job.sub_streams is None:
+            job.sub_streams = an.default_sub_streams(job.analysis)
+        return job.sub_streams
+
+    def _subs_edited(self, job: Job):
+        self._overrides_changed(job)
+        if self._subs_open is job:
+            self._fill_subs(job)
+
+    def _fill_subs(self, job: Job):
+        from PySide6.QtWidgets import QMenu
+        from .library import order_subtitles
+        item, w = self._items[id(job)]
+        _clear_layout(w.subs_lay)
+        editable = job.state in EDITABLE
+        subs = an.resolve_sub_streams(job.analysis, job.sub_streams if job.sub_streams is not None
+                                      else an.default_sub_streams(job.analysis))
+        main = order_subtitles(subs, self.settings.get("preferred_audio_language") or "eng")[0] if subs else None
+        head = QHBoxLayout()
+        head.addWidget(_label("SUBTITLE TRACKS", "Section"))
+        head.addStretch(1)
+        if not editable:
+            head.addWidget(_label("locked while encoding / encoded", "Faint"))
+        w.subs_lay.addLayout(head)
+        if not subs:
+            w.subs_lay.addWidget(_label("No subtitle tracks: add one below.", "Muted"))
+        for st in subs:
+            idx = st["_stream"]
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            lang = ff.LANG_NAMES.get(str(st.get("language", "")).lower(), st.get("label") or "Unknown")
+            lb = QPushButton(lang)
+            lb.setObjectName("Flat")
+            lb.setEnabled(editable)
+            lb.setToolTip("Change the language")
+            lm = QMenu(lb)
+            for code in self.SUB_LANGS:
+                if code in ff.LANG_NAMES or code == "und":
+                    lm.addAction(ff.LANG_NAMES.get(code, "Unknown"),
+                                 lambda c=code, i=idx: self._sub_set(job, i, {"language": c}))
+            lb.setMenu(lm)
+            row.addWidget(lb)
+            kind = "Forced" if st.get("forced") else "SDH" if st.get("sdh") else "Full"
+            where = f"track #{st.get('index')}" if st.get("source") == "embedded" else \
+                "file next to movie" if st.get("source") == "sidecar" else (st.get("origin") or "added file")
+            row.addWidget(_label(f"{kind}  ·  {an.sub_format(st)}  ·  {where}", "Muted"), 1)
+            if st is main:
+                row.addWidget(Pill("Main track", "accent", small=True,
+                                   tooltip="subtitle_1 in the manifest, the player's default"))
+            else:
+                mk = QPushButton("Make main")
+                mk.setObjectName("Flat")
+                mk.setEnabled(editable)
+                mk.clicked.connect(lambda _=False, i=idx: self._sub_set(job, i, {"main": True}))
+                row.addWidget(mk)
+            rm = QPushButton("×")
+            rm.setObjectName("Flat")
+            rm.setToolTip("Remove this subtitle track")
+            rm.setEnabled(editable)
+            rm.clicked.connect(lambda _=False, i=idx: self._sub_remove(job, i))
+            row.addWidget(rm)
+            w.subs_lay.addLayout(row)
+        add = QPushButton("＋  Add subtitle")
+        add.setObjectName("Flat")
+        add.setEnabled(editable)
+        am = QMenu(add)
+        pv = an.build_preview(job.analysis, self.settings, job.preset_name, job.overrides, job.video_streams,
+                              job.sub_streams)
+        for st in pv.unused_subs:
+            name = ff.LANG_NAMES.get(str(st.get("language", "")).lower(), st.get("label") or "Unknown")
+            where = f"track #{st['index']}" if st.get("source") == "embedded" else "file next to movie"
+            am.addAction(f"{name}  ·  {an.sub_format(st)}  ·  {where}" + ("  ·  forced" if st.get("forced") else ""),
+                         lambda st=st: self._sub_add(job, {"key": an.sub_key(st), "edits": {}}))
+        if not am.isEmpty():
+            am.addSeparator()
+        am.addAction("From a subtitle file…", lambda: self._sub_add_file(job))
+        am.addAction("Download from OpenSubtitles…", lambda: self._sub_add_download(job))
+        add.setMenu(am)
+        bottom = QHBoxLayout()
+        bottom.addWidget(add)
+        bottom.addStretch(1)
+        done = QPushButton("Done")
+        done.setObjectName("Flat")
+        done.clicked.connect(self._close_subs)
+        bottom.addWidget(done)
+        w.subs_lay.addLayout(bottom)
+        w.subs_box.show()
+        w.subs_box.adjustSize()
+        h = JobItem.ROW_HEIGHT + w.subs_lay.sizeHint().height() + 6
+        w.setFixedHeight(h)
+        item.setSizeHint(QSize(100, h))
+        QTimer.singleShot(0, lambda: self.list.scrollToItem(item))
+
+    def _sub_set(self, job: Job, idx: int, vals: dict):
+        streams = self._sub_streams_of(job)
+        if not (0 <= idx < len(streams)):
+            return
+        if vals.get("main") is True:                 # only one main track
+            for st in streams:
+                st.get("edits", {}).pop("main", None)
+        streams[idx].setdefault("edits", {}).update(vals)
+        self._subs_edited(job)
+
+    def _sub_remove(self, job: Job, idx: int):
+        streams = self._sub_streams_of(job)
+        if 0 <= idx < len(streams):
+            streams.pop(idx)
+            self._subs_edited(job)
+
+    def _sub_add(self, job: Job, stream: dict):
+        self._sub_streams_of(job).append(stream)
+        self._subs_edited(job)
+
+    def _sub_add_file(self, job: Job):
+        path, _ = QFileDialog.getOpenFileName(self, "Add a subtitle file", str(Path(job.path).parent),
+                                              "Subtitles (*.srt *.ass *.ssa *.vtt *.sup *.idx);;All files (*)")
+        if path:
+            self._sub_add(job, an.file_sub_stream(path))
+
+    def _sub_add_download(self, job: Job):
+        from . import opensubs
+        if not opensubs.configured(self.settings):
+            self.remind_credentials("OpenSubtitles")
+            return
+        from .subs_dialog import OpenSubsDialog
+        meta = (job.analysis.meta if job.analysis else None) or {}
+        langs = [x.strip() for x in (self.settings.get("opensubtitles_languages") or "eng").split(",") if x.strip()]
+        have = {ff.norm_lang(st.get("language")) for st in an.resolve_sub_streams(job.analysis, job.sub_streams)}
+        lang = next((x for x in langs if ff.norm_lang(x) not in have), langs[0] if langs else "eng")
+        dlg = OpenSubsDialog(self, self.settings, job.path, meta, lang)
+        if dlg.exec() and dlg.picked and job in self.jobs:
+            path, res = dlg.picked
+            self._sub_add(job, an.file_sub_stream(str(path), res.language, "OpenSubtitles", res.hearing_impaired,
+                                                  res.foreign_parts_only, (res.release or "")[:48]))
 
     def _selection_changed(self, row: int):
         item = self.list.item(row) if row >= 0 else None
         if item is not None and item is self._line_item:
             return                                # the queue line: keep showing the last movie
         job = self._job_of(item)
+        if self._subs_open is not None and self._subs_open is not job:
+            self._close_subs()                    # another movie selected: its open subtitle tracks fold up
         self._update_counts()
         self.preview.show_job(job)
         self.log_view.clear()
@@ -2099,12 +2300,17 @@ class MainWindow(QMainWindow):
         if self._line is not None:
             self._line.set_state(state)
 
-    def redo_job(self, job: Job):
-        """A card's circling arrows: the same as ▶ Encode on that card."""
-        row = self._row_of(job)
-        if row >= 0:
-            self.list.setCurrentRow(row)
-        self.start_single(job)
+    def delete_job_output(self, job: Job):
+        """A finished card's trash can: delete the encoded movie (the Upload tab's confirmation), then clear the card."""
+        folder = (job.result or {}).get("folder")
+        if job.state != DONE or not folder:
+            return
+        self.library.reload_local()
+        pkg = next((p for p in self.library.packages if Path(p.folder).resolve() == Path(folder).resolve()), None)
+        if pkg is not None:
+            self.library.delete_packages([pkg])
+        if not Path(folder).exists():
+            self._remove([job])
 
     def start_single(self, job: Job | None = None):
         """▶ Encode: the selected movie now; the queue line moves under it."""
@@ -2142,6 +2348,7 @@ class MainWindow(QMainWindow):
         self._start_worker()
 
     def _start_worker(self):
+        self._close_subs()                      # no editing a card's subtitles while the queue runs
         self._stopping = False
         self._set_line_state("running")
         self.thread = QThread()
