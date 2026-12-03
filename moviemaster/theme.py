@@ -97,7 +97,7 @@ PILLS = {
 
 RADIUS = 4       # buttons, inputs, small surfaces
 RADIUS_CARD = 5  # cards and list rows
-CARD_SEL_SHADE = 0.07  # a selected card's gradient: this much darker at the top, lighter at the bottom
+CARD_SEL_SHADE = 0.07  # a selected card's gradient: this much lighter at the top, darker at the bottom
 CARD_SEL_FAINT = 0.5   # how far a selected card's fill goes back towards the unselected card
 RADIUS_PANEL = 7  # the big panels
 
@@ -599,9 +599,11 @@ class Pill(QLabel):
     """Small rounded tag. ``kind`` is a key of PILLS.
 
     ``clickable`` pills show a hover state and emit ``clicked``; ``edited`` pills (a setting
-    changed just for this stream) get a thicker, brighter outline.
+    changed just for this stream) get a thicker, brighter outline. A right-click on a clickable pill
+    emits ``right_clicked`` (cards use it to put the setting back to its default).
     """
     clicked = Signal()
+    right_clicked = Signal()
 
     def __init__(self, text: str, kind: str = "neutral", tooltip: str = "", small: bool = False,
                  clickable: bool = False, edited: bool = False, shield: bool = False):
@@ -727,17 +729,20 @@ class Pill(QLabel):
 
     # Open editors on *release*: opening a popup during the press left Windows' implicit mouse grab
     # on this pill, and once the preview rebuilt, the window stopped receiving clicks.
+    _BUTTONS = (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton)
+
     def mousePressEvent(self, e):
-        if self._clickable and e.button() == Qt.MouseButton.LeftButton:
+        if self._clickable and e.button() in self._BUTTONS:
             e.accept()
             return
         super().mousePressEvent(e)
 
     def mouseReleaseEvent(self, e):
-        if self._clickable and e.button() == Qt.MouseButton.LeftButton:
+        if self._clickable and e.button() in self._BUTTONS:
             e.accept()
             if self.rect().contains(e.position().toPoint()):
-                QTimer.singleShot(0, self.clicked.emit)     # after the click has fully finished
+                sig = self.clicked if e.button() == Qt.MouseButton.LeftButton else self.right_clicked
+                QTimer.singleShot(0, sig.emit)              # after the click has fully finished
             return
         super().mouseReleaseEvent(e)
 
@@ -1257,15 +1262,15 @@ class CardRow(QWidget):
             bg, border, bw = (LIST_CARD_HI, LIST_BORDER_HI, 1) if self._hover else (LIST_CARD, LIST_BORDER, 1)
         p.setPen(QPen(QColor(border), bw))
         rect = QRectF(self.rect()).adjusted(bw / 2, bw / 2, -bw / 2, -bw / 2)
-        if self.selected:                        # selected: a gradient, darker on top, lighter below
+        if self.selected:                        # selected: a gradient, lighter on top, darker below
             if not (self.failed or self.done or self.running):
                 base = LIST_CARD
             else:
                 base = (FAILED_CARD if self.failed else DONE_CARD if self.done else RUNNING_CARD)[0]
             mid = mix(bg, base, CARD_SEL_FAINT)  # fainter: part way back to the unselected card
             grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            grad.setColorAt(0.0, QColor(mix(mid, "#000000", CARD_SEL_SHADE)))
-            grad.setColorAt(1.0, QColor(mix(mid, TEXT, CARD_SEL_SHADE)))
+            grad.setColorAt(0.0, QColor(mix(mid, TEXT, CARD_SEL_SHADE)))
+            grad.setColorAt(1.0, QColor(mix(mid, "#000000", CARD_SEL_SHADE)))
             p.setBrush(grad)
         else:
             p.setBrush(QColor(bg))

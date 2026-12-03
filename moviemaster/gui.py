@@ -129,6 +129,7 @@ class JobItem(CardRow):
     ROW_HEIGHT = 125
     warnings_clicked = Signal(object)      # job
     stream_clicked = Signal(object, str, int)   # job, "video" / "sub", stream number
+    stream_reset = Signal(object, str, int)     # right-clicked: that stream back to its default
     remove_clicked = Signal(object)        # job: the card's trash can
     cancel_clicked = Signal(object)        # job: the card's X (cancel the running encode)
     delete_clicked = Signal(object)        # job: the card's trash can (delete the encoded movie)
@@ -184,12 +185,14 @@ class JobItem(CardRow):
         # volume boost, adjustable right here: click for a list of levels, or scroll over it (±1 dB)
         self.vol = Pill("Vol +0 dB", "audio", small=True, clickable=True)
         self.vol.clicked.connect(self._volume_menu)
+        self.vol.right_clicked.connect(lambda: self._volume_editable() and self.volume_changed.emit(self.job, 0.0))
         self.vol.installEventFilter(self)
         bar_box.addSpacing(2)
         bar_box.addWidget(self.vol)
         # audio channels, right next to it: the most the source has (up to 5.1) unless changed here
         self.ch = Pill("Stereo", "audio", small=True, clickable=True)
         self.ch.clicked.connect(self._channels_menu)
+        self.ch.right_clicked.connect(lambda: self.ch.isEnabled() and self.channels_changed.emit(self.job, 0))
         bar_box.addWidget(self.ch)
         bar_box.addSpacing(4)
         bar_box.addWidget(self.bar, 1)
@@ -279,7 +282,7 @@ class JobItem(CardRow):
         self.vol.set_edited(bool(vol))          # aqua, as in the preview; thick outline when changed
         self.vol.setEnabled(self._volume_editable())
         self.vol.setToolTip("Volume boost for this movie (every stream that doesn't have its own): click for "
-                            "levels, or scroll over it" if self._volume_editable() else
+                            "levels, or scroll over it. Right-click: back to 0 dB" if self._volume_editable() else
                             "Volume boost (can't change it while it's encoding or once it's encoded)")
         ch = self._channels()
         self.ch.setText(self.CHANNEL_NAMES[ch])
@@ -287,7 +290,7 @@ class JobItem(CardRow):
         self.ch.set_edited(bool(changed))
         self.ch.setEnabled(self._volume_editable() and j.analysis is not None)
         self.ch.setToolTip("Audio channels: click to change (the default is the most the source has, up to 5.1; "
-                           "never upmixed)" if self._volume_editable() else
+                           "never upmixed). Right-click: back to the default" if self._volume_editable() else
                            "Audio channels (can't change them while it's encoding or once it's encoded)")
         if segments is not None:
             self.bar.set_segments(segments)
@@ -331,6 +334,8 @@ class JobItem(CardRow):
                                   + "Click to change this stream's bitrate" if k == "encode" else
                                   "Click to edit the subtitle tracks")
                     sp.clicked.connect(lambda j=self.job, tg=target: self.stream_clicked.emit(j, *tg))
+                    sp.right_clicked.connect(lambda j=self.job, tg=target: self.stream_reset.emit(j, *tg))
+                    sp.setToolTip(sp.toolTip() + "\nRight-click: back to the default")
                     self.pills_lay.addWidget(sp)
                 elif k == "meta":                      # metadata: missing / searching / found (see MetaPill)
                     mp = theme.MetaPill(t, getattr(self.job, "meta_note", "") or "")
@@ -1881,6 +1886,7 @@ class MainWindow(QMainWindow):
             w = JobItem(job)
             w.warnings_clicked.connect(self._show_warnings)
             w.stream_clicked.connect(self._show_stream)
+            w.stream_reset.connect(self._reset_stream)
             w.remove_clicked.connect(lambda j: self._remove([j]))
             w.cancel_clicked.connect(self.cancel_job)
             w.delete_clicked.connect(self.delete_job_output)
@@ -2148,6 +2154,22 @@ class MainWindow(QMainWindow):
             self._bitrate_menu(job, n)
         else:
             self._toggle_subs(job)
+
+    def _reset_stream(self, job: Job, kind: str, n: int):
+        """A stream pill on a card was right-clicked: put it back to its default (the preset's bitrate
+        for a video pill; the subtitle tracks as first found, downloads included, for the subs pill)."""
+        if job not in self.jobs or job.state not in EDITABLE or job.analysis is None:
+            return
+        if kind == "video":
+            found = self._video_pill_stream(job, n)
+            if found is not None:
+                self._set_stream_bitrate(job, found[0], None)
+            return
+        a = job.analysis
+        job.sub_streams = an.default_sub_streams(a) + [dict(st) for st in a.auto_subs] if a.auto_subs else None
+        self._subs_edited(job)
+        if self._subs_open is job:
+            self._fill_subs(job)                       # the open panel shows the tracks as they are now
 
     # ------------------------------------------------------------------ presets + subtitles on the card
     def set_job_preset(self, job: Job, name: str):
