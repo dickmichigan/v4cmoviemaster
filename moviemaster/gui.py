@@ -1596,6 +1596,8 @@ class MainWindow(QMainWindow):
         lines = [f"{'●' if v[0] == 'ok' else '○'} {n}: {v[1]}" for n, v in cs.items()]
         self.status_dot.set_state(state, "\n".join(lines) + "\n\nClick to show or hide the help bubble")
 
+    DRAG_HINT = "Or drag the key file onto this window."
+
     def _bubble_text(self, context: str = "") -> tuple[str, str, str] | None:
         """(html, action kind "key" / "packages", button label) for the reminder, or None if all's set.
         ``context``: the account just needed ("Bunny.net", "OMDb", "OpenSubtitles"), if any. Kept short:
@@ -1604,7 +1606,7 @@ class MainWindow(QMainWindow):
         if context and cs.get(context, ("ok",))[0] != "ok":
             need = {"Bunny.net": "uploading", "OMDb": "movie metadata",
                     "OpenSubtitles": "subtitle downloads"}.get(context, "this")
-            return (f"<b>{context} isn't set up</b> (needed for {need}).", "key", "Import Key")
+            return (f"<b>{context} isn't set up</b> (needed for {need}). {self.DRAG_HINT}", "key", "Import Key")
         creds = [n for n in self.CRED_NAMES if cs[n][0] != "ok"]
         if creds:
             if cs["Bunny.net"][0] == "error":
@@ -1614,7 +1616,7 @@ class MainWindow(QMainWindow):
                 if others:
                     head += " Missing: " + ", ".join(others) + "."
                 return (head, "key", "Import Key")
-            return ("<b>Missing logins:</b> " + ", ".join(creds) + ".",
+            return ("<b>Missing logins:</b> " + ", ".join(creds) + f". {self.DRAG_HINT}",
                     "key", "Import Key")
         pkgs = [n for n in self.PACKAGE_NAMES if cs[n][0] != "ok"]
         if pkgs:
@@ -1648,18 +1650,16 @@ class MainWindow(QMainWindow):
             self._bubble_hide.start()
 
     def _states_html(self) -> str:
-        """Every connection / package with its own coloured dot, two to three to a line."""
+        """Every connection / package with its own coloured dot, one to a line."""
         colors = {"ok": theme.StatusDot.COLORS["green"], "missing": theme.StatusDot.COLORS["yellow"],
                   "error": theme.StatusDot.COLORS["red"]}
         cs = self.credentials_status()
 
         def item(n):
             st, text = cs[n]
-            return (f"<span style='color:{colors.get(st, colors['missing'])}'>●</span>&nbsp;"
-                    f"<span title='{escape(text)}'>{escape(n)}</span>")
-        sep = "&nbsp;&nbsp;&nbsp;"
-        return (sep.join(item(n) for n in self.CRED_NAMES) + "<br>"
-                + sep.join(item(n) for n in self.PACKAGE_NAMES))
+            return (f"<span style='color:{colors.get(st, colors['missing'])}'>●</span>&nbsp; <b>{escape(n)}</b>"
+                    f"&nbsp; <span style='color:{theme.MUTED}'>{escape(text)}</span>")
+        return "<br>".join(item(n) for n in self.CRED_NAMES + self.PACKAGE_NAMES)
 
     def _bubble_action(self, kind: str):
         self.bubble.fade_out()

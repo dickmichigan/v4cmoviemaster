@@ -2250,6 +2250,7 @@ class SpeechBubble(QWidget):
     action = Signal(str)
     SHADOW = 9                      # room under the bubble for its drop shadow
     DROP = 3                        # px below the top bar's top edge
+    TEXT_W = 270                    # the text wraps at this width (narrower when it's shorter)
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -2257,13 +2258,13 @@ class SpeechBubble(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._kind = ""
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 7, 20, 7 + self.SHADOW)     # right: the arrow; bottom: the shadow
+        lay.setContentsMargins(18, 7, 20, 7 + self.SHADOW)     # right: the arrow; bottom: the shadow
         lay.setSpacing(8)
         self.text = QLabel()
         self.text.setWordWrap(True)
         self.text.setTextFormat(Qt.TextFormat.RichText)
-        self.text.setFixedWidth(250)
-        self.text.setStyleSheet(f"color: {TEXT}; background: transparent; font-size: 9pt;")
+        self.text.setFixedWidth(self.TEXT_W)
+        self.text.setStyleSheet(f"color: {TEXT}; background: transparent; font-size: 10pt;")
         lay.addWidget(self.text)
         self.button = QToolButton()
         self.button.setObjectName("BubbleAction")
@@ -2324,6 +2325,12 @@ class SpeechBubble(QWidget):
         self._tone = tone
         self.settings_btn.setVisible(settings)
         self.text.setText(html)
+        from PySide6.QtGui import QTextDocument
+        import math
+        doc = QTextDocument()                       # as wide as the text needs, up to TEXT_W
+        doc.setDefaultFont(self.text.font())
+        doc.setHtml(html)
+        self.text.setFixedWidth(min(self.TEXT_W, math.ceil(doc.idealWidth()) + 4))
         self.button.setText(label)
         self.button.setIcon(icon)
         self.button.setVisible(bool(label))      # a plain note (e.g. "Key imported") has no button
