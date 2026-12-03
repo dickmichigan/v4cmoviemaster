@@ -699,6 +699,13 @@ class SettingsPage(QWidget):
         self.auto_start = QCheckBox("Start the queue as soon as dropped files are analyzed (skip reviewing the preview)")
         self.auto_start.setChecked(self.s.get("auto_start", True))
         f.addRow("", self.auto_start)
+        self.encrypt_encode = QCheckBox("Encrypt Filename: save encoded movies under vowel-less file names")
+        self.encrypt_encode.setToolTip("e.g. nght_f_th_lvng_dd_1968_1080p.mp4: lowercase, underscores for spaces\n"
+                                       "(folder, videos, subtitles and JSON alike).\n"
+                                       "Only the file names change: the title in the metadata and manifest stays "
+                                       "complete. (The Upload tab has its own toggle for uploads.)")
+        self.encrypt_encode.setChecked(bool(self.s.get("shrink_filename_encode", True)))
+        f.addRow("", self.encrypt_encode)
         self.delete_local = QCheckBox("Delete local encoded video/subtitle files after a successful upload")
         self.delete_local.setChecked(self.s.get("delete_local_after_upload", False))
         f.addRow("", self.delete_local)
@@ -1346,6 +1353,7 @@ class SettingsPage(QWidget):
             "ffprobe_path": self.ffprobe.text().strip(),
             "output_dir": self.output_dir.text().strip(),
             "auto_start": self.auto_start.isChecked(),
+            "shrink_filename_encode": self.encrypt_encode.isChecked(),
             "delete_local_after_upload": self.delete_local.isChecked(),
             "speed_in_megabytes": self.speed_mb.isChecked(),
             "notify_updates": self.notify_updates.isChecked(),
