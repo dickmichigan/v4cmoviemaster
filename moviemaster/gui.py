@@ -147,7 +147,7 @@ class JobItem(CardRow):
         lay.setSpacing(5)
         top = QHBoxLayout()
         top.setSpacing(8)
-        self.title = theme.EditableTitle(name="H2")
+        self.title = theme.EditableTitle(name="CardTitle")
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.title.renamed.connect(lambda t: self.title_renamed.emit(self.job, t))
         top.addWidget(self.title, 1)

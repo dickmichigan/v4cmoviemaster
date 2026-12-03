@@ -97,7 +97,7 @@ PILLS = {
 
 RADIUS = 4       # buttons, inputs, small surfaces
 RADIUS_CARD = 5  # cards and list rows
-CARD_SEL_SHADE = 0.11  # a selected card's gradient: this much darker at the top, lighter at the bottom
+CARD_SEL_SHADE = 0.07  # a selected card's gradient: this much darker at the top, lighter at the bottom
 CARD_SEL_FAINT = 0.5   # how far a selected card's fill goes back towards the unselected card
 RADIUS_PANEL = 7  # the big panels
 
@@ -268,6 +268,7 @@ QLabel {{ background: transparent; }}
 QWidget#Hinted {{ background: transparent; }}
 QLabel#H1 {{ font-size: 15pt; font-weight: 600; }}
 QLabel#H2 {{ font-size: 11pt; font-weight: 600; color: {TEXT}; }}
+QLabel#CardTitle {{ font-size: 12pt; font-weight: 600; color: {TEXT}; }}
 QLabel#Section {{ font-size: 8pt; font-weight: 700; color: {MUTED}; letter-spacing: 1px; }}
 QLabel#Muted {{ color: {MUTED}; }}
 QLabel#Faint {{ color: {FAINT}; }}

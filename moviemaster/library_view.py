@@ -100,7 +100,7 @@ class _Row(CardRow):
         lay.setSpacing(5)
         top = QHBoxLayout()
         top.setSpacing(8)
-        self.title = theme.EditableTitle(name="H2")     # double-click to rename (see set_editable)
+        self.title = theme.EditableTitle(name="CardTitle")     # double-click to rename (see set_editable)
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.title, 1)
         self.spinner = Spinner(14)
