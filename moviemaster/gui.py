@@ -1582,7 +1582,6 @@ class MainWindow(QMainWindow):
         self.check_bunny()
         self._update_tool_pills()
         self.bubble.show_at(self.status_dot, f"<b>Key imported.</b> {escape(msg)}.", "", "", QIcon())
-        self.bubble.button.hide()
         self._bubble_hide.start()
 
     def export_key(self):

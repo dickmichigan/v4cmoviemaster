@@ -1678,6 +1678,7 @@ class SpeechBubble(QWidget):
         self.text.setText(html)
         self.button.setText(label)
         self.button.setIcon(icon)
+        self.button.setVisible(bool(label))      # a plain note (e.g. "Key imported") has no button
         self.adjustSize()
         self.reposition()
         self.raise_()
