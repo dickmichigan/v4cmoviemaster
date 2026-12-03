@@ -351,6 +351,8 @@ class SettingsPage(QWidget):
         lay.addLayout(header)
         lay.addWidget(tabs, 1)
         lay.addLayout(bar)
+        for b in self.findChildren(QPushButton):        # icon + text: even room around the icon
+            theme.balance_icon(b)
         self._baseline = self._snapshot()
         self.discard_btn.setEnabled(False)
         from PySide6.QtCore import QTimer

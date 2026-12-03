@@ -2151,6 +2151,42 @@ def package_icon(color: str = TEXT, scale: int = 2):
     return QIcon(px)
 
 
+QT_ICON_TEXT_GAP = 4      # QPushButton puts this many px between its icon and its text
+
+
+def balance_icon(btn: QPushButton, pad: int = 10):
+    """Even out a text button's icon: trim the transparent space around the icon's drawing, then
+    leave the same room on each side of it, ``pad`` px from the button's left edge and to the
+    text (the icons are drawn with room around them, which put them far from the edge and right
+    against the text)."""
+    import math
+    from PySide6.QtGui import QIcon, QPixmap
+    icon, size = btn.icon(), btn.iconSize()
+    if icon.isNull() or not btn.text():
+        return
+    dpr = max(2.0, btn.devicePixelRatioF() or 1.0)       # sharp on high-DPI screens too
+    pm = icon.pixmap(size, dpr)
+    img = pm.toImage()
+    cols = [x for x in range(img.width()) if any(img.pixelColor(x, y).alpha() > 24 for y in range(img.height()))]
+    if not cols:
+        return
+    left, right = cols[0], cols[-1]
+    ink = pm.copy(left, 0, right - left + 1, img.height())
+    extra = max(0, pad - QT_ICON_TEXT_GAP)               # Qt adds its own gap before the text
+    w = math.ceil(ink.width() / dpr + extra)
+    out = QPixmap(math.ceil(w * dpr), img.height())
+    out.setDevicePixelRatio(dpr)
+    out.fill(Qt.GlobalColor.transparent)
+    ink.setDevicePixelRatio(dpr)
+    p = QPainter(out)
+    p.drawPixmap(QPointF(0, 0), ink)
+    p.end()
+    btn.setIcon(QIcon(out))
+    btn.setIconSize(QSize(w, size.height()))
+    border = 1
+    btn.setStyleSheet(btn.styleSheet() + f" QPushButton {{ padding-left: {max(0, pad - border)}px; }}")
+
+
 def gear_icon(color: str = TEXT, scale: int = 2):
     """A gear: a ring with eight teeth and a hole in the middle (Settings)."""
     import math
