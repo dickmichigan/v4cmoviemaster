@@ -296,31 +296,75 @@ def installed() -> bool:
     return all((model_dir() / n).is_file() for n in FILES)
 
 
+PARTS = 8                      # parallel connections for the big file (Oxford's server is slow per connection)
+
+
 def download(log: Callable[[str], None] = print, on_progress: Callable[[float], None] | None = None,
              cancel=None) -> None:
     """Fetch the SyncNet weights and the face finder once (about 53 MB), checked against known hashes."""
     import hashlib
+    import threading
     import requests
     d = model_dir()
     d.mkdir(parents=True, exist_ok=True)
     todo = [(n, *v) for n, v in FILES.items() if not (d / n).is_file()]
     total = sum(v[3] for v in todo) or 1
-    done = 0
-    for name, url, sha, _size in todo:
+    lock = threading.Lock()
+    state = {"done": 0}
+
+    def got(n):
+        with lock:
+            state["done"] += n
+            if on_progress:
+                on_progress(min(1.0, state["done"] / total))
+
+    def fetch(url, tmp, start=None, end=None):
+        """One piece (bytes start..end) or the whole file, written in place."""
+        headers = {"Range": f"bytes={start}-{end}"} if start is not None else {}
+        with requests.get(url, stream=True, timeout=(20, 120), headers=headers) as r:
+            r.raise_for_status()
+            if start is not None and r.status_code != 206:
+                raise RuntimeError("the server ignored the byte range")
+            with open(tmp, "r+b") as f:
+                f.seek(start or 0)
+                for chunk in r.iter_content(256 * 1024):
+                    if cancel is not None and cancel.is_set():
+                        raise Cancelled()
+                    f.write(chunk)
+                    got(len(chunk))
+
+    for name, url, sha, size in todo:
         tmp = d / (name + ".part")
-        h = hashlib.sha256()
         try:
-            with requests.get(url, stream=True, timeout=(20, 120)) as r:
-                r.raise_for_status()
-                with open(tmp, "wb") as f:
-                    for chunk in r.iter_content(256 * 1024):
-                        if cancel is not None and cancel.is_set():
-                            raise Cancelled()
-                        f.write(chunk)
-                        h.update(chunk)
-                        done += len(chunk)
-                        if on_progress:
-                            on_progress(min(1.0, done / total))
+            with open(tmp, "wb") as f:
+                f.truncate(size)
+            parts = PARTS if size > 8 * 2**20 else 1
+            if parts > 1:
+                from concurrent.futures import ThreadPoolExecutor
+                step = -(-size // parts)
+                ranges = [(i, min(size, i + step) - 1) for i in range(0, size, step)]
+                before = state["done"]
+                try:
+                    with ThreadPoolExecutor(parts) as ex:
+                        for fut in [ex.submit(fetch, url, tmp, a, b) for a, b in ranges]:
+                            fut.result()
+                except Cancelled:
+                    raise
+                except Exception as e:                       # no ranges after all: one connection
+                    log(f"Lip sync: parallel download didn't work ({e}); using one connection")
+                    with lock:
+                        state["done"] = before
+                    with open(tmp, "wb"):
+                        pass
+                    fetch(url, tmp)
+            else:
+                with open(tmp, "wb"):
+                    pass
+                fetch(url, tmp)
+            h = hashlib.sha256()
+            with open(tmp, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
             if h.hexdigest() != sha:
                 raise RuntimeError(f"{name} didn't download correctly (its checksum doesn't match)")
             tmp.replace(d / name)
