@@ -3337,6 +3337,7 @@ class MainWindow(QMainWindow):
         e.accept()
 
 
+_CRASH_LOG = None                 # kept open for faulthandler (see main)
 _SCALE_FROM_SETTINGS = False      # main() set QT_SCALE_FACTOR itself (a restart mustn't inherit it)
 
 
@@ -3353,6 +3354,14 @@ def main():
     from . import vault
     vault.set_live_secrets(vault.settings_secrets(startup))
     vault.install_excepthook()            # keep secrets out of any unhandled-crash traceback
+    try:                                  # a hard (native) crash leaves where it happened in crash.log
+        import faulthandler                # (code locations only: no settings or secrets)
+        from .config import app_data_dir
+        global _CRASH_LOG
+        _CRASH_LOG = open(app_data_dir() / "crash.log", "a", encoding="utf-8")
+        faulthandler.enable(_CRASH_LOG, all_threads=True)
+    except Exception:
+        pass
     try:
         from .profiles import encrypt_plain_files
         encrypt_plain_files()             # login presets saved in plain text by older versions

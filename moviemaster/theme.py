@@ -2007,11 +2007,22 @@ class CardIconButton(QPushButton):
 
     _MAKERS = {"trash": "trash_icon", "redo": "redo_icon", "cancel": "cancel_icon", "download": "download_icon"}
 
+    _CACHE: dict = {}                # (icon, colour) -> QIcon: every card shares the same few icons
+
+    @classmethod
+    def _icon(cls, kind: str, color: str):
+        key = (kind, color)
+        icon = cls._CACHE.get(key)
+        if icon is None:
+            if len(cls._CACHE) > 64:               # theme switches leave old colours behind
+                cls._CACHE.clear()
+            icon = cls._CACHE[key] = globals()[cls._MAKERS[kind]](color)
+        return icon
+
     def _build(self, kind: str):
-        make = globals()[self._MAKERS[kind]]
-        self._normal = make(MUTED)
-        self._hot = make(ACCENT_HI if kind in ("redo", "download") else DANGER_TEXT)
-        self._off = make(mix(FAINT, full_palette(CURRENT)["card"], self.OFF_FADE))   # unusable: very faint
+        self._normal = self._icon(kind, MUTED)
+        self._hot = self._icon(kind, ACCENT_HI if kind in ("redo", "download") else DANGER_TEXT)
+        self._off = self._icon(kind, mix(FAINT, full_palette(CURRENT)["card"], self.OFF_FADE))   # unusable: very faint
         self.setIcon(self._normal if self.isEnabled() else self._off)
 
     def set_kind(self, kind: str, tooltip: str | None = None):
