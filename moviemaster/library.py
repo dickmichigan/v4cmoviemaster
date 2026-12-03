@@ -114,6 +114,16 @@ def make_names(title: str, year, compress: bool = False, copy: int = 0, **extra)
             "compressed": compressed, **({"style": SNAKE} if compress else {})}
 
 
+def is_copy(pkg: "Package") -> bool:
+    """Saved as a copy at the duplicate question ("Title Year (2)"): encoded as one, or uploaded as one."""
+    attempt = pkg.data.get("upload_attempt")
+    if attempt:                                         # uploading now (or that upload didn't finish)
+        return bool(attempt.get("copy_n"))
+    up = pkg.data.get("upload")
+    names = (up.get("names") if up else None) or pkg.data.get("names") or {}
+    return bool(names.get("copy_n"))
+
+
 def base_name(names: dict) -> str:
     return fmt_names(BASE_TEMPLATE, names)
 
@@ -369,7 +379,8 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
     # Before anything is sent: note which folder and files this upload is about to create, so a
     # cancelled, failed or interrupted upload can be cleaned up (and deleted later) as the app's own.
     pkg.data["upload_attempt"] = {"remote_folder": remote, "files": [rename(f.name) for f in files] + [mname],
-                                  "replacing": bool(replacing), "started_at": _now()}
+                                  "replacing": bool(replacing), "started_at": _now(),
+                                  **({"copy_n": names["copy_n"]} if names.get("copy_n") else {})}
     pkg.save()
     log(f"Uploading {pkg.display} → {remote}/")
     current = None

@@ -118,7 +118,13 @@ class _Row(CardRow):
         lay.addSpacing(1)
         self.sub = theme.ElideLabel(name="CardFile")
         self.sub.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        lay.addWidget(self.sub)
+        sub_row = QHBoxLayout()
+        sub_row.setSpacing(5)
+        self.copy_mark = theme.CopyMark()        # left of the file name: a copy ("Title Year (2)")
+        self.copy_mark.hide()
+        sub_row.addWidget(self.copy_mark)
+        sub_row.addWidget(self.sub, 1)
+        lay.addLayout(sub_row)
         self.pills = QHBoxLayout()
         self.pills.setSpacing(4)
         self.pills.setContentsMargins(0, 4, 0, 0)
@@ -261,6 +267,7 @@ class PackageRow(_Row):
         else:
             self.title.set_editable(True, p.title)
         self.sub.setText(f"{p.name}  ·  encoded {_date(p.data.get('encoded_at', ''))}")
+        self.copy_mark.setVisible(lib.is_copy(p))
         if getattr(self, "compress_upload", False) and not p.upload and not lib.names_compressed(p):
             self.sub.setText(self.sub.text() + f"  ·  uploads as {lib.base_name(lib.upload_names(p, True))}")
         self.setToolTip(str(p.folder))
@@ -992,6 +999,7 @@ class LibraryPage(QWidget):
         fl.setSpacing(8)
         fl.addWidget(_label("SERVER FOLDER", "Section"))
         self.folder_lbl = QLabel()
+        self.folder_lbl.setObjectName("ServerFolder")   # darker grey, as the log below
         self.folder_lbl.setWordWrap(True)           # always show the whole path
         self.folder_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         fl.addWidget(self.folder_lbl, 1)
@@ -1037,6 +1045,7 @@ class LibraryPage(QWidget):
         self.log_view.setMaximumBlockCount(5000)
         self.log_view.setFixedHeight(88)
         self.log_view.setObjectName("Log")
+        self.log_view.setProperty("dim", True)      # darker grey text, as the server folder above
         self.log_view.setPlaceholderText("Upload activity appears here")
         f = self.log_view.font()
         f.setFamily("Consolas")
@@ -1709,7 +1718,7 @@ class LibraryPage(QWidget):
         zone = s.get("bunny_storage_zone") or "not connected"
         base = s.get("bunny_base_path", "").strip("/")
         self.folder_lbl.setText(
-            f"<b>{escape(zone)}</b><span style='color:{theme.MUTED}'> : </span>/{escape(base)}")
+            f"<b>{escape(zone)}</b><span style='color:{theme.FAINT}'> : </span>/{escape(base)}")
         self.folder_lbl.setToolTip(f"Storage zone '{zone}', folder /{base}\n"
                                    "Movies are uploaded into this folder and listed from it.")
         self.browse_btn.setEnabled(self._configured())

@@ -404,6 +404,7 @@ QTabWidget::pane {{ border: none; background: transparent; }}
 /* The Preview/Log area: an inset, bordered "window" with even margins inside its panel. */
 QTabWidget#Inner::pane {{ background: {BG}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; padding: 2px; top: 0px; }}
 QTabWidget#Inner QPlainTextEdit#Log {{ border: none; background: transparent; }}
+QPlainTextEdit#Log[dim="true"], QLabel#ServerFolder {{ color: {MUTED}; }}
 QTabWidget#Cards::pane {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: {RADIUS_PANEL}px; padding: 12px; }}
 QTabWidget#Cards > QStackedWidget, QTabWidget#Cards > QStackedWidget > QWidget {{ background: {PANEL}; }}
 QTabBar {{ qproperty-drawBase: 0; background: transparent; }}
@@ -1535,6 +1536,60 @@ def install_card_list(lst, spacing: int = 10):
             bar.setRange(gap, max(gap, hi - gap))
     bar.rangeChanged.connect(trim)
     trim(bar.minimum(), bar.maximum())             # Qt only reports changes: start trimmed
+
+
+class CopyMark(QWidget):
+    """A person with an outlined "shadow" person just behind them, to the right: this movie is a copy
+    made at the duplicate question ("Title Year (2)"). Drawn in the card file name's faint colour."""
+
+    SIZE = 14
+
+    def __init__(self, tip: str = "A copy: saved next to an existing movie of the same name"):
+        super().__init__()
+        self.setFixedSize(self.SIZE + 4, self.SIZE)
+        self.setToolTip(tip)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+    @staticmethod
+    def _person(x: float, k: float) -> QPainterPath:
+        """A head and rounded shoulders, 10 units wide, with its left edge at ``x``."""
+        path = QPainterPath()
+        path.addEllipse(QPointF(x + 5 * k, 4.2 * k), 2.7 * k, 2.7 * k)
+        body = QPainterPath()
+        body.moveTo(x + 0.6 * k, 13.4 * k)
+        body.lineTo(x + 0.6 * k, 11.8 * k)
+        body.cubicTo(QPointF(x + 0.6 * k, 8.6 * k), QPointF(x + 3 * k, 7.9 * k), QPointF(x + 5 * k, 7.9 * k))
+        body.cubicTo(QPointF(x + 7 * k, 7.9 * k), QPointF(x + 9.4 * k, 8.6 * k), QPointF(x + 9.4 * k, 11.8 * k))
+        body.lineTo(x + 9.4 * k, 13.4 * k)
+        body.closeSubpath()
+        return path.united(body)
+
+    def paintEvent(self, _e):
+        from PySide6.QtGui import QPixmap
+        k = self.SIZE / 14
+        dpr = self.devicePixelRatioF()
+        px = QPixmap(int(self.width() * dpr), int(self.height() * dpr))
+        px.setDevicePixelRatio(dpr)
+        px.fill(Qt.GlobalColor.transparent)
+        c = QColor(mix(FAINT, LIST_CARD, CARD_FILE_FADE))
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        front, shadow = self._person(0.5 * k, k), self._person(5.2 * k, k)
+        p.setPen(QPen(c, 1.1 * k))                       # the shadow: outline only, behind
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(shadow)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+        p.setPen(QPen(Qt.GlobalColor.black, 2.4 * k))    # a little gap around the front person
+        p.setBrush(Qt.GlobalColor.black)
+        p.drawPath(front)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(c)
+        p.drawPath(front)
+        p.end()
+        q = QPainter(self)
+        q.drawPixmap(0, 0, px)
+        q.end()
 
 
 class ElideLabel(QLabel):
