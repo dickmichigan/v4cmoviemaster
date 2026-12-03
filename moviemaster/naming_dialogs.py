@@ -293,7 +293,7 @@ class DeleteDialog(QDialog):
         edit.setReadOnly(True)
         edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         edit.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-        rows = min(len(urls), 6)
+        rows = min(max(len(urls), 5), 9)        # roomy even for a few links
         pad = 2 * edit.document().documentMargin() + 2 * edit.frameWidth() + 16     # + the QSS padding
         edit.setFixedHeight(int(edit.fontMetrics().lineSpacing() * rows + pad))
         v.addWidget(edit)

@@ -1686,11 +1686,15 @@ class LibraryPage(QWidget):
         sel = self._selected_server()
         keep = self.server_list.verticalScrollBar().value()
         self.server_list.clear()
+        uploaded = {p.upload["remote_folder"].rsplit("/", 1)[-1]: p for p in self.packages
+                    if p.upload and p.upload.get("remote_folder")}
         for e in self.server:
             item = QListWidgetItem()
             item.setSizeHint(QSize(100, _Row.HEIGHT))
             self.server_list.addItem(item)
-            self.server_list.setItemWidget(item, ServerRow(e, e.folder in local, e.folder in with_os))
+            row = ServerRow(e, e.folder in local, e.folder in with_os)
+            row.copy_mark.setVisible(lib.server_is_copy(e, uploaded.get(e.folder)))
+            self.server_list.setItemWidget(item, row)
             if sel and sel.folder == e.folder:
                 item.setSelected(True)
         self.server_list._sync_cards()

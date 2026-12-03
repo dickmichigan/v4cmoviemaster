@@ -124,6 +124,21 @@ def is_copy(pkg: "Package") -> bool:
     return bool(names.get("copy_n"))
 
 
+_COPY_END = re.compile(r"(?:19|20)\d\d(?:[-_ ]\(?|\()([2-9]|\d{2,})\)?$")
+
+
+def server_is_copy(entry: "ServerEntry", pkg: "Package | None" = None) -> bool:
+    """A server folder saved as a copy: as its local package recorded the upload, else by the "(2)"
+    the app puts after the year in the folder and manifest names ("title-1968-2", "Title 1968 (2).json")."""
+    up = pkg.upload if pkg is not None else None
+    if up and up.get("remote_folder", "").rsplit("/", 1)[-1] == entry.folder:
+        names = up.get("names") or pkg.data.get("names") or {}
+        return bool(names.get("copy_n"))
+    stems = [entry.folder] + [str(f.get("ObjectName", ""))[:-5] for f in entry.files
+                              if str(f.get("ObjectName", "")).lower().endswith(".json")]
+    return any(_COPY_END.search(n.strip()) for n in stems)
+
+
 def base_name(names: dict) -> str:
     return fmt_names(BASE_TEMPLATE, names)
 
