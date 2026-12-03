@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QThread, QTimer, Signal
 from html import escape
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -133,6 +133,8 @@ class JobItem(CardRow):
     cancel_clicked = Signal(object)        # job: the card's X (cancel the running encode)
     redo_clicked = Signal(object)          # job: the card's circling arrows (encode it again)
     title_renamed = Signal(object, str)    # job, new title (double-click the title to rename)
+    volume_changed = Signal(object, float) # job, volume boost in dB (the card's volume pill)
+    VOLUME_STEPS = (-6.0, -3.0, 0.0, 3.0, 6.0, 9.0, 12.0)
     queue_busy = False                     # set by the window: no single encode while a queue runs
 
     def __init__(self, job: Job):
@@ -174,6 +176,12 @@ class JobItem(CardRow):
         self.redo.clicked.connect(lambda: self.redo_clicked.emit(self.job))
         bar_box.addWidget(self.trash)
         bar_box.addWidget(self.redo)
+        # volume boost, adjustable right here: click for a list of levels, or scroll over it (±1 dB)
+        self.vol = Pill("Vol +0 dB", "neutral", small=True, clickable=True)
+        self.vol.clicked.connect(self._volume_menu)
+        self.vol.installEventFilter(self)
+        bar_box.addSpacing(2)
+        bar_box.addWidget(self.vol)
         bar_box.addSpacing(4)
         bar_box.addWidget(self.bar, 1)
         lay.addLayout(bar_box)
@@ -183,6 +191,35 @@ class JobItem(CardRow):
 
     def _trash_clicked(self):
         (self.cancel_clicked if self.job.state == RUNNING else self.remove_clicked).emit(self.job)
+
+    def _volume(self) -> float:
+        return float((self.job.overrides or {}).get("volume_db", 0.0))
+
+    def _volume_editable(self) -> bool:
+        return self.job.state not in (RUNNING, DONE)
+
+    def _volume_menu(self):
+        if not self._volume_editable():
+            return
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        cur = self._volume()
+        for db in self.VOLUME_STEPS:
+            a = m.addAction(("Off (0 dB)" if db == 0 else f"{db:+g} dB") + ("   ✓" if abs(db - cur) < 0.05 else ""))
+            a.triggered.connect(lambda _=False, d=db: self.volume_changed.emit(self.job, d))
+        m.addSeparator()
+        hint = m.addAction("Scroll over the pill for ±1 dB steps")
+        hint.setEnabled(False)
+        m.exec(self.vol.mapToGlobal(QPoint(0, self.vol.height() + 2)))
+
+    def eventFilter(self, obj, ev):
+        if obj is self.vol and ev.type() == QEvent.Type.Wheel and self._volume_editable():
+            step = 1.0 if ev.angleDelta().y() > 0 else -1.0 if ev.angleDelta().y() < 0 else 0.0
+            if step:
+                self.volume_changed.emit(self.job, max(-20.0, min(20.0, round(self._volume() + step))))
+            ev.accept()
+            return True
+        return super().eventFilter(obj, ev)
 
     def refresh(self, summary=None, segments=None):
         j = self.job
@@ -195,6 +232,13 @@ class JobItem(CardRow):
         else:
             self.trash.set_kind("trash", "Remove from the queue")
             self.trash.setEnabled(True)
+        vol = self._volume()
+        self.vol.setText(f"Vol {vol:+g} dB" if vol else "Vol 0 dB")
+        self.vol.set_kind("accent" if vol else "neutral")
+        self.vol.setEnabled(self._volume_editable())
+        self.vol.setToolTip("Volume boost for this movie (every stream that doesn't have its own): click for "
+                            "levels, or scroll over it" if self._volume_editable() else
+                            "Volume boost (can't change it while it's encoding or once it's encoded)")
         can_redo = not JobItem.queue_busy and j.state in (READY, DONE, FAILED, CANCELLED)
         self.redo.setEnabled(can_redo)
         self.redo.setToolTip(("Encode this movie again" if j.state == DONE else "Encode this movie") +
@@ -957,8 +1001,8 @@ class MainWindow(QMainWindow):
         lh.addWidget(add_btn)
         self.preview_btn = QPushButton()               # ☰: hide / show the preview panel
         self.preview_btn.setObjectName("Flat")
-        self.preview_btn.setIcon(theme.menu_icon(theme.MUTED))
-        self.preview_btn.setIconSize(QSize(20, 20))
+        self.preview_btn.setIcon(theme.menu_icon(theme.MUTED, expanded=True))
+        self.preview_btn.setIconSize(QSize(30, 20))
         self.preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.preview_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.preview_btn.clicked.connect(lambda: self.set_preview_visible(not self.preview_panel.isVisible()))
@@ -1664,7 +1708,7 @@ class MainWindow(QMainWindow):
     def set_preview_visible(self, on: bool, save: bool = True):
         self.preview_panel.setVisible(bool(on))
         self.preview_btn.setToolTip("Hide the preview (more room for the queue)" if on else "Show the preview")
-        self.preview_btn.setIcon(theme.menu_icon(theme.MUTED if on else theme.ACCENT_HI))
+        self.preview_btn.setIcon(theme.menu_icon(theme.MUTED if on else theme.ACCENT_HI, expanded=bool(on)))
         if save and self.settings.get("preview_visible", True) != bool(on):
             self.settings["preview_visible"] = bool(on)
             save_settings(self.settings)
@@ -1778,6 +1822,7 @@ class MainWindow(QMainWindow):
             w.cancel_clicked.connect(self.cancel_job)
             w.redo_clicked.connect(self.redo_job)
             w.title_renamed.connect(self._rename_job)
+            w.volume_changed.connect(self._set_job_volume)
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, id(job))
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
@@ -1854,6 +1899,19 @@ class MainWindow(QMainWindow):
         if job.analysis is not None:
             self._note_meta(job, job.analysis.meta, job.analysis.meta_error)
         self._refresh_job(job)
+
+    def _set_job_volume(self, job: Job, db: float):
+        """The volume pill on a queue card: the movie's default volume boost (like the preview's
+        Volume field; a stream with its own volume edit keeps it)."""
+        if job not in self.jobs or job.state in (RUNNING, DONE):
+            return
+        if job.overrides is None:
+            job.overrides = an.default_overrides(self.settings, job.preset_name)
+        job.overrides["volume_db"] = float(db)
+        self._refresh_job(job)
+        if self.preview.job is job:
+            self.preview._load_overrides(job.overrides)
+            self.preview.refresh()
 
     def _rename_job(self, job: Job, title: str):
         """A queue card's title was renamed: it's the movie's title from now on (file names, the

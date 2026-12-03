@@ -591,6 +591,16 @@ class Pill(QLabel):
         if tip:
             self.setToolTip(tip)
 
+    def set_kind(self, kind: str):
+        """Recolour the pill (e.g. neutral -> encode when a value is set)."""
+        import re as _re
+        fg, rgb = PILLS.get(kind, PILLS["neutral"])
+        if rgb == self._rgb:
+            return
+        self._rgb = rgb
+        self.setStyleSheet(_re.sub(r"color: [^;]+;", f"color: {fg};", self.styleSheet(), count=1))
+        self.update()
+
     def pulse(self, times: int = 3, ms: int = 520):
         """Brighten a few times (in the pill's own colour) to hint that it can be clicked."""
         import math
@@ -1508,17 +1518,28 @@ def copy_icon(color: str = MUTED, scale: int = 2):
 
 
 
-def menu_icon(color: str = MUTED, scale: int = 2):
-    """Three rounded bars (a "hamburger"): show / hide a side panel."""
+def menu_icon(color: str = MUTED, scale: int = 2, expanded: bool | None = None):
+    """Three rounded bars (a "hamburger"): show / hide a side panel. With ``expanded`` set, a small
+    separate chevron sits up and to the left of the bars: pointing right while the panel is open
+    (click to tuck it away to the right), left while it's hidden."""
     from PySide6.QtGui import QIcon, QPixmap
-    px = QPixmap(20 * scale, 20 * scale)
+    w = 30 if expanded is not None else 20
+    px = QPixmap(w * scale, 20 * scale)
     px.fill(Qt.GlobalColor.transparent)
     px.setDevicePixelRatio(scale)
     p = QPainter(px)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setPen(QPen(QColor(color), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.setPen(QPen(QColor(color), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    x0 = w - 17
     for y in (5, 10, 15):
-        p.drawLine(QPointF(3.5, y), QPointF(16.5, y))
+        p.drawLine(QPointF(x0 + 0.5, y), QPointF(x0 + 13.5, y))
+    if expanded is not None:              # the chevron: its own little mark, well apart from the bars
+        p.setPen(QPen(QColor(color), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        if expanded:
+            pts = [QPointF(3.0, 2.5), QPointF(6.5, 6.0), QPointF(3.0, 9.5)]      # >
+        else:
+            pts = [QPointF(6.5, 2.5), QPointF(3.0, 6.0), QPointF(6.5, 9.5)]      # <
+        p.drawPolyline(QPolygonF(pts))
     p.end()
     return QIcon(px)
 
