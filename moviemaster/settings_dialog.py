@@ -256,8 +256,11 @@ class SettingsPage(QWidget):
     install_packages = Signal()                    # Credentials: Install packages (FFmpeg + OCR)
     clear_data = Signal()                          # General: Clear local save data…
 
-    def __init__(self, settings: dict, parent=None):
+    def __init__(self, settings: dict, parent=None, tick=None):
+        """``tick``: called between the steps of building the page (about 20), so the window can keep
+        a loading throbber turning while it's built."""
         super().__init__(parent)
+        tick = tick or (lambda: None)
         self.s = copy.deepcopy(settings)
         self.presets = copy.deepcopy(self.s["presets"])
         self._current_preset = -1
@@ -268,16 +271,25 @@ class SettingsPage(QWidget):
         self.tabs = tabs
         tabs.setObjectName("Cards")
         from .theme_tab import ThemeTab
-        self.theme_tab = ThemeTab(self.s)
+
+        def theme_section():
+            self.theme_tab = ThemeTab(self.s)
+            return self.theme_tab
         # Two groups of sections, pushed to the left and right of the header: the app's own settings,
         # and the services and tools (in the same order as the status pills in the top bar).
-        left = [(self._general_tab(), "General"), (self._presets_tab(), "Encoding presets"),
-                (self.theme_tab, "Theme"), (self._updates_tab(), "Updates")]
-        right = [(self._credentials_tab(), "Credentials"), (self._ffmpeg_tab(), "FFmpeg"), (self._ocr_tab(), "Subtitle OCR"),
-                 (self._opensubs_tab(), "OpenSubtitles"), (self._metadata_tab(), "OMDb"),
-                 (self._bunny_tab(), "Bunny.net")]
+        # Built one at a time, with a tick in between (see ``tick``).
+        left, right = [], []
+        for out, builders in ((left, [(self._general_tab, "General"), (self._presets_tab, "Encoding presets"),
+                                      (theme_section, "Theme"), (self._updates_tab, "Updates")]),
+                              (right, [(self._credentials_tab, "Credentials"), (self._ffmpeg_tab, "FFmpeg"),
+                                       (self._ocr_tab, "Subtitle OCR"), (self._opensubs_tab, "OpenSubtitles"),
+                                       (self._metadata_tab, "OMDb"), (self._bunny_tab, "Bunny.net")])):
+            for build, name in builders:
+                out.append((build(), name))
+                tick()
         for widget, name in left + right:
             tabs.addTab(self._scrolling(widget), name)
+            tick()
         tabs.tabBar().hide()                      # replaced by the split header below
         # the update-badge toggle is in General and in Updates: one setting, two boxes
         self.notify_updates.toggled.connect(self.notify_updates2.setChecked)

@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QEventLoop, QObject, QPoint, QSize, Qt, QThread, QTimer, Signal
 from html import escape
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -971,6 +971,10 @@ class MainWindow(QMainWindow):
         self.nav_settings = theme.NavButton("Settings")
         self.update_badge = theme.TabBadge(20)          # up arrow: an update is waiting (Settings → Updates)
         self.nav_settings.add_badge(self.update_badge)
+        # a throbber right of "Settings" while the page is being built (shown after 0.1 s)
+        self.settings_spinner = Spinner(12)
+        self.nav_settings.add_badge(self.settings_spinner)
+        self._settings_building = False
         self.nav_settings.clicked.connect(lambda: self.show_page(2))
         self.nav_settings.installEventFilter(self)   # hover: start building the page before the click
         tl.addWidget(self.nav_settings)
@@ -2697,8 +2701,28 @@ class MainWindow(QMainWindow):
         return json.dumps(self.settings, sort_keys=True, default=str)
 
     def _build_settings_page(self):
+        """Building the page takes a moment (well under a second, longer on a slow PC). It's built in
+        steps; between them the window handles its timers (not clicks or keys), so after 0.1 s a
+        throbber turns next to "Settings" until it's ready."""
+        if self._settings_building:
+            return
+        self._settings_building = True
         old = self.settings_page
-        page = SettingsPage(self.settings, self.settings_host)
+        started = time.monotonic()
+        spin = self.settings_spinner
+
+        def tick():
+            if not spin.isVisible() and time.monotonic() - started >= 0.1:
+                spin.start()
+            if spin.isVisible():
+                spin._angle = int((time.monotonic() - started) * 480) % 360   # its usual speed, by the clock
+                spin.repaint()
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+        try:
+            page = SettingsPage(self.settings, self.settings_host, tick)
+        finally:
+            self._settings_building = False
+            spin.stop()
         page._source = self._settings_key()       # what it was built from: reused while this holds
         page.saved.connect(self._settings_saved)
         page.discarded.connect(self._settings_discarded)
