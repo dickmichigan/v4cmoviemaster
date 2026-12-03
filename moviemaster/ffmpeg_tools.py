@@ -270,33 +270,105 @@ def convert_subtitle_file_vtt(ffmpeg: str, src: str, dst: str, cancel=None) -> N
     run_ffmpeg([ffmpeg, "-i", src, "-c:s", "webvtt", dst], 0, None, cancel)
 
 
+SUBS_DIRS = {"subs", "sub", "subtitles", "subtitle"}     # release folders: Subs/English.srt, Subs/<movie>/2_English.srt
+MOVIE_EXTS = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".ts", ".m2ts", ".mts", ".webm",
+              ".mpg", ".mpeg", ".vob", ".flv"}
+
+
+def lang_from_word(word: str) -> str:
+    """'en' / 'eng' / 'English' / 'english' -> 'eng'; "und" if it isn't a language."""
+    w = word.strip().lower()
+    if not w:
+        return "und"
+    code = norm_lang(w)
+    if code in LANG_NAMES:
+        return code
+    for c, name in LANG_NAMES.items():
+        if name.lower() == w:
+            return c
+    return "und"
+
+
+def _sub_tags(parts: list[str], loose: bool) -> tuple[str, bool, bool]:
+    """Language / forced / SDH from the words of a subtitle file name. ``loose`` names aren't the
+    movie's name plus tags (English.srt, 2_English.srt, Some Title.en.srt): only their last few
+    words are read, so a title word like "It" isn't taken for Italian."""
+    words = [w for w in parts if w and not w.isdigit()]
+    if loose:
+        words = words[-3:]
+    lang, forced, sdh = "und", False, False
+    for i, w in enumerate(words):
+        wl = w.lower()
+        if wl in ("sdh", "cc") or (wl == "hi" and lang != "und"):   # Movie.en.hi.srt = hearing impaired
+            sdh = True
+        elif wl == "forced":
+            forced = True
+        elif lang == "und":
+            code = lang_from_word(wl)
+            # loose names: a full language name anywhere in the last words, a 2-3 letter code only as
+            # the very last word ("Film.en.srt"), so "It 2017 BluRay.srt" isn't Italian
+            tail = words[i + 1:]           # only tags or a region (pt-BR) may follow a short code
+            tail_ok = all(t.lower() in ("forced", "sdh", "cc", "hi") or (len(t) == 2 and t.isupper())
+                          for t in tail)
+            if code != "und" and (not loose or len(wl) > 3 or tail_ok):
+                lang = code
+    return lang, forced, sdh
+
+
 def find_sidecar_subtitles(movie: Path) -> list[dict]:
-    """Find e.g. ``Movie.srt``, ``Movie.en.srt``, ``Movie.eng.forced.srt`` next to the movie."""
-    results = []
+    """Subtitle files that belong to this movie:
+
+    * next to it and named like it: ``Movie.srt``, ``Movie.en.srt``, ``Movie.eng.forced.srt``;
+    * in a ``Subs`` / ``Subtitles`` folder next to it, directly or in ``Subs/<movie name>/``
+      (``Subs/English.srt``, ``Subs/2_English.srt``);
+    * when the movie is the only video in its folder: any other subtitle file there or in its Subs
+      folder (``English.srt``), since they can only be for this movie.
+    """
+    import re as _re
+    results, seen = [], set()
+    folder = movie.parent
     stem = movie.stem.lower()
-    for f in sorted(movie.parent.iterdir()):
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        return results
+    alone = sum(1 for f in entries if f.is_file() and f.suffix.lower() in MOVIE_EXTS) <= 1
+
+    def add(f: Path, owned: bool):
         ext = f.suffix.lower()
-        if not f.is_file() or ext not in SIDECAR_SUB_EXTS:
-            continue
+        if not f.is_file() or ext not in SIDECAR_SUB_EXTS or str(f) in seen:
+            return
         if ext == ".sub" and (f.with_suffix(".idx").exists() or f.with_suffix(".IDX").exists()):
-            continue   # VobSub picture data; handled through its .idx file
+            return   # VobSub picture data; handled through its .idx file
         name = f.stem
-        if not name.lower().startswith(stem):
-            continue
-        extra = [p for p in name[len(stem):].split(".") if p]
-        lang = "und"
-        forced = sdh = False
-        for p in extra:
-            pl = p.lower()
-            if pl in ("sdh", "cc") or (pl == "hi" and lang != "und"):   # Movie.en.hi.srt = hearing impaired
-                sdh = True
-            elif norm_lang(pl) in LANG_NAMES:
-                lang = norm_lang(pl)
-            elif pl == "forced":
-                forced = True
+        if name.lower().startswith(stem):
+            lang, forced, sdh = _sub_tags(name[len(stem):].split("."), loose=False)
+        elif owned or alone:
+            lang, forced, sdh = _sub_tags(_re.split(r"[._\-\s\[\]()]+", name), loose=True)
+        else:
+            return
+        seen.add(str(f))
         results.append({
             "path": str(f), "language": lang, "forced": forced, "sdh": sdh, "default": False,
             "bitmap": ext in (".sup", ".idx"),
             "label": LANG_NAMES.get(lang, "Unknown" if lang == "und" else lang.upper()),
         })
+
+    for f in entries:
+        add(f, owned=False)
+    for d in entries:
+        if d.is_dir() and d.name.lower() in SUBS_DIRS:
+            try:
+                inner = sorted(d.iterdir())
+            except OSError:
+                continue
+            for f in inner:
+                if f.is_dir() and f.name.lower() == stem:         # Subs/<movie name>/...
+                    try:
+                        for g in sorted(f.iterdir()):
+                            add(g, owned=True)
+                    except OSError:
+                        pass
+                else:
+                    add(f, owned=False)
     return results

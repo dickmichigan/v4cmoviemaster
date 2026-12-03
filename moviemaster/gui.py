@@ -218,11 +218,12 @@ class JobItem(CardRow):
                     wp.setToolTip("Click to show these warnings in the preview")
                     wp.clicked.connect(lambda j=self.job: self.warnings_clicked.emit(j))
                     self.pills_lay.addWidget(wp)
-                elif k in ("encode", "sub"):   # a video stream ("1080p 3200k") / the subtitles
+                elif k in ("encode", "sub") or t == "no subs":   # a video stream / the subtitles
                     target = ("video", n_video) if k == "encode" else ("sub", 0)
                     n_video += k == "encode"
                     sp = Pill(t, k, small=True, clickable=True)
-                    sp.setToolTip("Click to show " + ("this video stream" if k == "encode" else "the subtitles")
+                    sp.setToolTip("No subtitle track chosen: click to add one in the preview" if t == "no subs" else
+                                  "Click to show " + ("this video stream" if k == "encode" else "the subtitles")
                                   + " in the preview")
                     sp.clicked.connect(lambda j=self.job, tg=target: self.stream_clicked.emit(j, *tg))
                     self.pills_lay.addWidget(sp)

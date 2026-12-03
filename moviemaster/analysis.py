@@ -640,9 +640,8 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
             summary.append((ENCODE, f"{vp.label} {vp.plan.video_kbps:.0f}k" + (" *" if edited else "")))
     if sps:
         summary.append((SUB, f"{len(sps)} sub{'s' if len(sps) > 1 else ''}"))
-    elif preset_has_subtitles(settings, preset_name) and not a.auto_subs and \
-            not any(st["kind"] != "unsupported" for st in a.subtitles):
-        summary.append((ERROR, "no subs"))      # none in the file, next to it, or downloaded
+    else:
+        summary.append((ERROR, "no subs"))      # no subtitle track chosen (none found, removed, or a no-subtitle preset)
     n_warn = sum(1 for k, _ in warnings if k in (WARN, ERROR))
     if n_warn:
         summary.append((ERROR if any(k == ERROR for k, _ in warnings) else WARN,
