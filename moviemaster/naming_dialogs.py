@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
+    QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
 from . import theme
@@ -221,7 +221,8 @@ class DeleteDialog(QDialog):
     ``lines`` are rich-text rows (one per movie); ``cache`` is (state, text) where state is
     "ok" (green), "rejected" (red), "none" (amber) or "unknown" (grey)."""
 
-    def __init__(self, parent, heading: str, lines: list[str], cache: tuple[str, str] | None, footnote: str = ""):
+    def __init__(self, parent, heading: str, lines: list[str], cache: tuple[str, str] | None, footnote: str = "",
+                 purge_urls: list[str] | None = None):
         super().__init__(parent)
         self.setWindowTitle("Remove from server")
         self.confirmed = False
@@ -240,6 +241,8 @@ class DeleteDialog(QDialog):
             strip = status_strip(state, text)
             strip.setObjectName(f"cache_{state}")
             lay.addWidget(strip)
+            if purge_urls and state in ("rejected", "none"):
+                lay.addWidget(self._purge_box(purge_urls))
         if footnote:
             f = QLabel(footnote)
             f.setObjectName("Faint")
@@ -255,12 +258,57 @@ class DeleteDialog(QDialog):
         btns.addWidget(cancel)
         btns.addWidget(go)
         lay.addLayout(btns)
-        self.setMinimumWidth(460)
-        self.setMaximumWidth(620)
+        self.setMinimumWidth(560 if purge_urls else 460)
+        self.setMaximumWidth(680 if purge_urls else 620)
 
     def _go(self):
         self.confirmed = True
         self.accept()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        # wrapped text needs more height at the width the dialog actually got than Qt's first guess
+        need = self.layout().totalHeightForWidth(self.width())
+        if need > self.height():
+            self.setMinimumHeight(need)
+            self.resize(self.width(), need)
+
+    def _purge_box(self, urls: list[str]) -> QWidget:
+        """The CDN links of the files being deleted, to purge by hand in Bunny's dashboard."""
+        from PySide6.QtGui import QFontDatabase, QGuiApplication
+        from PySide6.QtWidgets import QPlainTextEdit
+        box = QWidget()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(6)
+        how = QLabel("To clear them from the cache yourself: in the Bunny dashboard open <b>CDN</b> → your pull "
+                     "zone → <b>Purge cache</b>, and purge these links after deleting:")
+        how.setTextFormat(Qt.TextFormat.RichText)
+        how.setWordWrap(True)
+        how.setObjectName("Muted")
+        v.addWidget(how)
+        text = "\n".join(urls)
+        edit = QPlainTextEdit(text)
+        edit.setObjectName("purge_links")
+        edit.setReadOnly(True)
+        edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        edit.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        rows = min(len(urls), 6)
+        pad = 2 * edit.document().documentMargin() + 2 * edit.frameWidth() + 16     # + the QSS padding
+        edit.setFixedHeight(int(edit.fontMetrics().lineSpacing() * rows + pad))
+        v.addWidget(edit)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        copy = QPushButton(f"Copy {len(urls)} link{'s' if len(urls) != 1 else ''}")
+        copy.setObjectName("purge_copy")
+
+        def do_copy():
+            QGuiApplication.clipboard().setText(text)
+            copy.setText("Copied ✔")
+        copy.clicked.connect(do_copy)
+        row.addWidget(copy)
+        v.addLayout(row)
+        return box
 
 
 class ExportKeyDialog(QDialog):

@@ -2000,8 +2000,15 @@ class LibraryPage(QWidget):
             f"{movies} movie{'s' if movies != 1 else ''}" if movies else "",
             f"{empties} empty folder{'s' if empties != 1 else ''}" if empties else "") if x)
         from .naming_dialogs import DeleteDialog
+        purge_urls = []                       # no purge permission: the links to purge by hand
+        if cache and cache[0] in ("rejected", "none"):
+            try:
+                b = BunnyStorage(settings)
+                purge_urls = [b.public_url(f"{p.entry.remote}/{n}") for p in doing for n in p.delete]
+            except Exception:
+                purge_urls = []
         dlg = DeleteDialog(self, f"Delete {what} from Bunny.net?", lines, cache,
-                           "Copies on this PC are kept." if movies else "")
+                           "Copies on this PC are kept." if movies else "", purge_urls)
         dlg.exec()
         if not dlg.confirmed:
             return
