@@ -1278,8 +1278,27 @@ class MainWindow(QMainWindow):
                 and self._taskbar.flashing:
             self._taskbar.attention(False)         # seen it (any of the app's windows): stop flashing
 
+    def _resync_rows(self):
+        """Every card's row the card's own height, and the list laid out afresh (cards placed back in
+        their rows). Cheap; done when the window comes back to the front, in case anything left a card
+        out of step with its row (it showed as cards drawn too big and cut off, until a drag)."""
+        for item, w in list(self._items.values()):
+            try:
+                h = max(JobItem.ROW_HEIGHT, w.minimumHeight())
+            except RuntimeError:
+                continue
+            if item.sizeHint().height() != h:
+                item.setSizeHint(QSize(100, h))
+        self.list.doItemsLayout()
+        lib = getattr(self, "library", None)
+        for lst in (getattr(lib, "local_list", None), getattr(lib, "server_list", None)):
+            if lst is not None:
+                lst.doItemsLayout()
+
     def changeEvent(self, e):
         super().changeEvent(e)
+        if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            QTimer.singleShot(0, self._resync_rows)
         if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and self._taskbar_errors \
                 and not any(self._activity):
             self._taskbar_errors = False      # seen it: the red bar goes
@@ -1809,9 +1828,9 @@ class MainWindow(QMainWindow):
                 self.list.setRowHidden(row, False)
 
     def _summary_for(self, job: Job):
-        extra = self._meta_pill(job)
         if job.analysis is None:
-            return extra
+            return []                 # still analysing: the metadata pill waits for the others
+        extra = self._meta_pill(job)
         try:
             return an.build_preview(job.analysis, self.settings, job.preset_name, job.overrides,
                                     job.video_streams, job.sub_streams).summary + extra
@@ -1831,7 +1850,9 @@ class MainWindow(QMainWindow):
         if entry:
             item, w = entry
             w.refresh(self._summary_for(job) if summary else None, self._segments_for(job))
-            item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
+            # the card's own (fixed) height: taller while its subtitle panel is open. (Resetting the row to
+            # ROW_HEIGHT here let an open card overflow onto the next one until the list laid out again.)
+            item.setSizeHint(QSize(100, max(JobItem.ROW_HEIGHT, w.minimumHeight())))
         if preview and self.preview.job is job:
             self.preview.refresh()
         self._update_counts()
