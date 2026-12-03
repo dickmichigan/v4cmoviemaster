@@ -2,6 +2,10 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.2.1 (Punished Robert · 2026-12-03)
+
+- The Encode tab's preview now always starts hidden; the button next to the queue shows it.
+
 ## 1.2.0 (Punished Robert · 2026-12-03)
 
 - **Pause and resume** the encode and upload queues. While paused, the button turns process yellow

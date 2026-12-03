@@ -1818,20 +1818,17 @@ class MainWindow(QMainWindow):
         pw = int(saved) if isinstance(saved, (int, float)) and saved > 0 else int(total * self.PREVIEW_SHARE)
         pw = max(self.preview_panel.minimumSizeHint().width(), min(pw, total - 360))
         self.split.setSizes([total - pw, pw])
-        self.set_preview_visible(self.settings.get("preview_visible", True), save=False)
+        self.set_preview_visible(False)                 # the preview always starts hidden; the button shows it
 
     def _save_split(self):
         if self.preview_panel.isVisible() and self.preview_panel.width() > 0:
             self.settings["preview_width"] = self.preview_panel.width()
             save_settings(self.settings)
 
-    def set_preview_visible(self, on: bool, save: bool = True):
+    def set_preview_visible(self, on: bool):
         self.preview_panel.setVisible(bool(on))
         self.preview_btn.setToolTip("Hide the preview (more room for the queue)" if on else "Show the preview")
         self.preview_btn.setIcon(theme.menu_icon(theme.MUTED, expanded=bool(on)))   # one neutral colour, open or hidden
-        if save and self.settings.get("preview_visible", True) != bool(on):
-            self.settings["preview_visible"] = bool(on)
-            save_settings(self.settings)
 
     def _fit_to_screen(self):
         """Open at 1320x820 at most, but never bigger than the desktop's free area (taskbar excluded)."""
@@ -2996,7 +2993,7 @@ class MainWindow(QMainWindow):
     # Settings that are changed outside the Settings page (toggles on the Encode / Library tabs, the
     # preset picked in a preview): a Settings page built earlier mustn't put back its older copy.
     LIVE_KEYS = ("shrink_filename_encode", "shrink_filename_upload", "slow_encoding", "encode_speed", "active_preset",
-                 "update_pending", "preview_width", "preview_visible")
+                 "update_pending", "preview_width")
 
     def _settings_saved(self, new: dict):
         new = dict(new)
