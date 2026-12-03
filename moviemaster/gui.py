@@ -2129,6 +2129,9 @@ class MainWindow(QMainWindow):
             edits["video_bitrate_kbps"] = int(kbps)
         self._overrides_changed(job)
 
+    SUB_LANGS = ("eng", "spa", "fre", "ger", "ita", "por", "dut", "swe", "nor", "dan", "fin", "pol", "rus",
+                 "jpn", "kor", "chi", "ara", "hin", "tur", "gre", "heb", "cze", "hun", "rum", "und")
+
     def _toggle_subs(self, job: Job):
         if self._subs_open is job:
             self._close_subs()
