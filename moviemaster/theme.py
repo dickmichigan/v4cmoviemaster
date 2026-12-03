@@ -97,7 +97,8 @@ PILLS = {
 
 RADIUS = 4       # buttons, inputs, small surfaces
 RADIUS_CARD = 5  # cards and list rows
-CARD_SEL_SHADE = 0.06  # a selected card's gradient: this much darker at the top, lighter at the bottom
+CARD_SEL_SHADE = 0.11  # a selected card's gradient: this much darker at the top, lighter at the bottom
+CARD_SEL_FAINT = 0.5   # how far a selected card's fill goes back towards the unselected card
 RADIUS_PANEL = 7  # the big panels
 
 
@@ -1248,10 +1249,15 @@ class CardRow(QWidget):
             bg, border, bw = (LIST_CARD_HI, LIST_BORDER_HI, 1) if self._hover else (LIST_CARD, LIST_BORDER, 1)
         p.setPen(QPen(QColor(border), bw))
         rect = QRectF(self.rect()).adjusted(bw / 2, bw / 2, -bw / 2, -bw / 2)
-        if self.selected:                        # selected: a subtle gradient, darker on top
+        if self.selected:                        # selected: a gradient, darker on top, lighter below
+            if not (self.failed or self.done or self.running):
+                base = LIST_CARD
+            else:
+                base = (FAILED_CARD if self.failed else DONE_CARD if self.done else RUNNING_CARD)[0]
+            mid = mix(bg, base, CARD_SEL_FAINT)  # fainter: part way back to the unselected card
             grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            grad.setColorAt(0.0, QColor(mix(bg, "#000000", CARD_SEL_SHADE)))
-            grad.setColorAt(1.0, QColor(mix(bg, TEXT, CARD_SEL_SHADE)))
+            grad.setColorAt(0.0, QColor(mix(mid, "#000000", CARD_SEL_SHADE)))
+            grad.setColorAt(1.0, QColor(mix(mid, TEXT, CARD_SEL_SHADE)))
             p.setBrush(grad)
         else:
             p.setBrush(QColor(bg))
