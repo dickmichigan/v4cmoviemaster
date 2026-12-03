@@ -262,6 +262,7 @@ def build_qss(pal: dict | None = None) -> str:
     PRIMARY_DISABLED_TEXT = mix(ACCENT_DIM, ACCENT_TEXT, 0.6)
     G = go_colors(p)
     SECTION_STATES = section_state_qss()
+    LOAD_FG, (lr, lg, lb) = PILLS["running"]           # a tab whose page is being built: process yellow
     up, down, check = _arrow_images(MUTED, ACCENT_TEXT)
     return f"""
 * {{ outline: 0; }}
@@ -311,6 +312,8 @@ QPushButton#Nav {{ background: transparent; border: 1px solid transparent; color
                    padding: 6px 16px; font-weight: 600; border-radius: {RADIUS}px; }}
 QPushButton#Nav:hover {{ color: {TEXT}; background: {INPUT}; }}
 QPushButton#Nav:checked {{ color: {TEXT}; background: {CARD}; border-color: {TAB_BORDER}; }}
+QPushButton#Nav[loading="true"], QPushButton#Nav[loading="true"]:hover, QPushButton#Nav[loading="true"]:checked {{
+                   color: {LOAD_FG}; background: rgba({lr},{lg},{lb},0.14); border-color: rgba({lr},{lg},{lb},0.75); }}
 QPushButton#AddCard {{ background: transparent; border: 2px dashed {BORDER_HI}; border-radius: {RADIUS_CARD}px;
                        color: {MUTED}; font-weight: 600; text-align: center; }}
 QPushButton#AddCard:hover {{ border-color: {ACCENT}; color: {ACCENT_HI}; background: rgba({ar},{ag},{ab},0.06); }}
