@@ -295,7 +295,19 @@ def lookup_metadata(settings: dict, title: str, year, imdb=None) -> tuple[dict, 
         return md.empty_metadata(title, year), str(e)
 
 
-def analyze_file(path: str, settings: dict, title: str, year, imdb=None, preset_name: str | None = None) -> Analysis:
+def analyze_file(path: str, settings: dict, title: str, year, imdb=None, preset_name: str | None = None,
+                 on_meta=None) -> Analysis:
+    # Metadata first (it needs only the name): ``on_meta(meta, error)`` reports it straight away, so the
+    # card can say "no metadata" while the slower file checks are still running.
+    if settings.get("omdb_api_key", "").strip():
+        meta, meta_error = lookup_metadata(settings, title, year, imdb)
+    else:
+        meta, meta_error = md.empty_metadata(title, year), None
+    if on_meta is not None:
+        try:
+            on_meta(meta, meta_error)
+        except Exception:
+            pass
     ffmpeg = ff.find_tool("ffmpeg", settings.get("ffmpeg_path", ""))
     ffprobe = ff.find_tool("ffprobe", settings.get("ffprobe_path", ""))
     if not ffmpeg or not ffprobe:
@@ -336,10 +348,7 @@ def analyze_file(path: str, settings: dict, title: str, year, imdb=None, preset_
     if tesseract and any(st["kind"] == "ocr" for st in subs):
         from .tesseract_setup import can_add_languages
         a.tess_can_add = can_add_languages(tesseract)
-    if settings.get("omdb_api_key", "").strip():
-        a.meta, a.meta_error = lookup_metadata(settings, title, year, imdb)
-    else:
-        a.meta = md.empty_metadata(title, year)
+    a.meta, a.meta_error = meta, meta_error
     a.meta_query = (title, year)
     if preset_has_subtitles(settings, preset_name):     # (the Basic preset makes no subtitles)
         auto_download_subtitles(a, path, settings)

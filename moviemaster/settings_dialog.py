@@ -791,10 +791,27 @@ class SettingsPage(QWidget):
             "add, remove or tweak streams in its preview.")
         help_.setWordWrap(True)
         help_.setStyleSheet(f"color: {theme.mix(theme.FAINT, theme.MUTED, 0.3)}; font-size: 8.5pt;")
+        # Subtitle tracks: off for presets like Basic (one stream, no subtitles); shown so it's never a
+        # hidden flag that a copied or edited preset carries along unnoticed.
+        self.preset_subs = QCheckBox("Subtitle tracks: convert the movie's subtitles (in it, next to it, "
+                                     "or downloaded) to .vtt")
+        self.preset_subs.setToolTip("Off: movies with this preset get no subtitle tracks unless you add "
+                                    "one in the preview (their cards show a red \"no subs\").")
+        right.addWidget(self.preset_subs)
         self.v_edits = []
+        self.v2_on = QCheckBox("Second version")
+        self.v2_on.setToolTip("Untick for a preset with one video stream (like Basic)")
         for i in range(2):
-            right.addSpacing(4 if i == 0 else 14)
-            right.addWidget(_section_label(f"VERSION {i + 1}"))
+            right.addSpacing(8 if i == 0 else 14)
+            if i == 0:
+                right.addWidget(_section_label("VERSION 1"))
+            else:
+                hdr = QHBoxLayout()
+                hdr.setSpacing(10)
+                hdr.addWidget(_section_label("VERSION 2"))
+                hdr.addWidget(self.v2_on)
+                hdr.addStretch(1)
+                right.addLayout(hdr)
             box = QWidget()
             box.setObjectName("Hinted")           # transparent: the panel colour shows, like other tabs
             g = QGridLayout(box)
@@ -856,7 +873,9 @@ class SettingsPage(QWidget):
             e["video_bitrate_kbps"].valueChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
             e["audio_bitrate_kbps"].currentIndexChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
             right.addWidget(box)
+            e["_box"] = box
             self.v_edits.append(e)
+        self.v2_on.toggled.connect(lambda on: self.v_edits[1]["_box"].setEnabled(on))
         right.addSpacing(6)
         right.addWidget(help_)
         right.addStretch(1)
@@ -887,7 +906,9 @@ class SettingsPage(QWidget):
         i = self._current_preset
         if 0 <= i < len(self.presets):
             versions = []
-            for e in self.v_edits:
+            for n, e in enumerate(self.v_edits):
+                if n == 1 and not self.v2_on.isChecked():
+                    break                          # a one-stream preset stays one stream
                 label = e["label"].text().strip() or "version"
                 versions.append({
                     "label": label,
@@ -901,6 +922,10 @@ class SettingsPage(QWidget):
                     "extra_video_args": e["extra_video_args"].text().strip(),
                 })
             self.presets[i]["versions"] = versions
+            if self.preset_subs.isChecked():
+                self.presets[i].pop("subtitles", None)
+            else:
+                self.presets[i]["subtitles"] = False
 
     def _preset_selected(self, row: int):
         self._store_current_preset()
@@ -908,6 +933,9 @@ class SettingsPage(QWidget):
         if not (0 <= row < len(self.presets)):
             return
         versions = self.presets[row]["versions"]
+        self.preset_subs.setChecked(self.presets[row].get("subtitles", True) is not False)
+        self.v2_on.setChecked(len(versions) > 1)
+        self.v_edits[1]["_box"].setEnabled(len(versions) > 1)
         for i, e in enumerate(self.v_edits):
             v = {**DEFAULT_PRESETS[0]["versions"][i], **(versions[i] if i < len(versions) else {})}
             e["label"].setText(v["label"])
@@ -1094,7 +1122,7 @@ class SettingsPage(QWidget):
         self.zone = QLineEdit(self.s.get("bunny_storage_zone", ""))
         f.addRow("Storage zone name:", _hinted(self.zone, "The name in bunny.net → Storage → your zone, e.g. v4cup. Not the pull zone's name."))
         self.base_path = QLineEdit(self.s.get("bunny_base_path", "movies"))
-        f.addRow("Base folder in zone:", _hinted(self.base_path, 'Folder inside the zone that holds the movie folders, no leading slash, e.g. store/movies/_m4c. Leave empty for the zone root. Library → Browse… can pick it. Each movie gets its own folder named like uncle-buck-1989, holding Uncle Buck 1989_1080p.mp4, Uncle Buck 1989_eng.vtt and Uncle Buck 1989.json.'))
+        f.addRow("Base folder in zone:", _hinted(self.base_path, 'Folder inside the zone that holds the movie folders, no leading slash, e.g. store/movies/_m4c. Leave empty for the zone root. Upload → Browse… can pick it. Each movie gets its own folder named like uncle-buck-1989, holding Uncle Buck 1989_1080p.mp4, Uncle Buck 1989_eng.vtt and Uncle Buck 1989.json.'))
         self.zone_pw = QLineEdit(self.s.get("bunny_storage_password", ""))
         theme.secure_field(self.zone_pw)
         self.zone_pw.setPlaceholderText("Storage zone → FTP & API Access → Password")
@@ -1116,7 +1144,7 @@ class SettingsPage(QWidget):
         kl.addWidget(sh)
         kl.addWidget(QLabel("Account API key:"))
         f.addRow(key_lbl, _hinted(self.bunny_api, "Optional. Used only to clear the CDN cache when you remove or replace a movie on the server, so the old files stop playing straight away instead of when their cache runs out. This is your account's API key, not the storage password."))
-        self.auto_refresh = QCheckBox("Refresh the server list whenever the Library tab is opened")
+        self.auto_refresh = QCheckBox("Refresh the server list whenever the Upload tab is opened")
         self.auto_refresh.setChecked(self.s.get("library_auto_refresh", True))
         f.addRow("", self.auto_refresh)
         test = QPushButton("Test connection")

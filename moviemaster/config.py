@@ -193,6 +193,18 @@ def load_settings() -> dict:
     # Built-in presets added in a later version are offered once (one you then delete stays gone).
     # 1.1.2: Evil mode became the default. Switch it on once for settings saved before that (they
     # stored the old default); turning it off afterwards sticks.
+    # The Presets tab used to always save two versions, so the one-stream Basic preset could pick up
+    # a second (the form's default 720p) just by being looked at and saved. Undo that once; a second
+    # version set up on purpose (any value changed) is kept.
+    if not settings.get("_basic_repaired"):
+        for p in settings.get("presets") or []:
+            vs = p.get("versions") or []
+            if p.get("subtitles") is False and len(vs) == 2:
+                d = DEFAULT_PRESETS[0]["versions"][1]
+                if all(vs[1].get(k) == d.get(k) for k in ("label", "max_height", "video_bitrate_kbps",
+                                                           "audio_bitrate_kbps", "encoder")):
+                    p["versions"] = vs[:1]
+        settings["_basic_repaired"] = True
     if not settings.get("_evil_default_applied"):
         settings["robert_evil"] = True
         settings["_evil_default_applied"] = True

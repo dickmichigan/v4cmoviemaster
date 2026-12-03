@@ -311,6 +311,6 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     )
     lib.write_package(work, data)
     rep.log(f"Package ready: {work} ({len(outputs)} videos, {len(subs)} subtitles). "
-            f"Upload it from the Library tab.")
+            f"Upload it from the Upload tab.")
     rep.stage("Done", 1.0)
     return {"folder": str(work), "title": meta["title"], "year": meta["year"]}

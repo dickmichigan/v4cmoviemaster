@@ -193,7 +193,7 @@ class ThemeTab(QWidget):
         tl.setContentsMargins(12, 6, 8, 6)
         tl.addWidget(_label("V4C Movie Master", "Brand"))
         tl.addStretch(1)
-        for t, on in (("Encode", True), ("Library", False)):
+        for t, on in (("Encode", True), ("Upload", False)):
             b = QPushButton(t)
             b.setObjectName("Nav")
             b.setCheckable(True)

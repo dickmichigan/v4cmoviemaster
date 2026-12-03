@@ -81,6 +81,7 @@ def _clear_layout(lay):
 class Bridge(QObject):
     analyzed = Signal(object, object, object)      # job, Analysis | None, error | None
     meta_done = Signal(object)                     # job
+    meta_early = Signal(object, object, object)    # job, metadata, error: looked up right after adding
 
 
 class Worker(QObject):
@@ -227,6 +228,9 @@ class JobItem(CardRow):
                                   + " in the preview")
                     sp.clicked.connect(lambda j=self.job, tg=target: self.stream_clicked.emit(j, *tg))
                     self.pills_lay.addWidget(sp)
+                elif t == "no metadata":
+                    self.pills_lay.addWidget(Pill(t, k, small=True, tooltip=getattr(self.job, "meta_note", "")
+                                                  or "No metadata found: the title comes from the file name"))
                 else:
                     self.pills_lay.addWidget(Pill(t, k, small=True))
             self.pills_lay.addStretch(1)
@@ -471,6 +475,8 @@ class PreviewPanel(QWidget):
             label = versions[i].get("label", f"Version {i + 1}") if i < len(versions) else f"Version {i + 1}"
             self.vb_lbl[i].setText(f"{label} video")
             self.vb[i].setValue(int(o["video_kbps"][i]) if i < len(o["video_kbps"]) else 0)
+            for wdg in (self.vb_lbl[i], self.vb[i]):      # a one-stream preset (Basic) has no second bitrate
+                wdg.setVisible(i < len(versions))
         self.channels.setCurrentIndex(max(0, self.channels.findData(int(o.get("audio_channels", 2)))))
         self.volume.setValue(float(o.get("volume_db", 0)))
         self.drc.setValue(float(o.get("drc", 0)))
@@ -753,6 +759,11 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1100, 560)
         self._fit_to_screen()
         self.settings = load_settings()
+        # Every start begins on the default preset (1080p + 720p, x264), whatever was picked last time;
+        # picking another one in a preview still sticks until the app closes.
+        from .config import DEFAULT_PRESETS
+        if any(p.get("name") == DEFAULT_PRESETS[0]["name"] for p in self.settings.get("presets", [])):
+            self.settings["active_preset"] = DEFAULT_PRESETS[0]["name"]
         self.jobs: list[Job] = []
         self._lock = threading.Lock()
         self.thread: QThread | None = None
@@ -761,6 +772,7 @@ class MainWindow(QMainWindow):
         self.bridge = Bridge()
         self.bridge.analyzed.connect(self._on_analyzed)
         self.bridge.meta_done.connect(self._on_meta)
+        self.bridge.meta_early.connect(self._on_meta_early)
         self.app_log: list[str] = []
         self._items: dict[int, tuple[QListWidgetItem, JobItem]] = {}
         self._summaries: dict[int, list] = {}
@@ -793,7 +805,7 @@ class MainWindow(QMainWindow):
         tl.addWidget(ver_lbl)
         tl.addSpacing(18)
         self.nav_encode = theme.NavButton("Encode")
-        self.nav_library = theme.NavButton("Library")
+        self.nav_library = theme.NavButton("Upload")
         # Each tab gets an (error) badge and a status badge: queue progress while busy, ✔ when done.
         self.badges: list[tuple[theme.TabBadge, theme.TabBadge]] = []
         self._badge_timers: list[QTimer] = []
@@ -915,8 +927,8 @@ class MainWindow(QMainWindow):
 
         qb = QHBoxLayout()
         qb.setSpacing(6)
-        self.compress_box = QCheckBox("Shrink Filename")
-        self.compress_box.setToolTip("Shrink Filename: save encoded files under vowel-less file names, e.g.\n"
+        self.compress_box = QCheckBox("Encrypt Filename")
+        self.compress_box.setToolTip("Encrypt Filename: save encoded files under vowel-less file names, e.g.\n"
                                      "nght_f_th_lvng_dd_1968_1080p.mp4: lowercase, underscores for spaces\n"
                                      "(folder, videos, subtitles and JSON alike).\n"
                                      "Only the file names change: the title in the metadata and manifest stays complete.")
@@ -924,12 +936,13 @@ class MainWindow(QMainWindow):
         self.compress_box.toggled.connect(self._compress_toggled)
         qb.addWidget(self.compress_box)
         qb.addSpacing(14)
-        self.slow_box = QCheckBox("Slow Encoding (Higher Quality)")
-        self.slow_box.setToolTip("On: x264 uses its \"slower\" preset: better picture for the same file size,\n"
-                                 "roughly twice the encode time. Off: \"medium\", about twice as fast.\n"
+        # (the setting stays "slow_encoding": the box shows its opposite)
+        self.slow_box = QCheckBox("Fast Encoding (Lower Quality)")
+        self.slow_box.setToolTip("On: x264 uses its \"medium\" preset, about twice as fast, with a slightly\n"
+                                 "softer picture for the same file size. Off (default): \"slower\", the best quality.\n"
                                  "Applies to movies that start encoding after you change it.")
-        self.slow_box.setChecked(bool(self.settings.get("slow_encoding", True)))
-        self.slow_box.toggled.connect(self._slow_toggled)
+        self.slow_box.setChecked(not bool(self.settings.get("slow_encoding", True)))
+        self.slow_box.toggled.connect(lambda fast: self._slow_toggled(not fast))
         qb.addWidget(self.slow_box)
         qb.addStretch(1)
         ll.addLayout(qb)
@@ -1114,7 +1127,6 @@ class MainWindow(QMainWindow):
         self._badge_busy(0, len(run) - finished, (finished + running) / len(run))
 
     def _library_count(self, not_uploaded: int):
-        self.nav_library.setText(f"Library  ·  {not_uploaded}" if not_uploaded else "Library")
         self.nav_library.setToolTip(f"{not_uploaded} encoded movie(s) waiting to be uploaded"
                                     if not_uploaded else "Encoded movies and the server")
 
@@ -1406,11 +1418,12 @@ class MainWindow(QMainWindow):
                 self.list.setRowHidden(row, False)
 
     def _summary_for(self, job: Job):
+        extra = [("warn", "no metadata")] if self._meta_missing(job) else []
         if job.analysis is None:
-            return []
+            return extra
         try:
             return an.build_preview(job.analysis, self.settings, job.preset_name, job.overrides,
-                                    job.video_streams, job.sub_streams).summary
+                                    job.video_streams, job.sub_streams).summary + extra
         except Exception:
             return [("error", "preview error")]
 
@@ -1484,7 +1497,8 @@ class MainWindow(QMainWindow):
 
         def work():
             try:
-                a = an.analyze_file(job.path, settings, title, year, imdb, job.preset_name)
+                a = an.analyze_file(job.path, settings, title, year, imdb, job.preset_name,
+                                    on_meta=lambda m, e: self.bridge.meta_early.emit(job, m, e))
                 self.bridge.analyzed.emit(job, a, None)
             except Exception as e:
                 self.bridge.analyzed.emit(job, None, f"{e}")
@@ -1528,7 +1542,34 @@ class MainWindow(QMainWindow):
 
     def _on_meta(self, job: Job):
         self.preview.lookup_spin.stop()
+        if job.analysis is not None:
+            self._note_meta(job, job.analysis.meta, job.analysis.meta_error)
         self._refresh_job(job)
+
+    def _on_meta_early(self, job: Job, meta, error):
+        """The metadata lookup done first thing after adding a movie (the rest is still analysing)."""
+        if job not in self.jobs:
+            return
+        self._note_meta(job, meta, error)
+        self._refresh_job(job)
+
+    def _note_meta(self, job: Job, meta, error):
+        found = bool(meta) and meta.get("source") != "filename"
+        job.meta_found = found
+        if found:
+            job.meta_note = ""
+        elif not self.settings.get("omdb_api_key", "").strip():
+            job.meta_note = "No metadata: no OMDb API key is set (Settings → OMDb), so the title comes from the file name."
+        else:
+            job.meta_note = (f"No metadata found: {str(error or 'no match').rstrip('.')}. "
+                             "Fix the title or year in the preview and press Look up.")
+
+    @staticmethod
+    def _meta_missing(job: Job) -> bool:
+        a = job.analysis
+        if a is not None and a.meta is not None:
+            return a.meta.get("source") == "filename"
+        return getattr(job, "meta_found", None) is False
 
     def _overrides_changed(self, job: Job):
         self._refresh_job(job)
@@ -1761,7 +1802,7 @@ class MainWindow(QMainWindow):
     def _on_done(self, job: Job, result: dict):
         job.state, job.status, job.progress, job.result = DONE, "Done", 1.0, result
         self.log_job(job, f"✔ {result['title']} ({result['year']}) encoded → {result['folder']}. "
-                          f"Upload it from the Library tab.")
+                          f"Upload it from the Upload tab.")
         self.library.reload_local()
         self._refresh_job(job)
         if self.pages.currentIndex() != 0:          # finished while you were on another tab
