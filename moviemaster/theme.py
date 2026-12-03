@@ -861,7 +861,7 @@ class SyncPill(Pill):
     """The audio-sync pill: two half arrows (⇌), one over the other, then an optional text
     ("+120 ms", "Checking 40%"). Thick outline once a shift is applied (``set_edited``)."""
 
-    ICON_W = 13
+    ICON_W = 10
 
     def __init__(self, kind: str = "audio"):
         super().__init__("", kind, small=True, clickable=True)
@@ -889,15 +889,15 @@ class SyncPill(Pill):
         c = QColor(self._fg)
         if not self.isEnabled():
             c.setAlphaF(0.45)
-        p.setPen(QPen(c, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.setPen(QPen(c, 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         x0 = self._bw + 7
         x1 = x0 + self.ICON_W - 1
         cy = self.height() / 2
-        top, bot = cy - 2.2, cy + 2.2
+        top, bot = cy - 1.7, cy + 1.7
         p.drawLine(QPointF(x0, top), QPointF(x1, top))                 # ⇀ pointing right, barb up
-        p.drawLine(QPointF(x1, top), QPointF(x1 - 3.6, top - 3.0))
+        p.drawLine(QPointF(x1, top), QPointF(x1 - 2.8, top - 2.3))
         p.drawLine(QPointF(x1, bot), QPointF(x0, bot))                 # ↽ pointing left, barb down
-        p.drawLine(QPointF(x0, bot), QPointF(x0 + 3.6, bot + 3.0))
+        p.drawLine(QPointF(x0, bot), QPointF(x0 + 2.8, bot + 2.3))
         p.end()
 
 

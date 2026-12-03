@@ -16,7 +16,7 @@ from PySide6.QtCore import QEvent, QEventLoop, QObject, QPoint, QSize, Qt, QThre
 from html import escape
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
+    QAbstractItemView, QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
     QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
     QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
@@ -1163,15 +1163,6 @@ class MainWindow(QMainWindow):
 
         qb = QHBoxLayout()
         qb.setSpacing(6)
-        self.compress_box = QCheckBox("Encrypt Filename")
-        self.compress_box.setToolTip("Encrypt Filename: save encoded files under vowel-less file names, e.g.\n"
-                                     "nght_f_th_lvng_dd_1968_1080p.mp4: lowercase, underscores for spaces\n"
-                                     "(folder, videos, subtitles and JSON alike).\n"
-                                     "Only the file names change: the title in the metadata and manifest stays complete.")
-        self.compress_box.setChecked(bool(self.settings.get("shrink_filename_encode", True)))
-        self.compress_box.toggled.connect(self._compress_toggled)
-        qb.addWidget(self.compress_box)
-        qb.addSpacing(14)
         # encode speed: a list that opens upwards (it sits at the bottom of the window)
         self.slow_box = theme.DropUpCombo()
         for key, label in enc.ENCODE_SPEEDS:
@@ -3006,12 +2997,6 @@ class MainWindow(QMainWindow):
         self.settings["slow_encoding"] = speed == "slow"
         save_settings(self.settings)
 
-    def _compress_toggled(self, on: bool):
-        self.settings["shrink_filename_encode"] = bool(on)
-        save_settings(self.settings)
-        if self.preview.job is not None:
-            self.preview.refresh()                 # "Saved as" follows the toggle
-
     def _check_duplicates(self, jobs: list[Job]) -> None:
         """Movies whose output folder already holds an encoded movie, or that another movie in the
         queue will also write to: ask Cancel (skip it) / Overwrite / Make a copy ("Title Year (2)")."""
@@ -3199,7 +3184,7 @@ class MainWindow(QMainWindow):
 
     # Settings that are changed outside the Settings page (toggles on the Encode / Library tabs, the
     # preset picked in a preview): a Settings page built earlier mustn't put back its older copy.
-    LIVE_KEYS = ("shrink_filename_encode", "shrink_filename_upload", "slow_encoding", "encode_speed", "active_preset",
+    LIVE_KEYS = ("shrink_filename_upload", "slow_encoding", "encode_speed", "active_preset",
                  "update_pending", "preview_width")
 
     def _settings_saved(self, new: dict):
@@ -3210,6 +3195,8 @@ class MainWindow(QMainWindow):
                 new[k] = self.settings[k]
         was_on = self.settings.get("notify_updates", True)
         self._apply_settings(new)
+        if self.preview.job is not None:
+            self.preview.refresh()                 # "Saved as" follows Settings → Encrypt Filename
         if self.settings_page is not None:
             self.settings_page.mark_saved()
             self.settings_page._source = self._settings_key()
