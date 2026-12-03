@@ -143,7 +143,8 @@ class JobItem(CardRow):
         super().__init__()
         self.job = job
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 10, 14, 16)
+        # even room between the rows (title, file name, pills, bottom row) and around them
+        lay.setContentsMargins(14, 10, 14, 15)
         lay.setSpacing(5)
         top = QHBoxLayout()
         top.setSpacing(8)
@@ -156,12 +157,13 @@ class JobItem(CardRow):
         self.state_slot = QHBoxLayout()
         top.addLayout(self.state_slot)
         lay.addLayout(top)
+        lay.addSpacing(1)
         self.file = theme.ElideLabel(name="Faint")
         self.file.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lay.addWidget(self.file)
         self.pills_lay = QHBoxLayout()
         self.pills_lay.setSpacing(4)
-        self.pills_lay.setContentsMargins(0, 2, 0, 0)
+        self.pills_lay.setContentsMargins(0, 4, 0, 0)
         lay.addLayout(self.pills_lay)
         lay.addStretch(1)
         self.bar = theme.ProgressBubble(10)
@@ -169,7 +171,7 @@ class JobItem(CardRow):
         sp.setRetainSizeWhenHidden(True)        # constant row height whether or not the bar shows
         self.bar.setSizePolicy(sp)
         bar_box = QHBoxLayout()
-        bar_box.setContentsMargins(0, 11, 2, 0)  # as much room above the icons as below them
+        bar_box.setContentsMargins(0, 7, 2, 0)   # as much room above the icons as between the other rows
         bar_box.setSpacing(6)
         # bottom-left: X clears the card (cancels a running encode); the trash can deletes the encoded movie
         self.clear_btn = theme.TrashButton("Clear from the list")

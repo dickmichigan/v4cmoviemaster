@@ -175,7 +175,7 @@ def set_palette(pal: dict | None = None) -> dict:
     g["LIST_CARD"], g["LIST_CARD_HI"] = grey(p["card"]), grey(p["card_hi"])
     # a selected (neutral) card: a lighter grey with a light grey outline, no theme colour
     g["LIST_CARD_SEL"] = grey(mix(p["card_hi"], p["text"], 0.035))
-    g["LIST_BORDER_SEL"] = grey(mix(p["card_border_hi"], p["text"], 0.45))
+    g["LIST_BORDER_SEL"] = grey(mix(p["card_border_hi"], p["text"], 0.28))
     g["LIST_BORDER"], g["LIST_BORDER_HI"] = grey(p["card_border"]), grey(p["card_border_hi"])
     PILLS["accent"] = (mix(p["accent_hi"], p["text"], 0.15), _rgb(p["accent"]))
     PILLS["neutral"] = (mix(p["text"], p["muted"], 0.4), _rgb(mix(p["text"], p["muted"], 0.55)))
@@ -2845,6 +2845,59 @@ class _DropLine(QWidget):
         p.end()
 
 
+class _DropPop(QWidget):
+    """A dropped card's drag preview, left where it was let go: it swells to about 110 % and then
+    shrinks back as it fades out (a little "placed" bounce), then removes itself."""
+    PEAK = 1.10
+    MS = 300
+
+    def __init__(self, host: QWidget, pixmap, top_left):
+        super().__init__(host)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._pm = pixmap
+        w = pixmap.width() / pixmap.devicePixelRatio()
+        h = pixmap.height() / pixmap.devicePixelRatio()
+        self._size = (w, h)
+        m = (self.PEAK - 1) / 2                     # room to grow on every side
+        self.setGeometry(round(top_left.x() - w * m), round(top_left.y() - h * m),
+                         round(w * self.PEAK) + 2, round(h * self.PEAK) + 2)
+        self._t = 0.0
+        a = QVariantAnimation(self)
+        a.setStartValue(0.0)
+        a.setEndValue(1.0)
+        a.setDuration(self.MS)
+        a.valueChanged.connect(self._step)
+        a.finished.connect(self.deleteLater)
+        self._anim = a
+        self.raise_()
+        self.show()
+        a.start()
+
+    def _step(self, v):
+        self._t = float(v)
+        self.update()
+
+    def paintEvent(self, e):
+        import math
+        t = self._t
+        if t < 0.35:                               # quick swell (ease out) ...
+            u = t / 0.35
+            scale = 1 + (self.PEAK - 1) * math.sin(u * math.pi / 2)
+            alpha = 1.0
+        else:                                      # ... then back down, fading away
+            u = (t - 0.35) / 0.65
+            scale = self.PEAK - (self.PEAK - 0.96) * (1 - (1 - u) ** 2)
+            alpha = 1 - u * u
+        w, h = self._size
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.setOpacity(alpha)
+        cx, cy = self.width() / 2, self.height() / 2
+        p.drawPixmap(QRectF(cx - w * scale / 2, cy - h * scale / 2, w * scale, h * scale), self._pm,
+                     QRectF(self._pm.rect()))
+        p.end()
+
+
 class ReorderList(QListWidget):
     """A card list whose rows (cards and the queue line) can be dragged into a new order. Rows are
     moved through the model, so each row keeps its card widget. ``reordered`` fires after a move.
@@ -2902,6 +2955,8 @@ class ReorderList(QListWidget):
         hot.setX(max(0, min(hot.x(), rect.width() - 1)))
         hot.setY(max(0, min(hot.y(), rect.height() - 1)))
         drag.setHotSpot(hot)
+        # a card (not the queue line) gets a little bounce where it's dropped (see dropEvent)
+        self._drag_ghost = (ghost, hot) if isinstance(widget, CardRow) else None
         self._drag_src = rows[0]
         ReorderList.active_drag = self
         try:
@@ -2909,6 +2964,7 @@ class ReorderList(QListWidget):
         finally:
             ReorderList.active_drag = None
             self._drag_src = None
+            self._drag_ghost = None
             self._stop_scroll()
             self._set_drop(None)
 
@@ -3060,6 +3116,11 @@ class ReorderList(QListWidget):
             self.last_moved = self.item(src)          # which row was dragged (e.g. the queue line)
             self.model().moveRows(QModelIndex(), src, 1, QModelIndex(), dest)
             self.reordered.emit()
+            ghost = getattr(self, "_drag_ghost", None)
+            if ghost is not None:
+                host = self.window()
+                top_left = host.mapFromGlobal(self.viewport().mapToGlobal(e.position().toPoint()) - ghost[1])
+                _DropPop(host, ghost[0], top_left)
         e.setDropAction(Qt.DropAction.IgnoreAction)   # the move is done: don't let Qt remove the row
         e.accept()
 

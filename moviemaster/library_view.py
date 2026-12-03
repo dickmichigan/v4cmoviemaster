@@ -96,7 +96,7 @@ class _Row(CardRow):
         super().__init__()
         self.setFixedHeight(self.HEIGHT)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 10, 14, 16)
+        lay.setContentsMargins(14, 10, 14, 15)     # even room between the rows (as the Encode cards)
         lay.setSpacing(5)
         top = QHBoxLayout()
         top.setSpacing(8)
@@ -109,12 +109,13 @@ class _Row(CardRow):
         self.state = QHBoxLayout()
         top.addLayout(self.state)
         lay.addLayout(top)
+        lay.addSpacing(1)
         self.sub = theme.ElideLabel(name="Faint")
         self.sub.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lay.addWidget(self.sub)
         self.pills = QHBoxLayout()
         self.pills.setSpacing(4)
-        self.pills.setContentsMargins(0, 2, 0, 0)
+        self.pills.setContentsMargins(0, 4, 0, 0)
         lay.addLayout(self.pills)
         lay.addStretch(1)
         self.bar = theme.ProgressBubble(10)
@@ -123,7 +124,7 @@ class _Row(CardRow):
         self.bar.setSizePolicy(sp)
         self.bar.hide()
         bar_box = QHBoxLayout()
-        bar_box.setContentsMargins(0, 11, 2, 0)  # as much room above the icons as below them
+        bar_box.setContentsMargins(0, 7, 2, 0)   # as much room above the icons as between the other rows
         bar_box.setSpacing(6)
         self.icons = QHBoxLayout()              # bottom-left: trash (and redo) buttons
         self.icons.setSpacing(6)
