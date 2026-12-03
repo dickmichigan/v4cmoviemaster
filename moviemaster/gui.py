@@ -146,6 +146,8 @@ class JobItem(CardRow):
     volume_changed = Signal(object, float) # job, volume boost in dB (the card's volume pill)
     channels_changed = Signal(object, int) # job, audio channels (0 = the most the source has, up to 5.1)
     meta_clicked = Signal(object)          # job: the metadata pill (search OMDb with the card's title)
+    sync_clicked = Signal(object)          # job: the audio-sync pill (check lip sync / cancel the check)
+    sync_reset = Signal(object)            # job: right-clicked the sync pill (back to the file's own timing)
     VOLUME_STEPS = (-6.0, -3.0, 0.0, 3.0, 6.0, 9.0, 12.0)
     queue_busy = False                     # set by the window: no single encode while a queue runs
 
@@ -210,6 +212,11 @@ class JobItem(CardRow):
         self.ch.clicked.connect(self._channels_menu)
         self.ch.right_clicked.connect(lambda: self.ch.isEnabled() and self.channels_changed.emit(self.job, 0))
         bar_box.addWidget(self.ch)
+        # audio sync, after them: click to check the lip sync, right-click to undo a shift
+        self.sync = theme.SyncPill("audio")
+        self.sync.clicked.connect(lambda: self.sync.isEnabled() and self.sync_clicked.emit(self.job))
+        self.sync.right_clicked.connect(lambda: self.sync.isEnabled() and self.sync_reset.emit(self.job))
+        bar_box.addWidget(self.sync)
         bar_box.addSpacing(4)
         bar_box.addWidget(self.bar, 1)
         lay.addLayout(bar_box)
@@ -274,6 +281,32 @@ class JobItem(CardRow):
             a.triggered.connect(lambda _=False, c=c: self.channels_changed.emit(self.job, 0 if c == opts[0] else c))
         m.exec(self.ch.mapToGlobal(QPoint(0, self.ch.height() + 2)))
 
+    def _refresh_sync(self):
+        j = self.job
+        busy = getattr(j, "sync_busy", None)          # (what, 0..1) while checking
+        delay = float(getattr(j, "audio_delay_ms", 0) or 0)
+        editable = self._volume_editable()
+        if busy is not None:
+            what, p = busy
+            self.sync.setText(f"{what} {int(p * 100)}%")
+            self.sync.set_edited(False)
+            self.sync.setToolTip("Checking the lip sync… Click to stop.")
+        else:
+            self.sync.setText(f"{delay:+.0f} ms" if delay else "")
+            self.sync.set_edited(bool(delay))
+            if not editable:
+                self.sync.setToolTip("Audio sync" + (f": sound shifted {delay:+.0f} ms" if delay else "") +
+                                     " (can't change it while it's encoding or once it's encoded)")
+            elif delay:
+                self.sync.setToolTip(f"Audio sync: the sound is {'delayed' if delay > 0 else 'moved earlier'} by "
+                                     f"{abs(delay):.0f} ms in the encode. Click to check again; right-click to "
+                                     "go back to the file's own timing")
+            else:
+                self.sync.setToolTip("Audio sync: click to check whether the sound matches people's lips "
+                                     "(takes a minute; offers a fix if it's off)")
+        self.sync.setEnabled(editable and j.analysis is not None and j.analysis.source is not None
+                             and j.analysis.source.a_index is not None)
+
     def eventFilter(self, obj, ev):
         if obj is self.vol and ev.type() == QEvent.Type.Wheel and self._volume_editable():
             step = 1.0 if ev.angleDelta().y() > 0 else -1.0 if ev.angleDelta().y() < 0 else 0.0
@@ -317,6 +350,7 @@ class JobItem(CardRow):
         self.ch.setToolTip("Audio channels: click to change (the default is the most the source has, up to 5.1; "
                            "never upmixed). Right-click: back to the default" if self._volume_editable() else
                            "Audio channels (can't change them while it's encoding or once it's encoded)")
+        self._refresh_sync()
         if segments is not None:
             self.bar.set_segments(segments)
         meta = j.analysis.meta if j.analysis and j.analysis.meta else None
@@ -1970,6 +2004,8 @@ class MainWindow(QMainWindow):
             w.volume_changed.connect(self._set_job_volume)
             w.channels_changed.connect(self._set_job_channels)
             w.meta_clicked.connect(self._card_meta_lookup)
+            w.sync_clicked.connect(self._sync_clicked)
+            w.sync_reset.connect(self._sync_reset)
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, id(job))
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
@@ -2115,6 +2151,144 @@ class MainWindow(QMainWindow):
         if self.preview.job is job:
             self.preview._load_overrides(job.overrides)
             self.preview.refresh()
+
+    # ------------------------------------------------------------------ audio sync (the card's sync pill)
+    def _sync_signals(self):
+        if getattr(self, "_sync_sig", None) is None:
+            self._sync_sig = _SyncSignals()
+            self._sync_sig.progress.connect(self._sync_progress)
+            self._sync_sig.done.connect(self._sync_done)
+            self._sync_sig.log.connect(self.log_job)
+        return self._sync_sig
+
+    def _sync_clicked(self, job: Job):
+        """Check the lip sync of this movie in the background (a click while checking stops it)."""
+        if job not in self.jobs or job.state in (RUNNING, DONE) or job.analysis is None:
+            return
+        if getattr(job, "sync_busy", None) is not None:
+            ev = getattr(job, "sync_cancel", None)
+            if ev is not None:
+                ev.set()
+            return
+        from . import lipsync
+        if not lipsync.installed():
+            box = QMessageBox(self)
+            box.setWindowTitle("Audio sync check")
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setText("<b>Check whether the sound matches people's lips?</b>")
+            box.setInformativeText(
+                "The first check downloads the lip-sync model (SyncNet, about 53 MB) once. It runs on the "
+                "processor, not the graphics card, and takes about a minute per movie: it looks at a few "
+                "close-ups of people talking.")
+            go = box.addButton("Download and check", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is not go:
+                return
+        s = self.settings
+        ffmpeg = ff.find_tool("ffmpeg", s.get("ffmpeg_path", ""))
+        if not ffmpeg:
+            QMessageBox.warning(self, "Audio sync check", "ffmpeg wasn't found (Settings → General).")
+            return
+        sig = self._sync_signals()
+        cancel = threading.Event()
+        job.sync_cancel = cancel
+        job.sync_busy = ("Checking", 0.0)
+        self._refresh_job(job, summary=False, preview=False)
+        a = job.analysis
+        path, duration, a_index = job.path, a.duration, a.source.a_index
+        self.log_job(job, "Audio sync: checking the lip sync…")
+
+        def work():
+            try:
+                if not lipsync.installed():
+                    lipsync.download(lambda m: sig.log.emit(job, m),
+                                     lambda p: sig.progress.emit(job, "Downloading", p), cancel)
+                res = lipsync.measure(ffmpeg, path, duration, a_index, lambda m: sig.log.emit(job, m),
+                                      lambda p: sig.progress.emit(job, "Checking", p), cancel)
+                sig.done.emit(job, res, "")
+            except lipsync.Cancelled:
+                sig.done.emit(job, None, "")
+            except Exception as e:
+                sig.done.emit(job, None, str(e) or e.__class__.__name__)
+        threading.Thread(target=work, daemon=True, name="lipsync").start()
+
+    def _sync_progress(self, job: Job, what: str, p: float):
+        if getattr(job, "sync_busy", None) is None:
+            return
+        old = job.sync_busy
+        job.sync_busy = (what, p)
+        if old[0] != what or int(old[1] * 100) != int(p * 100):
+            entry = self._items.get(id(job))
+            if entry:
+                entry[1]._refresh_sync()
+
+    def _sync_done(self, job: Job, res, error: str):
+        job.sync_busy = None
+        job.sync_cancel = None
+        self._refresh_job(job, summary=False, preview=False)
+        if job not in self.jobs:
+            return
+        title = "Audio sync check"
+        if error:
+            self.log_job(job, f"Audio sync: the check failed: {error}")
+            QMessageBox.warning(self, title, f"The lip-sync check failed:\n{error}")
+            return
+        if res is None:
+            self.log_job(job, "Audio sync: check stopped")
+            return
+        name = job.search_title or Path(job.path).stem
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        if res.scenes:
+            box.setDetailedText("\n".join(
+                f"{int(t) // 3600}:{int(t) // 60 % 60:02d}:{int(t) % 60:02d}  sound "
+                f"{abs(f * 40):.0f} ms {'early' if f > 0 else 'late'}  (confidence {c:.1f})"
+                for t, f, c in res.scenes))
+        if not res.found:
+            self.log_job(job, f"Audio sync: no clear answer ({res.reason}); nothing changed")
+            box.setIcon(QMessageBox.Icon.Information)
+            box.setText(f"<b>Couldn't tell reliably whether {escape(name)} is in sync.</b>")
+            box.setInformativeText(
+                f"Reason: {escape(res.reason)}. Nothing was changed.<br><br>This happens with films that were "
+                "dubbed in the studio, or that have few close-ups of people talking toward the camera.")
+            box.exec()
+            return
+        d = res.delay_ms
+        n = f"{res.agreeing} of {len(res.scenes)} scenes agree"
+        if abs(d) < 30:
+            self.log_job(job, f"Audio sync: in sync (within {abs(d):.0f} ms; {n})")
+            box.setIcon(QMessageBox.Icon.Information)
+            box.setText(f"<b>The sound is in sync</b> ({n}).")
+            extra = ""
+            if getattr(job, "audio_delay_ms", 0):
+                extra = (f"<br><br>A shift of {job.audio_delay_ms:+.0f} ms is still set; right-click the "
+                         "sync pill to remove it.")
+            box.setInformativeText(f"It's within {abs(d):.0f} ms, which nobody can see. Nothing to change.{extra}")
+            box.exec()
+            return
+        early = d > 0
+        self.log_job(job, f"Audio sync: sound {abs(d):.0f} ms {'early' if early else 'late'} ({n})")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText(f"<b>The sound looks {abs(d):.0f} ms {'early' if early else 'late'}</b> ({n}).")
+        box.setInformativeText(
+            f"{'Delay' if early else 'Move'} the sound {abs(d):.0f} ms {'' if early else 'earlier '}"
+            "when this movie is encoded? The source file isn't touched; right-click the sync pill to undo.")
+        apply = box.addButton(f"Shift sound {d:+.0f} ms", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Leave it", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is apply and job.state not in (RUNNING, DONE):
+            job.audio_delay_ms = float(d)
+            self.log_job(job, f"Audio sync: the sound will be shifted {d:+.0f} ms in the encode")
+            self._refresh_job(job, summary=False, preview=False)
+
+    def _sync_reset(self, job: Job):
+        """Right-click on the sync pill: back to the file's own timing."""
+        if job not in self.jobs or job.state in (RUNNING, DONE) or not getattr(job, "audio_delay_ms", 0):
+            return
+        job.audio_delay_ms = 0.0
+        self.log_job(job, "Audio sync: back to the file's own timing")
+        self._refresh_job(job, summary=False, preview=False)
 
     def _set_job_channels(self, job: Job, ch: int):
         """The channels pill on a queue card: the movie's audio layout (like the preview's Channels
@@ -3376,6 +3550,12 @@ class MainWindow(QMainWindow):
 
 _CRASH_LOG = None                 # kept open for faulthandler (see main)
 _SCALE_FROM_SETTINGS = False      # main() set QT_SCALE_FACTOR itself (a restart mustn't inherit it)
+
+
+class _SyncSignals(QObject):
+    progress = Signal(object, str, float)   # job, "Downloading" / "Checking", 0..1
+    done = Signal(object, object, str)      # job, lipsync.SyncResult | None (stopped), error
+    log = Signal(object, str)
 
 
 class _UpdateSignals(QObject):

@@ -857,6 +857,48 @@ class Pill(QLabel):
         super().mouseReleaseEvent(e)
 
 
+class SyncPill(Pill):
+    """The audio-sync pill: two half arrows (⇌), one over the other, then an optional text
+    ("+120 ms", "Checking 40%"). Thick outline once a shift is applied (``set_edited``)."""
+
+    ICON_W = 13
+
+    def __init__(self, kind: str = "audio"):
+        super().__init__("", kind, small=True, clickable=True)
+        self._fg = QColor(PILLS.get(kind, PILLS["neutral"])[0])
+        self._set_padding("")
+
+    def _set_padding(self, text: str):
+        import re as _re
+        left = 7 + self.ICON_W + (5 if text else 0)
+        right = 7 if text else 7
+        self.setStyleSheet(_re.sub(r"padding: 0 \d+px 0 \d+px", f"padding: 0 {right}px 0 {left}px",
+                                   self.styleSheet(), count=1))
+
+    def setText(self, text: str):
+        if text != self.text():
+            self._set_padding(text)
+        super().setText(text)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c = QColor(self._fg)
+        if not self.isEnabled():
+            c.setAlphaF(0.45)
+        p.setPen(QPen(c, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        x0 = self._bw + 7
+        x1 = x0 + self.ICON_W - 1
+        cy = self.height() / 2
+        top, bot = cy - 2.2, cy + 2.2
+        p.drawLine(QPointF(x0, top), QPointF(x1, top))                 # ⇀ pointing right, barb up
+        p.drawLine(QPointF(x1, top), QPointF(x1 - 3.6, top - 3.0))
+        p.drawLine(QPointF(x1, bot), QPointF(x0, bot))                 # ↽ pointing left, barb down
+        p.drawLine(QPointF(x0, bot), QPointF(x0 + 3.6, bot + 3.0))
+        p.end()
+
+
 class FlowLayout(QLayout):
     """Lays out widgets left to right, wrapping onto new lines (for pills)."""
 

@@ -62,6 +62,9 @@ class Source:
     a_channels: int = 0
     a_kbps: float = 0
     a_lang: str = ""
+    # when the first decoded video frame / audio sample plays (s): the encode keeps exactly this gap
+    v_first: Optional[float] = None
+    a_first: Optional[float] = None
     notes: list[str] = field(default_factory=list)
 
 
@@ -203,7 +206,56 @@ def analyze(ffprobe: str, path: str, info: dict, duration: float, preferred_lang
         src.a_channels = int(a.get("channels") or 2)
         src.a_lang = {k.lower(): v for k, v in a.get("tags", {}).items()}.get("language", "")
         src.a_kbps = audio_kbps[a["index"]]
+    if src.v_index is not None and src.a_index is not None:
+        src.v_first = first_frame_time(ffprobe, path, src.v_index)
+        src.a_first = first_frame_time(ffprobe, path, src.a_index)
+        gap = audio_start_gap(src)
+        if gap is not None and abs(gap) >= 0.005:
+            src.notes.append(f"the sound starts {abs(gap) * 1000:.0f} ms {'after' if gap > 0 else 'before'} "
+                             "the picture (kept as is in the encode)")
     return src
+
+
+MAX_START_GAP = 10.0          # a bigger gap between the first picture and the first sound is not trusted
+
+
+def first_frame_time(ffprobe: str, path: str, index: int) -> Optional[float]:
+    """When the first decoded frame of stream ``index`` plays, in seconds (None if unknown)."""
+    try:
+        r = subprocess.run([ffprobe, "-v", "error", "-select_streams", str(index), "-read_intervals", "%+#4",
+                            "-show_entries", "frame=best_effort_timestamp_time,pts_time", "-of", "csv=p=0",
+                            path], capture_output=True, text=True, creationflags=_NO_WINDOW, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    times = []
+    for line in r.stdout.splitlines():
+        for v in line.split(","):
+            try:
+                times.append(float(v))
+                break
+            except ValueError:
+                continue
+    return min(times) if times else None
+
+
+def audio_start_gap(src: Source) -> Optional[float]:
+    """Seconds from the first picture to the first sound (negative: the sound starts first), when known."""
+    if src.v_first is None or src.a_first is None:
+        return None
+    gap = src.a_first - src.v_first
+    return gap if abs(gap) <= MAX_START_GAP else None
+
+
+def sync_filters(src: Source, delay_ms: float = 0.0) -> tuple[list[str], list[str]]:
+    """(video filters, audio filters) that start both at 0 with the source's own gap between them baked
+    in (so no player has to honour an edit list), plus ``delay_ms`` more delay on the sound."""
+    shift = (audio_start_gap(src) or 0.0) + delay_ms / 1000.0
+    af = ["asetpts=PTS-STARTPTS"]
+    if shift >= 0.0005:
+        af.append(f"adelay={shift * 1000:.1f}:all=1")
+    elif shift <= -0.0005:
+        af += [f"atrim=start={-shift:.4f}", "asetpts=PTS-STARTPTS"]
+    return ["setpts=PTS-STARTPTS"], af
 
 
 def _lang_variants(lang: str) -> set[str]:
@@ -335,17 +387,18 @@ def encode_speed(settings: dict) -> str:
 
 
 def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, plan: Plan,
-                   passlog: str, slow: bool = True) -> list[tuple[list[str], float, str]]:
-    """Return [(argv, progress_weight, label)]."""
+                   passlog: str, slow: bool = True, audio_delay_ms: float = 0.0) -> list[tuple[list[str], float, str]]:
+    """Return [(argv, progress_weight, label)]. ``audio_delay_ms`` delays the sound (negative: earlier)."""
     maps = ["-map", f"0:{src.v_index}"]
     if src.a_index is not None:
         maps += ["-map", f"0:{src.a_index}"]
     common_out = ["-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]
 
     br = int(v.get("video_bitrate_kbps", 3200))
+    vsync, async_ = sync_filters(src, audio_delay_ms) if src.a_index is not None else ([], [])
     vargs = []
-    if plan.filters:
-        vargs += ["-vf", ",".join(plan.filters)]
+    if vsync or plan.filters:
+        vargs += ["-vf", ",".join(vsync + plan.filters)]
     vargs += ["-fps_mode", "cfr", "-r", str(src.fps)]
     if v.get("encoder", "libx264") == "h264_nvenc":
         vargs += ["-c:v", "h264_nvenc", "-preset", NVENC_PRESET if slow else NVENC_PRESET_FAST, "-tune", "hq", "-rc", "vbr",
@@ -365,8 +418,8 @@ def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, p
         aargs = ["-an"]
     else:
         aargs = []
-        if plan.audio_filters:
-            aargs += ["-af", ",".join(plan.audio_filters)]
+        if async_ or plan.audio_filters:
+            aargs += ["-af", ",".join(async_ + plan.audio_filters)]
         aargs += ["-c:a", "aac", "-b:a", f"{int(plan.audio_kbps)}k", "-ac", str(plan.audio_channels_out)]
 
     tail = ["-movflags", "+faststart", "-f", "mp4", dst]    # = HandBrake's "Web Optimized"
