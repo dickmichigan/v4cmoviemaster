@@ -124,7 +124,7 @@ def set_palette(pal: dict | None = None) -> dict:
     # something: selected (accent), finished (green), failed (red). Same brightness as the cards.
     g["LIST_CARD"], g["LIST_CARD_HI"] = grey(p["card"]), grey(p["card_hi"])
     # a selected (neutral) card: a lighter grey with a light grey outline, no theme colour
-    g["LIST_CARD_SEL"] = grey(mix(p["card_hi"], p["text"], 0.07))
+    g["LIST_CARD_SEL"] = grey(mix(p["card_hi"], p["text"], 0.035))
     g["LIST_BORDER_SEL"] = grey(mix(p["card_border_hi"], p["text"], 0.45))
     g["LIST_BORDER"], g["LIST_BORDER_HI"] = grey(p["card_border"]), grey(p["card_border_hi"])
     PILLS["accent"] = (mix(p["accent_hi"], p["text"], 0.15), _rgb(p["accent"]))
@@ -1161,9 +1161,20 @@ class EditableTitle(ElideLabel):
         self._box = None               # the hover box (a sibling under the label), made on first hover
         super().__init__(text, name)
 
-    def _box_rect(self) -> QRect:
+    MIN_CHARS = 32                     # the box / editor are at least this many characters wide
+
+    def _box_rect(self, text: str | None = None) -> QRect:
+        """The hover box / editor: from just left of the title, out to the right past the pencil (or the
+        text being typed), at least MIN_CHARS wide and never past the end of the title's row."""
         px, py = self.PAD
-        return self.geometry().adjusted(-px, -py, px, py)
+        fm = self.fontMetrics()
+        if text is None:
+            want = fm.horizontalAdvance(QLabel.text(self)) + max(7, self._pen_size() // 2) + self._pen_size() + 6
+        else:
+            want = fm.horizontalAdvance(text) + 2 * px + 12     # the editor's padding and the caret
+        want = max(want, fm.averageCharWidth() * self.MIN_CHARS)
+        g = self.geometry()
+        return QRect(g.left() - px, g.top() - py, min(want, g.width()) + 2 * px, g.height() + 2 * py)
 
     def _fade_box(self, show: bool):
         if self._box is None:
@@ -1313,9 +1324,12 @@ class EditableTitle(ElideLabel):
         ed.setObjectName("TitleEdit")
         ed.setFont(self.font())
         ed.setText(self.edit_text or self.text())
-        ed.setGeometry(self._box_rect())
+        start = self._box_rect()               # where the hover box was: the editor never gets narrower
+        fit = lambda t: (lambda g: g if g.width() >= start.width() else start)(self._box_rect(t))
         ed.selectAll()
         ed.installEventFilter(self)
+        ed.textChanged.connect(lambda t: ed.setGeometry(fit(t)))   # grows as you type
+        ed.setGeometry(fit(ed.text()))
         ed.returnPressed.connect(lambda: self._finish(True))
         ed.editingFinished.connect(lambda: self._finish(True))
         self._ed = ed
@@ -1715,7 +1729,7 @@ def copy_icon(color: str = MUTED, scale: int = 2):
 
 def menu_icon(color: str = MUTED, scale: int = 2, expanded: bool | None = None):
     """Three rounded bars (a "hamburger"): show / hide a side panel. With ``expanded`` set, a small
-    separate chevron sits to the left of the bars, as tall as them: pointing right while the panel is open
+    separate chevron sits to the upper left of the bars (within their height): pointing right while the panel is open
     (click to tuck it away to the right), left while it's hidden."""
     from PySide6.QtGui import QIcon, QPixmap
     w = 30 if expanded is not None else 20
@@ -1729,11 +1743,11 @@ def menu_icon(color: str = MUTED, scale: int = 2, expanded: bool | None = None):
     for y in (5, 10, 15):
         p.drawLine(QPointF(x0 + 0.5, y), QPointF(x0 + 13.5, y))
     if expanded is not None:              # the chevron: its own little mark, well apart from the bars
-        p.setPen(QPen(QColor(color), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.setPen(QPen(QColor(color), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         if expanded:
-            pts = [QPointF(3.0, 5.0), QPointF(7.0, 10.0), QPointF(3.0, 15.0)]    # >
+            pts = [QPointF(7.2, 4.8), QPointF(9.8, 7.4), QPointF(7.2, 10.0)]    # >
         else:
-            pts = [QPointF(7.0, 5.0), QPointF(3.0, 10.0), QPointF(7.0, 15.0)]    # <
+            pts = [QPointF(9.8, 4.8), QPointF(7.2, 7.4), QPointF(9.8, 10.0)]    # <
         p.drawPolyline(QPolygonF(pts))
     p.end()
     return QIcon(px)

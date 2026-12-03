@@ -136,8 +136,14 @@ class _Row(CardRow):
         self.set_done(kind == "copy")          # "Uploaded" / "Live": finished, so the card turns green
         self.set_failed(kind == "error")       # "Upload failed" / "Files missing": red
         self.set_running(kind == "running")    # uploading: the in-progress colour
+        cur = getattr(self, "_state_pill", None)
+        if cur is not None and getattr(self, "_state_key", None) == (kind, tip):
+            if cur.text() != text:             # same pill, new text (upload progress): no rebuild, no flicker
+                cur.setText(text)
+            return
         _clear(self.state)
-        self.state.addWidget(Pill(text, kind, tip, small=True))
+        self._state_pill, self._state_key = Pill(text, kind, tip, small=True), (kind, tip)
+        self.state.addWidget(self._state_pill)
 
     def set_pills(self, pills):
         _clear(self.pills)
@@ -621,6 +627,7 @@ class LibraryPage(QWidget):
         self._unseen: set[str] = set()              # packages uploaded while another tab was shown
         self._speed_hist: dict[str, list] = {}      # upload speed: recent (time, progress) per package
         self._last_speed: dict[str, float] = {}
+        self._speed_shown: dict[str, tuple] = {}     # the speed text on a card and when it last changed
         self._speed_total: dict[str, int] = {}
         self._cancel = threading.Event()
         self._listing = False
@@ -1278,18 +1285,36 @@ class LibraryPage(QWidget):
 
     SPEED_WINDOW = 4.0               # seconds the upload speed is averaged over
 
-    def _speed_text(self, bps: float | None) -> str:
+    SPEED_HOLD = 2.5                 # seconds a shown speed stays before it may change
+
+    def _speed_text(self, bps: float | None, name: str = "") -> str:
+        """The speed, rounded coarsely (whole numbers from 10 up, halves below, tenths under 1) and
+        changed at most every SPEED_HOLD seconds, so it reads steadily instead of flicking 3.1/3.2."""
+        import time
         if bps is None or bps <= 0:
             return ""
-        if self._settings().get("speed_in_megabytes", False):
-            return f"{bps / 1e6:.1f} MB/s"
-        return f"{bps * 8 / 1e6:.1f} Mbps"
+        mb = self._settings().get("speed_in_megabytes", False)
+        v = bps / 1e6 if mb else bps * 8 / 1e6
+        if v >= 10:
+            shown = f"{round(v):.0f}"
+        elif v >= 1:
+            shown = f"{round(v * 2) / 2:.1f}".replace(".0", "")
+        else:
+            shown = f"{v:.1f}"
+        text = f"{shown} {'MB/s' if mb else 'Mbps'}"
+        now = time.monotonic()
+        held = self._speed_shown.get(name)
+        if held and held[0] != text and now - held[1] < self.SPEED_HOLD:
+            return held[0]
+        if not held or held[0] != text:
+            self._speed_shown[name] = (text, now)
+        return text
 
     def _on_progress(self, name: str, p: float):
         entry = self._rows.get(name)
         if entry:
             row = entry[1]
-            speed = self._speed_text(self._speed(name, p))
+            speed = self._speed_text(self._speed(name, p), name)
             row.upload_progress = p
             r = self._run
             if r["total"]:
