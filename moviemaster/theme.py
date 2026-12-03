@@ -1110,7 +1110,8 @@ def sub_panel_qss() -> str:
     ar, ag, ab = ACCENT_RGB
     fr, fg, fb = _rgb(FAILED)
     return f"""
-QFrame#CardSubs {{ background: transparent; border: none; border-top: 1px solid {BORDER}; }}
+QFrame#CardSubs {{ background: transparent; border: none; }}
+QFrame#SubRule {{ background: rgba(255, 255, 255, 0.05); border: none; }}
 QPushButton#SubBtn, QPushButton#SubRemove {{ background: {BUTTON}; border: 1px solid {BUTTON_BORDER};
     border-radius: {RADIUS}px; color: {TEXT}; }}
 QPushButton#SubBtn:hover, QPushButton#SubRemove:hover {{ background: {BUTTON_HOVER}; border-color: {BUTTON_BORDER_HOVER}; }}

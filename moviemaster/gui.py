@@ -197,7 +197,7 @@ class JobItem(CardRow):
         self.subs_box.setObjectName("CardSubs")
         self.subs_box.setStyleSheet(theme.sub_panel_qss())
         self.subs_lay = QVBoxLayout(self.subs_box)
-        self.subs_lay.setContentsMargins(0, 8, 0, 0)
+        self.subs_lay.setContentsMargins(0, 0, 0, 0)
         self.subs_lay.setSpacing(4)
         self.subs_box.hide()
         lay.addWidget(self.subs_box)
@@ -2239,6 +2239,14 @@ class MainWindow(QMainWindow):
         subs = an.resolve_sub_streams(job.analysis, job.sub_streams if job.sub_streams is not None
                                       else an.default_sub_streams(job.analysis))
         main = order_subtitles(subs, self.settings.get("preferred_audio_language") or "eng")[0] if subs else None
+        # a faint 2 px rule with the same room above it (from the volume / channels pills) as below it
+        # (to the heading)
+        w.subs_lay.addSpacing(8)
+        rule = QFrame()
+        rule.setObjectName("SubRule")
+        rule.setFixedHeight(2)
+        w.subs_lay.addWidget(rule)
+        w.subs_lay.addSpacing(10)
         head = QHBoxLayout()
         head.addWidget(_label("SUBTITLE TRACKS", "Section"))
         head.addStretch(1)
@@ -2316,6 +2324,7 @@ class MainWindow(QMainWindow):
         am.addAction("From a subtitle file…", lambda: self._sub_add_file(job))
         am.addAction("Download from OpenSubtitles…", lambda: self._sub_add_download(job))
         add.setMenu(am)
+        w.subs_lay.addSpacing(8)                              # a little room under the last track
         bottom = QHBoxLayout()
         bottom.addWidget(add)
         bottom.addStretch(1)
