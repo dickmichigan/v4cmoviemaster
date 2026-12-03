@@ -135,6 +135,7 @@ class JobItem(CardRow):
     title_renamed = Signal(object, str)    # job, new title (double-click the title to rename)
     volume_changed = Signal(object, float) # job, volume boost in dB (the card's volume pill)
     channels_changed = Signal(object, int) # job, audio channels (0 = the most the source has, up to 5.1)
+    meta_clicked = Signal(object)          # job: the metadata pill (search OMDb with the card's title)
     VOLUME_STEPS = (-6.0, -3.0, 0.0, 3.0, 6.0, 9.0, 12.0)
     queue_busy = False                     # set by the window: no single encode while a queue runs
 
@@ -328,9 +329,10 @@ class JobItem(CardRow):
                                   "Click to edit the subtitle tracks")
                     sp.clicked.connect(lambda j=self.job, tg=target: self.stream_clicked.emit(j, *tg))
                     self.pills_lay.addWidget(sp)
-                elif t == "no metadata":
-                    self.pills_lay.addWidget(Pill(t, k, small=True, tooltip=getattr(self.job, "meta_note", "")
-                                                  or "No metadata found: the title comes from the file name"))
+                elif k == "meta":                      # metadata: missing / searching / found (see MetaPill)
+                    mp = theme.MetaPill(t, getattr(self.job, "meta_note", "") or "")
+                    mp.clicked.connect(lambda j=self.job: self.meta_clicked.emit(j))
+                    self.pills_lay.addWidget(mp)
                 else:
                     self.pills_lay.addWidget(Pill(t, k, small=True))
             self.pills_lay.addStretch(1)
@@ -1800,7 +1802,7 @@ class MainWindow(QMainWindow):
                 self.list.setRowHidden(row, False)
 
     def _summary_for(self, job: Job):
-        extra = [("warn", "no metadata")] if self._meta_missing(job) else []
+        extra = self._meta_pill(job)
         if job.analysis is None:
             return extra
         try:
@@ -1857,6 +1859,7 @@ class MainWindow(QMainWindow):
             w.title_renamed.connect(self._rename_job)
             w.volume_changed.connect(self._set_job_volume)
             w.channels_changed.connect(self._set_job_channels)
+            w.meta_clicked.connect(self._card_meta_lookup)
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, id(job))
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
@@ -1932,7 +1935,62 @@ class MainWindow(QMainWindow):
         self.preview.lookup_spin.stop()
         if job.analysis is not None:
             self._note_meta(job, job.analysis.meta, job.analysis.meta_error)
+        if getattr(job, "meta_ui", None) == "searching":     # asked from the card's metadata pill
+            found = not self._meta_missing(job)
+            job.meta_ui = "flash" if found else None
+            self.log_job(job, "Metadata found: " + self._meta_title(job) if found else
+                         f"No OMDb match for \"{job.search_title}\"")
+            if found:                                       # "Metadata Found!" for a second, then faint
+                QTimer.singleShot(1800, lambda: self._meta_flash_over(job))
+            else:
+                QTimer.singleShot(0, lambda: self._pulse_meta_pill(job))
         self._refresh_job(job)
+
+    # ------------------------------------------------------------------ the metadata pill on a card
+    @staticmethod
+    def _meta_title(job: Job) -> str:
+        m = (job.analysis.meta if job.analysis else None) or {}
+        return f"{m.get('title', '')} ({m['year']})" if m.get("year") else str(m.get("title", ""))
+
+    def _meta_pill(self, job: Job) -> list:
+        state = getattr(job, "meta_ui", None)
+        if state in ("searching", "flash"):
+            return [("meta", state)]
+        if self._meta_missing(job):
+            return [("meta", "missing")]
+        a = job.analysis
+        if (a is not None and a.meta and a.meta.get("source") != "filename") or getattr(job, "meta_found", None):
+            return [("meta", "found")]
+        return []
+
+    def _card_meta_lookup(self, job: Job):
+        """The metadata pill: search OMDb for the title on the card (as renamed in its title editor)."""
+        if job not in self.jobs or getattr(job, "meta_ui", None) == "searching":
+            return
+        if not self.settings.get("omdb_api_key", "").strip():
+            self.remind_credentials("OMDb")
+            return
+        if job.analysis is None or job.state in (RUNNING, DONE):
+            return
+        title = (job.title_override or job.search_title or "").strip()
+        if not title:
+            return
+        job.meta_ui = "searching"
+        self.log_job(job, f"Searching OMDb for \"{title}\"" + (f" ({job.search_year})" if job.search_year else ""))
+        self._refresh_job(job, preview=False)
+        self._lookup(job, title, job.search_year)
+
+    def _meta_flash_over(self, job: Job):
+        if getattr(job, "meta_ui", None) == "flash":
+            job.meta_ui = None
+            if job in self.jobs:
+                self._refresh_job(job, preview=False)
+
+    def _pulse_meta_pill(self, job: Job):
+        entry = self._items.get(id(job))
+        if entry:
+            for mp in entry[1].findChildren(theme.MetaPill):
+                mp.pulse()
 
     def _set_job_volume(self, job: Job, db: float):
         """The volume pill on a queue card: the movie's default volume boost (like the preview's
@@ -1993,8 +2051,11 @@ class MainWindow(QMainWindow):
         elif not self.settings.get("omdb_api_key", "").strip():
             job.meta_note = "No metadata: no OMDb API key is set (Settings → OMDb), so the title comes from the file name."
         else:
-            job.meta_note = (f"No metadata found: {str(error or 'no match').rstrip('.')}. "
-                             "Fix the title or year in the preview and press Look up.")
+            why = str(error or "no match").rstrip(".").removeprefix("OMDb: ")
+            job.meta_note = (f"No OMDb match: {why}. Rename the movie (click its "
+                             "title) if it's wrong, then click here to search again.")
+        if found:
+            job.meta_note = "Metadata from OMDb. Click to search again (with the title on the card)."
 
     @staticmethod
     def _meta_missing(job: Job) -> bool:

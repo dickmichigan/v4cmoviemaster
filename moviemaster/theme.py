@@ -790,6 +790,103 @@ class FlowLayout(QLayout):
         return y + line_h - rect.y() + m.bottom()
 
 
+
+class MetaPill(Pill):
+    """The metadata pill on a queue card, with a small icon after the text:
+
+    * "missing":  "No Metadata Match" (orange) with a refresh arrow; click to search OMDb again
+    * "searching": "Searching…" while it looks
+    * "flash":    "Metadata Found!" (bright green) with a checkmark for a second, then it fades to
+    * "found":    "Metadata" (a fainter green) with a refresh arrow; click to check again
+    ``faded`` (0..1) goes from the bright to the faint look."""
+    TEXT = {"missing": "No Metadata Match", "searching": "Searching…", "flash": "Metadata Found!",
+            "found": "Metadata"}
+    ICON = {"missing": "refresh", "searching": None, "flash": "check", "found": "refresh"}
+    finished = Signal()                     # the found flash has faded
+
+    def __init__(self, state: str, tooltip: str = ""):
+        kind = "warn" if state == "missing" else "neutral" if state == "searching" else "copy"
+        super().__init__(self.TEXT[state], kind, tooltip, small=True, clickable=state != "searching")
+        self.setToolTip(tooltip)
+        self.state = state
+        self._icon = self.ICON[state]
+        self._fade = 1.0 if state == "found" else 0.0
+        n = self._icon_size()
+        if self._icon:                       # room for the icon after the text
+            self.setStyleSheet(self.styleSheet().replace("padding: 0 7px 0 7px", f"padding: 0 {7 + n + 4}px 0 7px", 1))
+        self._apply_fade()
+        if state == "flash":
+            QTimer.singleShot(1000, self._start_fade)
+
+    def _icon_size(self) -> int:
+        return max(8, round(self.fontMetrics().height() * 0.72))
+
+    def _start_fade(self):
+        try:
+            self.setText(self.TEXT["found"])
+        except RuntimeError:
+            return                           # the card rebuilt its pills meanwhile
+        self._icon = "refresh"
+        a = QVariantAnimation(self)
+        a.setStartValue(0.0)
+        a.setEndValue(1.0)
+        a.setDuration(700)
+        a.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        a.valueChanged.connect(lambda v: (setattr(self, "_fade", float(v)), self._apply_fade()))
+        a.finished.connect(self.finished.emit)
+        a.start()
+        self._anim = a
+
+    def _apply_fade(self):
+        """Bright green -> a fainter green: the fill, outline and text all ease towards the card."""
+        if self.state not in ("flash", "found"):
+            self._fg = QColor(PILLS["warn" if self.state == "missing" else "neutral"][0])
+            return
+        f = self._fade
+        r, g, b = PILLS["copy"][1]
+        cr, cg, cb = _rgb(CARD)
+        k = 0.45 * f                                     # how far towards the card colour
+        self._rgb = (round(r + (cr - r) * k), round(g + (cg - g) * k), round(b + (cb - b) * k))
+        fg = QColor(PILLS["copy"][0])
+        card = QColor(CARD)
+        fg = QColor(round(fg.red() + (card.red() - fg.red()) * 0.4 * f),
+                    round(fg.green() + (card.green() - fg.green()) * 0.4 * f),
+                    round(fg.blue() + (card.blue() - fg.blue()) * 0.4 * f))
+        self._fg = fg
+        import re as _re
+        self.setStyleSheet(_re.sub(r"color: [^;]+;", f"color: {fg.name()};", self.styleSheet(), count=1))
+        self.update()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if not self._icon:
+            return
+        n = self._icon_size()
+        x = self.width() - self._bw - 7 - n
+        y = (self.height() - n) / 2
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(self._fg, max(1.4, n / 7))
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        r = QRectF(x, y, n, n).adjusted(1, 1, -1, -1)
+        if self._icon == "check":
+            p.drawPolyline(QPolygonF([QPointF(r.left() + r.width() * 0.08, r.top() + r.height() * 0.55),
+                                      QPointF(r.left() + r.width() * 0.40, r.bottom() - r.height() * 0.10),
+                                      QPointF(r.right() - r.width() * 0.04, r.top() + r.height() * 0.14)]))
+        else:                                            # refresh: an open circle with an arrowhead
+            p.drawArc(r, 60 * 16, 290 * 16)
+            import math
+            cx, cy, rad = r.center().x(), r.center().y(), r.width() / 2
+            ang = math.radians(60)                       # where the arc starts (Qt: counter-clockwise)
+            tip = QPointF(cx + rad * math.cos(ang), cy - rad * math.sin(ang))
+            a = r.width() * 0.36
+            p.drawPolyline(QPolygonF([QPointF(tip.x() - a, tip.y() - a * 0.15), tip,
+                                      QPointF(tip.x() - a * 0.15, tip.y() + a * 0.95)]))
+        p.end()
+
+
 class PillRow(QWidget):
     """A wrapping row of pills that keeps its own height in sync with its width.
 

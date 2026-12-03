@@ -651,9 +651,11 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
         summary.append((SUB, f"{len(sps)} sub{'s' if len(sps) > 1 else ''}"))
     else:
         summary.append((ERROR, "no subs"))      # no subtitle track chosen (none found, removed, or a no-subtitle preset)
-    n_warn = sum(1 for k, _ in warnings if k in (WARN, ERROR))
+    # (a metadata miss has its own pill on the card: not counted here; the preview still lists it)
+    counted = [(k, t) for k, t in warnings if k in (WARN, ERROR) and not str(t).startswith("Metadata:")]
+    n_warn = len(counted)
     if n_warn:
-        summary.append((ERROR if any(k == ERROR for k, _ in warnings) else WARN,
+        summary.append((ERROR if any(k == ERROR for k, _ in counted) else WARN,
                         f"{n_warn} warning{'s' if n_warn > 1 else ''}"))
     return Preview(src_pills, vps, audio, sps, unused, warnings, summary)
 
