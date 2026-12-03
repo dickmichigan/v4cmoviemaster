@@ -2,6 +2,20 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.2.1 (Punished Robert · 2026-12-03)
+
+- **Much faster uploads** to Bunny.net: uploads now run several times faster, close to uploading
+  through the Bunny dashboard.
+- **Subtitles from OpenSubtitles are synced to the movie's audio**: a download that's a second or two
+  early or late, or drifts (made for a 25 fps release), is lined up with the dialogue automatically
+  (Settings → OpenSubtitles → Sync, on by default).
+- **Better OpenSubtitles matches**: subtitles made for the same frame rate, the same cut (not an
+  Extended or Director's Cut) and a similar release (Blu-ray, WEB, DVD, release group) come first. If
+  a download looks made for another cut, the next best match is tried.
+- **"No JSON!" on server cards**: a server folder with videos (and subtitles) but no manifest can get
+  one with a click. Handy after copying movies between storage zones or uploading them by hand.
+- UI adjustments.
+
 ## 1.2.0 (Punished Robert · 2026-12-03)
 
 - **Pause and resume** the encode and upload queues. While paused, the button turns process yellow
