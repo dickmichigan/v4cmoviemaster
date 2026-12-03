@@ -2,10 +2,6 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
-## 1.2.1 (Punished Robert · 2026-12-03)
-
-- The Encode tab's preview now always starts hidden; the button next to the queue shows it.
-
 ## 1.2.0 (Punished Robert · 2026-12-03)
 
 - **Pause and resume** the encode and upload queues. While paused, the button turns process yellow
@@ -33,7 +29,7 @@ Newest first. The Updates tab in Settings shows this list.
 - Presets keep their own subtitle and one-stream setup, and every launch starts on the default
   preset.
 - Upload tab cards show a plug when the same movie is on the server.
-- The Encode tab's preview is narrower, can be resized, and can be hidden.
+- The Encode tab's preview is narrower, can be resized, and starts hidden (the button next to the queue shows it).
 - UI scale now works cleanly with Windows' display scale.
 - More stable: fixed several crashes (adding videos, dragging cards, the subtitle pill), and a
   crash log is kept for hard crashes (code locations only, never settings or keys).
