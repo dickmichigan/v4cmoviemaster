@@ -98,9 +98,8 @@ PILLS = {
 RADIUS = 4       # buttons, inputs, small surfaces
 RADIUS_CARD = 5  # cards and list rows
 READY_SOFT = 0.12      # how far the resting metadata / subs green eases towards the card
-CARD_SEL_SHADE = 0.07  # a selected card's gradient: this much darker at the top, lighter at the bottom
+CARD_HI_LUM = 1.10     # a hovered or selected card's fill: the resting fill with 10 % more luminance
 CARD_EDGE_SHADE = 0.22  # a selected card's outline: this much lighter at the top, darker at the bottom
-CARD_SEL_FAINT = 0.5   # how far a selected card's fill goes back towards the unselected card
 RADIUS_PANEL = 7  # the big panels
 
 
@@ -1409,6 +1408,21 @@ class GrabCursor(QObject):
         return False
 
 
+def lift_luminance(color: str, factor: float) -> str:
+    """``color`` with its relative luminance times ``factor`` (same hue: linear RGB scaled evenly)."""
+    c = QColor(color)
+
+    def lin(v):
+        v /= 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+    def srgb(v):
+        v = min(1.0, max(0.0, v))
+        return round(255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055))
+    r, g, b = (srgb(lin(x) * factor) for x in (c.red(), c.green(), c.blue()))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
 class CardRow(QWidget):
     """A list row that draws its own rounded card: normal, hover, selected, finished (green) and
     failed (red)."""
@@ -1458,34 +1472,25 @@ class CardRow(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self.failed or self.done or self.running:
-            base, hover, sel, line = FAILED_CARD if self.failed else DONE_CARD if self.done else RUNNING_CARD
-            bg = sel if self.selected else (hover if self._hover else base)
+            base, _hover, _sel, line = FAILED_CARD if self.failed else DONE_CARD if self.done else RUNNING_CARD
             edge = RED if self.failed else GREEN if self.done else RUNNING
             border, bw = (edge, 2) if self.selected else (line, 1)
         elif self.selected:                       # neutral, whatever the theme's accent
-            bg, border, bw = LIST_CARD_SEL, LIST_BORDER_SEL, 2
+            base, border, bw = LIST_CARD, LIST_BORDER_SEL, 2
         else:
-            bg, border, bw = (LIST_CARD_HI, LIST_BORDER_HI, 1) if self._hover else (LIST_CARD, LIST_BORDER, 1)
+            base = LIST_CARD
+            border, bw = (LIST_BORDER_HI, 1) if self._hover else (LIST_BORDER, 1)
+        # the fill: one solid colour; hovered or selected only 10 % more luminance than at rest
+        bg = lift_luminance(base, CARD_HI_LUM) if (self.selected or self._hover) else base
         rect = QRectF(self.rect()).adjusted(bw / 2, bw / 2, -bw / 2, -bw / 2)
-        if self.selected:                        # the outline: the fill's gradient upside down
+        if self.selected:                        # the outline: lighter at the top, darker below
             edge_grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
             edge_grad.setColorAt(0.0, QColor(mix(border, TEXT, CARD_EDGE_SHADE)))
             edge_grad.setColorAt(1.0, QColor(mix(border, "#000000", CARD_EDGE_SHADE)))
             p.setPen(QPen(edge_grad, bw))
         else:
             p.setPen(QPen(QColor(border), bw))
-        if self.selected:                        # selected: a gradient, darker on top, lighter below
-            if not (self.failed or self.done or self.running):
-                base = LIST_CARD
-            else:
-                base = (FAILED_CARD if self.failed else DONE_CARD if self.done else RUNNING_CARD)[0]
-            mid = mix(bg, base, CARD_SEL_FAINT)  # fainter: part way back to the unselected card
-            grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            grad.setColorAt(0.0, QColor(mix(mid, "#000000", CARD_SEL_SHADE)))
-            grad.setColorAt(1.0, QColor(mix(mid, TEXT, CARD_SEL_SHADE)))
-            p.setBrush(grad)
-        else:
-            p.setBrush(QColor(bg))
+        p.setBrush(QColor(bg))
         p.drawRoundedRect(rect, RADIUS_CARD, RADIUS_CARD)
         p.end()
 
