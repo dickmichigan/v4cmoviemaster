@@ -2,6 +2,19 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.2.2 (Punished Robert · 2026-12-03)
+
+- **Time left on cards**: encoding and uploading cards show about how long is left ("12m left"),
+  next to the progress. It's hidden while paused.
+- **Purge links when the cache can't be cleared**: deleting server files without a full-access API key
+  now lists the CDN links of every deleted file, with a button to copy them all, so you can purge
+  them yourself in the Bunny dashboard.
+- **Copy icon**: movies saved as a copy at the duplicate question ("Title Year (2)") get a small
+  icon next to their file name, on encode, upload and server cards.
+- **Encrypt Filename for encodes moved to Settings → General** (the Upload tab keeps its own
+  toggle).
+- UI adjustments.
+
 ## 1.2.1 (Punished Robert · 2026-12-03)
 
 - **Much faster uploads** to Bunny.net: uploads now run several times faster, close to uploading
