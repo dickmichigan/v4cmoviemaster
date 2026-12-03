@@ -2151,6 +2151,29 @@ def package_icon(color: str = TEXT, scale: int = 2):
     return QIcon(px)
 
 
+def gear_icon(color: str = TEXT, scale: int = 2):
+    """A gear: a ring with eight teeth and a hole in the middle (Settings)."""
+    import math
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(22 * scale, 22 * scale)
+    px.fill(Qt.GlobalColor.transparent)
+    px.setDevicePixelRatio(scale)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    c = QPointF(11, 11)
+    p.setPen(QPen(QColor(color), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+    for i in range(8):
+        a = i * math.pi / 4
+        p.drawLine(QPointF(11 + 5.6 * math.cos(a), 11 + 5.6 * math.sin(a)),
+                   QPointF(11 + 8.6 * math.cos(a), 11 + 8.6 * math.sin(a)))
+    p.setPen(QPen(QColor(color), 2.0))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(c, 5.6, 5.6)
+    p.drawEllipse(c, 2.1, 2.1)
+    p.end()
+    return QIcon(px)
+
+
 class StatusDot(QWidget):
     """The app's overall status, top right: a glowing dot. green = everything is set up, yellow =
     something optional is missing (an account or a package), red = Bunny.net can't connect (it pulses
@@ -2220,10 +2243,12 @@ class StatusDot(QWidget):
 class SpeechBubble(QWidget):
     """A small horizontal bubble pointing right (at the status dot): a message and a square action
     button with an icon. It fades in gently; ``show_at(anchor_widget, ...)`` places it to the anchor's
-    left, its top level with ``top_widget``'s (the top bar), with a soft shadow below it. ``action``
+    left, its top just below ``top_widget``'s (the top bar), with a soft shadow below it. A Settings
+    button (``action("settings")``) sits right of the action button. ``action``
     fires when the button is pressed."""
     action = Signal(str)
     SHADOW = 9                      # room under the bubble for its drop shadow
+    DROP = 3                        # px below the top bar's top edge
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -2231,25 +2256,38 @@ class SpeechBubble(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._kind = ""
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(14, 10, 22, 10 + self.SHADOW)   # right: the arrow; bottom: the shadow
-        lay.setSpacing(12)
+        lay.setContentsMargins(12, 7, 20, 7 + self.SHADOW)     # right: the arrow; bottom: the shadow
+        lay.setSpacing(8)
         self.text = QLabel()
         self.text.setWordWrap(True)
         self.text.setTextFormat(Qt.TextFormat.RichText)
-        self.text.setFixedWidth(300)
+        self.text.setFixedWidth(250)
         self.text.setStyleSheet(f"color: {TEXT}; background: transparent; font-size: 9pt;")
         lay.addWidget(self.text)
         self.button = QToolButton()
         self.button.setObjectName("BubbleAction")
         self.button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        self.button.setIconSize(QSize(22, 22))
-        self.button.setFixedSize(88, 64)
+        self.button.setIconSize(QSize(18, 18))
+        self.button.setFixedSize(84, 48)
         self.button.setStyleSheet(
             f"QToolButton#BubbleAction {{ background: {ACCENT_DIM}; color: {TEXT}; border: 1px solid {ACCENT};"
-            f" border-radius: 8px; font-weight: 600; font-size: 8.5pt; padding: 4px; }}"
+            f" border-radius: {RADIUS}px; font-weight: 600; font-size: 8.5pt; padding: 3px; }}"
             f"QToolButton#BubbleAction:hover {{ background: {ACCENT}; color: {BG}; }}")
         self.button.clicked.connect(lambda: self.action.emit(self._kind))
         lay.addWidget(self.button)
+        self.settings_btn = QToolButton()            # always there: Settings → Credentials
+        self.settings_btn.setObjectName("BubbleSettings")
+        self.settings_btn.setText("Settings")
+        self.settings_btn.setIcon(gear_icon(TEXT))
+        self.settings_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.settings_btn.setIconSize(QSize(18, 18))
+        self.settings_btn.setFixedSize(72, 48)
+        self.settings_btn.setStyleSheet(
+            f"QToolButton#BubbleSettings {{ background: {INPUT}; color: {TEXT}; border: 1px solid {BORDER_HI};"
+            f" border-radius: {RADIUS}px; font-weight: 600; font-size: 8.5pt; padding: 3px; }}"
+            f"QToolButton#BubbleSettings:hover {{ background: {INPUT_HI}; }}")
+        self.settings_btn.clicked.connect(lambda: self.action.emit("settings"))
+        lay.addWidget(self.settings_btn)
         self._fx = QGraphicsOpacityEffect(self)
         self._fx.setOpacity(0.0)
         self.setGraphicsEffect(self._fx)
@@ -2291,8 +2329,8 @@ class SpeechBubble(QWidget):
         tip = a.mapTo(self.parentWidget(), QPoint(0, a.height() // 2))
         x = max(8, tip.x() - self.width() + 4)
         t = self.top_widget
-        if t is not None:                                    # flush with the top bar's top edge
-            y = t.mapTo(self.parentWidget(), QPoint(0, 0)).y()
+        if t is not None:                                    # just below the top bar's top edge
+            y = t.mapTo(self.parentWidget(), QPoint(0, 0)).y() + self.DROP
         else:
             y = max(4, tip.y() - self.height() // 2 + 18)    # hangs a little below the dot's centre
         self.move(x, y)
@@ -2313,7 +2351,7 @@ class SpeechBubble(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(1, 0, -12, -1 - self.SHADOW)
-        rad = RADIUS_PANEL + 1                       # as square-cornered as the panels around it
+        rad = RADIUS + 1                             # fairly square, like the boxes around it
         # a soft shadow falling below it: stacked, fading, slightly lower and wider copies
         p.setPen(Qt.PenStyle.NoPen)
         for i in range(self.SHADOW, 0, -1):

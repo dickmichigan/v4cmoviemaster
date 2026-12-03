@@ -1598,30 +1598,27 @@ class MainWindow(QMainWindow):
 
     def _bubble_text(self, context: str = "") -> tuple[str, str, str] | None:
         """(html, action kind "key" / "packages", button label) for the reminder, or None if all's set.
-        ``context``: the account just needed ("Bunny.net", "OMDb", "OpenSubtitles"), if any."""
+        ``context``: the account just needed ("Bunny.net", "OMDb", "OpenSubtitles"), if any. Kept short:
+        the bubble is a couple of lines."""
         cs = self.credentials_status()
-        drop = "Import a key file, or drop one onto the window."
         if context and cs.get(context, ("ok",))[0] != "ok":
-            need = {"Bunny.net": "uploading", "OMDb": "movie metadata (titles, years, posters)",
-                    "OpenSubtitles": "downloading subtitles"}.get(context, "this")
-            return (f"<b>{context} isn't set up.</b> Its credentials are needed for {need}. {drop}", "key", "Import Key")
+            need = {"Bunny.net": "uploading", "OMDb": "movie metadata",
+                    "OpenSubtitles": "subtitle downloads"}.get(context, "this")
+            return (f"<b>{context} isn't set up</b> (needed for {need}).", "key", "Import Key")
         creds = [n for n in self.CRED_NAMES if cs[n][0] != "ok"]
         if creds:
-            uses = {"Bunny.net": "uploading", "OMDb": "movie metadata", "OpenSubtitles": "subtitle downloads"}
-            needs = [uses[n] for n in creds]
-            needs = ", ".join(needs[:-1]) + " and " + needs[-1] if len(needs) > 1 else needs[0]
             if cs["Bunny.net"][0] == "error":
-                head = f"<b>Bunny.net can't connect</b> ({escape(cs['Bunny.net'][1].split(': ', 1)[-1].rstrip('.'))})."
+                why = escape(cs["Bunny.net"][1].split(": ", 1)[-1].rstrip("."))
+                head = f"<b>Bunny.net can't connect</b> ({why})."
                 others = [n for n in creds if n != "Bunny.net"]
                 if others:
-                    head += " Also missing: " + ", ".join(others) + "."
-            else:
-                head = "<b>Credentials are missing:</b> " + ", ".join(creds) + "."
-            return (f"{head} They're needed for {needs}. {drop}", "key", "Import Key")
+                    head += " Missing: " + ", ".join(others) + "."
+                return (head, "key", "Import Key")
+            return ("<b>Missing logins:</b> " + ", ".join(creds) + ".",
+                    "key", "Import Key")
         pkgs = [n for n in self.PACKAGE_NAMES if cs[n][0] != "ok"]
         if pkgs:
-            return (f"<b>Packages are missing:</b> {', '.join(pkgs)}. Install them in one go.",
-                    "packages", "Install Packages")
+            return (f"<b>Missing packages:</b> {', '.join(pkgs)}.", "packages", "Install")
         return None
 
     def remind_credentials(self, context: str = "") -> bool:
@@ -1646,8 +1643,8 @@ class MainWindow(QMainWindow):
             self.bubble.fade_out()
             return
         if not self.remind_credentials():
-            self.bubble.show_at(self.status_dot, "<b>All set.</b> Bunny.net is connected, and every account "
-                                "and package is in place.", "", "", QIcon())
+            self.bubble.show_at(self.status_dot, "<b>All set.</b> Every login and package is in place.",
+                                "", "", QIcon())
             self._bubble_hide.start()
 
     def _bubble_action(self, kind: str):
@@ -1656,6 +1653,8 @@ class MainWindow(QMainWindow):
             self.import_key()
         elif kind == "packages":
             self.install_packages()
+        elif kind == "settings":
+            self.open_settings("Credentials")
 
     def check_bunny(self):
         """Background check that the Bunny.net storage login works (the dot goes red if it doesn't)."""
