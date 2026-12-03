@@ -1030,6 +1030,10 @@ QPushButton#SubRemove {{ padding: 0; min-width: 26px; max-width: 26px; min-heigh
     font-size: 12pt; font-weight: 600; color: {MUTED}; }}
 QPushButton#SubRemove:hover {{ color: {DANGER_TEXT}; background: rgba({fr},{fg},{fb},0.18); border-color: rgba({fr},{fg},{fb},0.6); }}
 QPushButton#SubRemove:disabled {{ color: {FAINT}; }}
+QLabel#SubInfo {{ background: transparent; border: 1px solid {BUTTON_BORDER}; border-radius: {RADIUS}px;
+    padding: 0 10px; color: {MUTED}; }}
+QLabel#SubMain {{ color: {ACCENT_HI}; background: rgba({ar},{ag},{ab},0.16); border: 1px solid rgba({ar},{ag},{ab},0.7);
+    border-radius: {RADIUS}px; font-weight: 600; }}
 """
 
 

@@ -2186,6 +2186,13 @@ class MainWindow(QMainWindow):
         w.subs_lay.addLayout(head)
         if not subs:
             w.subs_lay.addWidget(_label("No subtitle tracks: add one below.", "Muted"))
+        probe = QPushButton("Make main", w.subs_box)        # the buttons' size: the boxes match it
+        probe.hide()                                        # (only measured, never shown)
+        probe.setObjectName("SubBtn")
+        probe.ensurePolished()
+        btn_h, main_w = probe.sizeHint().height(), probe.sizeHint().width() + 8
+        probe.setParent(None)
+        probe.deleteLater()
         for st in subs:
             idx = st["_stream"]
             row = QHBoxLayout()
@@ -2207,13 +2214,19 @@ class MainWindow(QMainWindow):
             kind = "Forced" if st.get("forced") else "SDH" if st.get("sdh") else "Full"
             where = f"track #{st.get('index')}" if st.get("source") == "embedded" else \
                 "file next to movie" if st.get("source") == "sidecar" else (st.get("origin") or "added file")
-            row.addWidget(_label(f"{kind}  ·  {an.sub_format(st)}  ·  {where}", "Muted"), 1)
+            info = _label(f"{kind}  ·  {an.sub_format(st)}  ·  {where}", "SubInfo")   # an outlined box
+            info.setFixedHeight(btn_h)
+            row.addWidget(info, 1)
             if st is main:
-                row.addWidget(Pill("Main track", "accent", small=True,
-                                   tooltip="subtitle_1 in the manifest, the player's default"))
+                mt = _label("Main track", "SubMain")            # squared like the buttons beside it
+                mt.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                mt.setFixedSize(main_w, btn_h)
+                mt.setToolTip("subtitle_1 in the manifest, the player's default")
+                row.addWidget(mt)
             else:
                 mk = QPushButton("Make main")
                 mk.setObjectName("SubBtn")
+                mk.setFixedWidth(main_w)
                 mk.setToolTip("Make this the main track (subtitle_1 in the manifest, the player's default)")
                 mk.setEnabled(editable)
                 mk.clicked.connect(lambda _=False, i=idx: self._sub_set(job, i, {"main": True}))
