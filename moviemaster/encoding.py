@@ -322,6 +322,18 @@ def plan_version(src: Source, v: dict, has_zscale: bool = True) -> Plan:
                 audio_filters=audio_filters(v) if src.a_index is not None else [])
 
 
+ENCODE_SPEEDS = (("slow", "Slow (High Quality)"), ("fast", "Fast (Medium Quality)"),
+                 ("turbo", "Turbo (Crap Quality)"))
+
+
+def encode_speed(settings: dict) -> str:
+    """The Encode tab's speed: "slow" (the default), "fast" or "turbo" (fast, and one pass only)."""
+    sp = settings.get("encode_speed")
+    if sp in ("slow", "fast", "turbo"):
+        return sp
+    return "slow" if settings.get("slow_encoding", True) else "fast"
+
+
 def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, plan: Plan,
                    passlog: str, slow: bool = True) -> list[tuple[list[str], float, str]]:
     """Return [(argv, progress_weight, label)]."""

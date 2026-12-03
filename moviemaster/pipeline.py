@@ -176,10 +176,14 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         for r in plan.reasons:
             rep.log("  " + r)
         passlog = work / f".{fname}-2pass"
-        slow = bool(settings.get("slow_encoding", True))
-        cmds = enc.build_commands(ffmpeg, str(src), str(dst), srcinfo, v, plan, str(passlog), slow=slow)
-        if not slow:
-            rep.log("  Fast encoding: the slow (higher quality) setting is off")
+        speed = enc.encode_speed(settings)
+        slow = speed == "slow"
+        vv = {**v, "two_pass": False} if speed == "turbo" else v     # turbo: one pass, every stream
+        cmds = enc.build_commands(ffmpeg, str(src), str(dst), srcinfo, vv, plan, str(passlog), slow=slow)
+        if speed == "fast":
+            rep.log("  Fast encoding (medium quality): quicker encoder preset")
+        elif speed == "turbo":
+            rep.log("  Turbo encoding: quicker encoder preset, single pass")
         base, span, acc = W_PROBE + W_ENC * i / len(versions), W_ENC / len(versions), 0.0
         try:
             for argv, weight, step in cmds:

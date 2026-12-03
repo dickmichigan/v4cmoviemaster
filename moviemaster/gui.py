@@ -1097,13 +1097,17 @@ class MainWindow(QMainWindow):
         self.compress_box.toggled.connect(self._compress_toggled)
         qb.addWidget(self.compress_box)
         qb.addSpacing(14)
-        # (the setting stays "slow_encoding": the box shows its opposite)
-        self.slow_box = QCheckBox("Fast Encoding (Lower Quality)")
-        self.slow_box.setToolTip("On: x264 uses its \"medium\" preset, about twice as fast, with a slightly\n"
-                                 "softer picture for the same file size. Off (default): \"slower\", the best quality.\n"
+        # encode speed: a list that opens upwards (it sits at the bottom of the window)
+        self.slow_box = theme.DropUpCombo()
+        for key, label in enc.ENCODE_SPEEDS:
+            self.slow_box.addItem(label, key)
+        self.slow_box.setToolTip("Slow (default): x264's \"slower\" preset, two passes: the best quality.\n"
+                                 "Fast: the \"medium\" preset, about twice as fast, a slightly softer picture for the\n"
+                                 "same file size. Turbo: like Fast but one pass per video stream: quickest, and the\n"
+                                 "bitrate is spent less evenly (busy scenes get worse).\n"
                                  "Applies to movies that start encoding after you change it.")
-        self.slow_box.setChecked(not bool(self.settings.get("slow_encoding", True)))
-        self.slow_box.toggled.connect(lambda fast: self._slow_toggled(not fast))
+        self.slow_box.setCurrentIndex(max(0, self.slow_box.findData(enc.encode_speed(self.settings))))
+        self.slow_box.currentIndexChanged.connect(lambda _i: self._speed_changed(self.slow_box.currentData()))
         qb.addWidget(self.slow_box)
         qb.addStretch(1)
         ll.addLayout(qb)
@@ -2674,8 +2678,9 @@ class MainWindow(QMainWindow):
     def clear_finished(self):
         self._remove([j for j in self.jobs if j.state in (DONE, FAILED, CANCELLED, BAD)])
 
-    def _slow_toggled(self, on: bool):
-        self.settings["slow_encoding"] = bool(on)
+    def _speed_changed(self, speed: str):
+        self.settings["encode_speed"] = speed
+        self.settings["slow_encoding"] = speed == "slow"
         save_settings(self.settings)
 
     def _compress_toggled(self, on: bool):
@@ -2862,7 +2867,7 @@ class MainWindow(QMainWindow):
 
     # Settings that are changed outside the Settings page (toggles on the Encode / Library tabs, the
     # preset picked in a preview): a Settings page built earlier mustn't put back its older copy.
-    LIVE_KEYS = ("shrink_filename_encode", "shrink_filename_upload", "slow_encoding", "active_preset",
+    LIVE_KEYS = ("shrink_filename_encode", "shrink_filename_upload", "slow_encoding", "encode_speed", "active_preset",
                  "update_pending", "preview_width", "preview_visible")
 
     def _settings_saved(self, new: dict):

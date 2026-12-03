@@ -167,7 +167,9 @@ DEFAULT_SETTINGS = {
     "file_template": "{title} {year}{copy}_{suffix}",       # -> "Uncle Buck 1989_1080p.mp4"
     "subtitle_template": "{title} {year}{copy}_{lang}",     # -> "Uncle Buck 1989_eng.vtt"
     "manifest_filename": "{title} {year}{copy}.json",       # -> "Uncle Buck 1989.json" (same base as the videos)
-    "slow_encoding": True,             # Encode tab "Slow encoding (higher quality)": x264 slower, else medium
+    "slow_encoding": True,             # older setting, read while there's no "encode_speed" (False = fast).
+                                       # "encode_speed" (Encode tab speed box): "slow" (x264 slower),
+                                       # "fast" (medium) or "turbo" (medium, one pass); see enc.encode_speed
     "shrink_filename_encode": True,    # Encode tab "Shrink filename": save files under vowel-less names
     "shrink_filename_upload": True,    # Library tab "Shrink filename": upload under vowel-less names
                                        # (unless they already are). Metadata titles never change.

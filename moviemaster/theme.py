@@ -12,7 +12,7 @@ from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRec
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
                            QPolygonF, QRegion)
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QGraphicsEffect, QListWidget, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QGraphicsEffect, QListWidget, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
                                QSizePolicy, QWidget)
 
 # ---------------------------------------------------------------- palette
@@ -1263,6 +1263,16 @@ class CardRow(QWidget):
             p.setBrush(QColor(bg))
         p.drawRoundedRect(rect, RADIUS_CARD, RADIUS_CARD)
         p.end()
+
+
+class DropUpCombo(QComboBox):
+    """A combo box whose list opens upwards, above the box (for controls at the bottom of a window)."""
+
+    def showPopup(self):
+        super().showPopup()
+        popup = self.view().window()
+        top = self.mapToGlobal(QPoint(0, 0))
+        popup.move(popup.x(), top.y() - popup.height() - 2)
 
 
 def install_card_list(lst, spacing: int = 10):
