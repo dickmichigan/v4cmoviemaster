@@ -8,11 +8,11 @@ import time
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
                            QPolygonF, QRegion)
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QGraphicsEffect, QListWidget, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QGraphicsEffect, QGraphicsOpacityEffect, QListWidget, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
                                QSizePolicy, QWidget)
 
 # ---------------------------------------------------------------- palette
@@ -961,6 +961,48 @@ class MetaPill(Pill):
             a = r.width() * 0.36
             p.drawPolyline(QPolygonF([QPointF(tip.x() - a, tip.y() - a * 0.15), tip,
                                       QPointF(tip.x() - a * 0.15, tip.y() + a * 0.95)]))
+        p.end()
+
+
+class LoadingPill(Pill):
+    """A stand-in for a pill that isn't known yet (the movie is still being analysed): blank but for
+    "..." in the middle, fading softly in and out."""
+    LOW, HIGH, MS = 0.35, 0.8, 1100
+
+    def __init__(self, width: int):
+        super().__init__("", "neutral", small=True)       # the dots are painted: centred, spaced out
+        self.setFixedWidth(width)
+        self.setToolTip("Analysing…")
+        fx = QGraphicsOpacityEffect(self)
+        fx.setOpacity(self.LOW)
+        self.setGraphicsEffect(fx)
+        a = QPropertyAnimation(fx, b"opacity", self)
+        a.setDuration(self.MS)
+        a.setKeyValueAt(0.0, self.LOW)
+        a.setKeyValueAt(0.5, self.HIGH)
+        a.setKeyValueAt(1.0, self.LOW)
+        a.setEasingCurve(QEasingCurve.Type.InOutSine)
+        a.setLoopCount(-1)
+        a.start()
+        self._anim = a
+
+    DOT, GAP = 2.4, 4.6          # dot diameter and the space between dots (px)
+
+    def text(self) -> str:       # what the pill stands for, to code that reads pills
+        return "..."
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fg = QColor(PILLS["neutral"][0])
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(fg)
+        step = self.DOT + self.GAP
+        x0 = self.width() / 2 - step
+        cy = self.height() / 2
+        for i in range(3):
+            p.drawEllipse(QPointF(x0 + i * step, cy), self.DOT / 2, self.DOT / 2)
         p.end()
 
 

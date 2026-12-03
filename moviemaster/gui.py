@@ -349,6 +349,8 @@ class JobItem(CardRow):
                         sp.setToolTip(sp.toolTip() + "\n☁ Includes subtitles downloaded from OpenSubtitles")
                     sp.setToolTip(sp.toolTip() + "\nRight-click: back to the default")
                     self.pills_lay.addWidget(sp)
+                elif k == "loading":                   # analysing: a blank pill with "...", pulsing
+                    self.pills_lay.addWidget(theme.LoadingPill(int(t)))
                 elif k == "meta":                      # metadata: missing / searching / found (see MetaPill)
                     mp = theme.MetaPill(t, getattr(self.job, "meta_note", "") or "")
                     mp.clicked.connect(lambda j=self.job: self.meta_clicked.emit(j))
@@ -1844,9 +1846,11 @@ class MainWindow(QMainWindow):
             elif n and self.list.isRowHidden(row):
                 self.list.setRowHidden(row, False)
 
+    LOADING_PILLS = ("72", "54", "104")       # widths (px) of the stand-ins: a video, the subs, the metadata
+
     def _summary_for(self, job: Job):
-        if job.analysis is None:
-            return []                 # still analysing: the metadata pill waits for the others
+        if job.analysis is None:      # still analysing: blank, softly pulsing stand-ins for the pills
+            return [("loading", w) for w in self.LOADING_PILLS] if job.state == ANALYZING else []
         extra = self._meta_pill(job)
         try:
             return an.build_preview(job.analysis, self.settings, job.preset_name, job.overrides,
@@ -1914,6 +1918,7 @@ class MainWindow(QMainWindow):
             self.list.insertItem(self.list.row(self._line_item), item)   # new movies go above the line
             self.list.setItemWidget(item, w)
             self._items[id(job)] = (item, w)
+            self._refresh_job(job, preview=False)     # the blank, pulsing pills while it's analysed
             self._sync_order()
             added.append(job)
             self._analyze(job)
