@@ -114,10 +114,122 @@ def omdb_lookup(key: str, title: str, year, imdb_id=None) -> dict:
 
 
 def lookup(settings: dict, title: str, year, imdb_id=None) -> dict:
+    """OMDb metadata for a movie: an exact title match first, then a looser search that copes with
+    typos, a missing / extra word, punctuation or a year that's off by one (see fuzzy_match)."""
     key = settings.get("omdb_api_key", "").strip()
     if not key:
         raise MetadataError("No OMDb API key set (Settings → OMDb), so the title comes from the filename.")
-    return omdb_lookup(key, title, year, imdb_id)
+    if imdb_id:
+        return omdb_lookup(key, title, year, imdb_id)
+    try:
+        return omdb_lookup(key, title, year)
+    except MetadataError as e:
+        if not _not_found(e):
+            raise                                  # a bad key / no connection: searching won't help
+        first = e
+    if year:
+        try:
+            return omdb_lookup(key, title, None)   # the right title, a wrong year in the file name
+        except MetadataError as e:
+            if not _not_found(e):
+                raise
+    best = fuzzy_match(key, title, year)
+    if best is None:
+        raise first
+    return omdb_lookup(key, title, year, best)
+
+
+# --------------------------------------------------------------------------- loose matching
+_STOP = {"the", "a", "an", "and", "of", "in", "on", "to", "for", "with", "at", "by", "from", "part", "movie"}
+MATCH_THRESHOLD = 0.72                  # how alike (0..1) a search result must be to be taken
+SEARCH_LIMIT = 5                        # OMDb searches per lookup, at most (the free key allows 1000 a day)
+
+
+def _not_found(e: Exception) -> bool:
+    msg = str(e).lower()
+    return "not found" in msg or "no match" in msg or "too many results" in msg
+
+
+def _norm(t: str) -> str:
+    """Lower case, no accents or punctuation, "&" as "and", a leading "the"/"a"/"an" dropped."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(t)).encode("ascii", "ignore").decode()
+    t = t.lower().replace("&", " and ")
+    t = re.sub(r"[^a-z0-9]+", " ", t).strip()
+    return re.sub(r"^(the|a|an) ", "", t)
+
+
+def _words(t: str) -> list[str]:
+    return [w for w in _norm(t).split() if w not in _STOP and len(w) >= 2]
+
+
+def title_score(query: str, year, cand_title: str, cand_year) -> float:
+    """How alike a search result is to what was asked for, about 0..1 (+/- a little for the year).
+    Words are compared one by one with typos allowed ("Redemtion" ~ "Redemption"); a word that has
+    no counterpart on the other side (missing or extra) counts against it."""
+    from difflib import SequenceMatcher
+    a, b = _norm(query), _norm(cand_title)
+    if not a or not b:
+        return 0.0
+    whole = SequenceMatcher(None, a, b).ratio()
+    wa, wb = _words(query) or a.split(), _words(cand_title) or b.split()
+
+    def alike(x, y):
+        return x == y or (min(len(x), len(y)) >= 4 and SequenceMatcher(None, x, y).ratio() >= 0.8)
+    hits = sum(any(alike(x, y) for y in wb) for x in wa) + sum(any(alike(y, x) for x in wa) for y in wb)
+    words = hits / (len(wa) + len(wb))
+    score = max(words, whole if whole >= 0.85 else 0.0)   # the whole string only when it's very close
+    try:
+        cy = int(str(cand_year)[:4])
+    except (TypeError, ValueError):
+        cy = None
+    if year and cy:
+        d = abs(int(year) - cy)
+        score += 0.06 if d == 0 else 0.03 if d == 1 else -0.25 if d > 3 else -0.05
+    return score
+
+
+def _queries(title: str) -> list[str]:
+    """Search words to try: the whole title, then single words, longest first (a typo in one word
+    then doesn't sink the others)."""
+    words = [w for w in _norm(title).split() if w not in _STOP and len(w) >= 3]
+    out = [_norm(title)] + sorted(dict.fromkeys(words), key=len, reverse=True)
+    seen, res = set(), []
+    for q in out:
+        if q and q not in seen:
+            seen.add(q)
+            res.append(q)
+    return res[:SEARCH_LIMIT]
+
+
+def omdb_search(key: str, query: str) -> list[dict]:
+    """OMDb's keyword search (movies): [{"Title", "Year", "imdbID"}...], [] when nothing matches."""
+    from .vault import redact
+    try:
+        r = requests.get("https://www.omdbapi.com/", params={"apikey": key, "s": query, "type": "movie"},
+                         timeout=TIMEOUT)
+    except requests.RequestException as e:
+        raise MetadataError(f"OMDb couldn't be reached: {redact(str(e), [key])}") from None
+    if r.status_code == 401:
+        raise MetadataError("OMDb rejected the API key (401).")
+    if r.status_code >= 400:
+        return []
+    d = r.json()
+    return d.get("Search") or [] if d.get("Response") == "True" else []
+
+
+def fuzzy_match(key: str, title: str, year) -> str | None:
+    """The IMDb id of the closest OMDb search result for ``title`` (and ``year``), or None when
+    nothing is close enough."""
+    best, best_score = None, 0.0
+    for q in _queries(title):
+        for c in omdb_search(key, q):
+            sc = title_score(title, year, c.get("Title", ""), c.get("Year"))
+            if sc > best_score and c.get("imdbID"):
+                best, best_score = c["imdbID"], sc
+        if best_score >= 0.97:
+            break                                  # as good as it gets: no more searches
+    return best if best_score >= MATCH_THRESHOLD else None
 
 
 def slugify(text: str) -> str:
