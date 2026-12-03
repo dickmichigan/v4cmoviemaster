@@ -108,6 +108,11 @@ class _Row(CardRow):
         self.top_lay = top
         self.state = QHBoxLayout()
         top.addLayout(self.state)
+        # right of the status: a plug when this card and one in the other list are the same movie
+        self.plug = QLabel()
+        self.plug.setFixedSize(16, 16)
+        self.plug.hide()
+        top.addWidget(self.plug)
         lay.addLayout(top)
         lay.addSpacing(1)
         self.sub = theme.ElideLabel(name="Faint")
@@ -132,6 +137,13 @@ class _Row(CardRow):
         bar_box.addSpacing(4)
         bar_box.addWidget(self.bar, 1)
         lay.addLayout(bar_box)
+
+    def set_linked(self, on: bool, tip: str = ""):
+        """Show the plug: this movie is both here on the PC and on the server (the same upload)."""
+        if on:
+            self.plug.setPixmap(theme.plug_pixmap(theme.PILLS["copy"][0], 16))
+            self.plug.setToolTip(tip)
+        self.plug.setVisible(on)
 
     def set_state(self, text: str, kind: str, tip: str = ""):
         self.set_done(kind == "copy")          # "Uploaded" / "Live": finished, so the card turns green
@@ -216,6 +228,8 @@ class PackageRow(_Row):
             self.trash.setEnabled(not busy)
         self.redo.setEnabled(not PackageRow.queue_busy and not p.missing_files()
                              and not p.data.get("local_files_removed"))
+        if self.upload_progress is not None:
+            self.set_linked(False)
         if self.upload_progress == 0.0:          # waiting for its turn in the upload queue
             self.set_state("Queued for upload", "neutral")
             self.spinner.stop()
@@ -232,6 +246,7 @@ class PackageRow(_Row):
             return
         self.spinner.stop()
         self.bar.hide()
+        linked = False
         listed = server is not None
         up_remote = (up or {}).get("remote_folder", "")
         up_parent = up_remote.rsplit("/", 1)[0] if "/" in up_remote else ""
@@ -249,12 +264,17 @@ class PackageRow(_Row):
                            "server copy has a problem (see its card on the right). Uploading again fixes it.")
         elif up:
             self.set_state(f"Uploaded {_date(up.get('uploaded_at', ''))}", "copy", up.get("manifest_url", ""))
+            if listed:
+                linked = True
+                self.set_linked(True, f"On the server as /{up_remote}: its card on the right has a plug too")
         elif on_server:
             self.set_state("On server (not from here)", "info",
                            "A folder with this name exists on the server, but this package wasn't uploaded "
                            "from this PC. Uploading replaces the files.")
         else:
             self.set_state("Ready to upload", "neutral")
+        if not linked:
+            self.set_linked(False)
 
 
 class ServerRow(_Row):
@@ -315,18 +335,21 @@ class ServerRow(_Row):
         elif in_library:                         # healthy: green, like an uploaded card on the left
             self.set_state("Live · in library", "copy",
                            f"{e.manifest_url}\nThis movie's package is in the local library")
+            self.set_linked(True, "This movie's package is on this PC: its card on the left has a plug too")
         else:
             self.set_state("Live", "copy", e.manifest_url)
 
     def set_uploading(self):
         """This folder is being uploaded right now (its manifest comes last): not "No manifest"."""
         self.set_state("Uploading…", "running", "This movie is being uploaded; its manifest is sent last")
+        self.set_linked(False)
         self.spinner._fixed = None
         self.spinner.start()
 
     def set_deleting(self):
         """Being removed from the server: red, with a throbber, until the list is checked again."""
         self.set_state("Deleting…", "error", "Removing this movie's files from the server")
+        self.set_linked(False)
         self.spinner._fixed = theme.PILLS["error"][0]
         self.spinner.start()
         self.trash.setEnabled(False)

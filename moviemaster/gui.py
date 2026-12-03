@@ -327,7 +327,7 @@ class JobItem(CardRow):
                     target = ("video", n_video) if k == "encode" else ("sub", 0)
                     n_video += k == "encode"
                     edited = k == "encode" and t.endswith(" *")       # changed for this stream: thick outline
-                    sp = Pill(t[:-2] if edited else t, "ready_faint" if k == "sub" else k, small=True,
+                    sp = Pill(t[:-2] if edited else t, "ready_soft" if k == "sub" else k, small=True,
                               clickable=True, edited=edited)
                     sp.setToolTip("No subtitle track chosen: click to add one" if t == "no subs" else
                                   ("Bitrate changed for this stream. " if edited else "")

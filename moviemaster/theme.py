@@ -97,7 +97,8 @@ PILLS = {
 
 RADIUS = 4       # buttons, inputs, small surfaces
 RADIUS_CARD = 5  # cards and list rows
-CARD_SEL_SHADE = 0.07  # a selected card's gradient: this much lighter at the top, darker at the bottom
+READY_SOFT = 0.12      # how far the resting metadata / subs green eases towards the card
+CARD_SEL_SHADE = 0.07  # a selected card's gradient: this much darker at the top, lighter at the bottom
 CARD_SEL_FAINT = 0.5   # how far a selected card's fill goes back towards the unselected card
 RADIUS_PANEL = 7  # the big panels
 
@@ -190,6 +191,11 @@ def set_palette(pal: dict | None = None) -> dict:
         PILLS[k + "_faint"] = (mix(fg, p["card"], 0.4),
                                (round(r + (cr - r) * 0.45), round(g + (cg - g) * 0.45), round(b + (cb - b) * 0.45)))
     PILLS["ready_faint"] = PILLS["copy_faint"]
+    # the Encode card's subs pill and the metadata pill at rest: green, as strong as the other pills there
+    fg, (r, g, b) = PILLS["copy"]
+    k = READY_SOFT
+    PILLS["ready_soft"] = (mix(fg, p["card"], k),
+                           (round(r + (cr - r) * k), round(g + (cg - g) * k), round(b + (cb - b) * k)))
     GO.update(go_colors(p))
     return p
 
@@ -872,13 +878,13 @@ class MetaPill(Pill):
         f = self._fade
         r, g, b = PILLS["copy"][1]
         cr, cg, cb = _rgb(CARD)
-        k = 0.45 * f                                     # how far towards the card colour
+        k = READY_SOFT * f                               # how far towards the card colour
         self._rgb = (round(r + (cr - r) * k), round(g + (cg - g) * k), round(b + (cb - b) * k))
         fg = QColor(PILLS["copy"][0])
         card = QColor(CARD)
-        fg = QColor(round(fg.red() + (card.red() - fg.red()) * 0.4 * f),
-                    round(fg.green() + (card.green() - fg.green()) * 0.4 * f),
-                    round(fg.blue() + (card.blue() - fg.blue()) * 0.4 * f))
+        fg = QColor(round(fg.red() + (card.red() - fg.red()) * READY_SOFT * f),
+                    round(fg.green() + (card.green() - fg.green()) * READY_SOFT * f),
+                    round(fg.blue() + (card.blue() - fg.blue()) * READY_SOFT * f))
         self._fg = fg
         import re as _re
         self.setStyleSheet(_re.sub(r"color: [^;]+;", f"color: {fg.name()};", self.styleSheet(), count=1))
@@ -1262,15 +1268,15 @@ class CardRow(QWidget):
             bg, border, bw = (LIST_CARD_HI, LIST_BORDER_HI, 1) if self._hover else (LIST_CARD, LIST_BORDER, 1)
         p.setPen(QPen(QColor(border), bw))
         rect = QRectF(self.rect()).adjusted(bw / 2, bw / 2, -bw / 2, -bw / 2)
-        if self.selected:                        # selected: a gradient, lighter on top, darker below
+        if self.selected:                        # selected: a gradient, darker on top, lighter below
             if not (self.failed or self.done or self.running):
                 base = LIST_CARD
             else:
                 base = (FAILED_CARD if self.failed else DONE_CARD if self.done else RUNNING_CARD)[0]
             mid = mix(bg, base, CARD_SEL_FAINT)  # fainter: part way back to the unselected card
             grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            grad.setColorAt(0.0, QColor(mix(mid, TEXT, CARD_SEL_SHADE)))
-            grad.setColorAt(1.0, QColor(mix(mid, "#000000", CARD_SEL_SHADE)))
+            grad.setColorAt(0.0, QColor(mix(mid, "#000000", CARD_SEL_SHADE)))
+            grad.setColorAt(1.0, QColor(mix(mid, TEXT, CARD_SEL_SHADE)))
             p.setBrush(grad)
         else:
             p.setBrush(QColor(bg))
@@ -1952,6 +1958,41 @@ def menu_icon(color: str = MUTED, scale: int = 2, expanded: bool | None = None):
         p.drawPolyline(QPolygonF(pts))
     p.end()
     return QIcon(px)
+
+
+def plug_pixmap(color: str, size: int = 16, scale: int = 2):
+    """A small power plug (two prongs up, the cord trailing down): "linked" — this card and one in the
+    other list are the same movie."""
+    from PySide6.QtGui import QPixmap
+    px = QPixmap(size * scale, size * scale)
+    px.fill(Qt.GlobalColor.transparent)
+    px.setDevicePixelRatio(scale)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    k = size / 16
+    c = QColor(color)
+    pen = QPen(c, 1.6 * k, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.drawLine(QPointF(6 * k, 1.5 * k), QPointF(6 * k, 4.5 * k))          # prongs
+    p.drawLine(QPointF(10 * k, 1.5 * k), QPointF(10 * k, 4.5 * k))
+    p.setBrush(c)
+    p.setPen(Qt.PenStyle.NoPen)
+    body = QPainterPath()
+    body.moveTo(3.5 * k, 4.5 * k)                                          # the head, tapering to the cord
+    body.lineTo(12.5 * k, 4.5 * k)
+    body.lineTo(12.5 * k, 7.5 * k)
+    body.quadTo(12.5 * k, 10.5 * k, 9.5 * k, 10.8 * k)
+    body.lineTo(6.5 * k, 10.8 * k)
+    body.quadTo(3.5 * k, 10.5 * k, 3.5 * k, 7.5 * k)
+    body.closeSubpath()
+    p.drawPath(body)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(pen)
+    cord = QPainterPath(QPointF(8 * k, 10.8 * k))
+    cord.cubicTo(QPointF(8 * k, 13.5 * k), QPointF(11 * k, 12.5 * k), QPointF(11.5 * k, 14.8 * k))
+    p.drawPath(cord)
+    p.end()
+    return px
 
 
 def key_icon(color: str = TEXT, scale: int = 2):
