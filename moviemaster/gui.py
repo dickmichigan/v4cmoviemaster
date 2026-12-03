@@ -134,6 +134,7 @@ class JobItem(CardRow):
     delete_clicked = Signal(object)        # job: the card's trash can (delete the encoded movie)
     title_renamed = Signal(object, str)    # job, new title (double-click the title to rename)
     volume_changed = Signal(object, float) # job, volume boost in dB (the card's volume pill)
+    channels_changed = Signal(object, int) # job, audio channels (0 = the most the source has, up to 5.1)
     VOLUME_STEPS = (-6.0, -3.0, 0.0, 3.0, 6.0, 9.0, 12.0)
     queue_busy = False                     # set by the window: no single encode while a queue runs
 
@@ -183,6 +184,10 @@ class JobItem(CardRow):
         self.vol.installEventFilter(self)
         bar_box.addSpacing(2)
         bar_box.addWidget(self.vol)
+        # audio channels, right next to it: the most the source has (up to 5.1) unless changed here
+        self.ch = Pill("Stereo", "neutral", small=True, clickable=True)
+        self.ch.clicked.connect(self._channels_menu)
+        bar_box.addWidget(self.ch)
         bar_box.addSpacing(4)
         bar_box.addWidget(self.bar, 1)
         lay.addLayout(bar_box)
@@ -222,6 +227,31 @@ class JobItem(CardRow):
         hint.setEnabled(False)
         m.exec(self.vol.mapToGlobal(QPoint(0, self.vol.height() + 2)))
 
+    CHANNEL_NAMES = {1: "Mono", 2: "Stereo", 6: "5.1"}
+
+    def _channel_options(self) -> list[int]:
+        """The layouts this movie's audio can come out in, most channels first (never upmixed)."""
+        src = self.job.analysis.source if self.job.analysis else None
+        n = int(getattr(src, "a_channels", 0) or 2)
+        return [c for c in (6, 2, 1) if c <= max(n, 1)]
+
+    def _channels(self) -> int:
+        """The output layout now (0, "match the source", shows as the most the source has)."""
+        opts = self._channel_options()
+        want = int((self.job.overrides or {}).get("audio_channels", 0))
+        return opts[0] if want == 0 else min([c for c in opts if c <= want] or [opts[-1]])
+
+    def _channels_menu(self):
+        if not self._volume_editable() or self.job.analysis is None:
+            return
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        opts, cur = self._channel_options(), self._channels()
+        for c in opts:
+            a = m.addAction(self.CHANNEL_NAMES[c] + ("  (default)" if c == opts[0] else "") + ("   ✓" if c == cur else ""))
+            a.triggered.connect(lambda _=False, c=c: self.channels_changed.emit(self.job, 0 if c == opts[0] else c))
+        m.exec(self.ch.mapToGlobal(QPoint(0, self.ch.height() + 2)))
+
     def eventFilter(self, obj, ev):
         if obj is self.vol and ev.type() == QEvent.Type.Wheel and self._volume_editable():
             step = 1.0 if ev.angleDelta().y() > 0 else -1.0 if ev.angleDelta().y() < 0 else 0.0
@@ -248,6 +278,14 @@ class JobItem(CardRow):
         self.vol.setToolTip("Volume boost for this movie (every stream that doesn't have its own): click for "
                             "levels, or scroll over it" if self._volume_editable() else
                             "Volume boost (can't change it while it's encoding or once it's encoded)")
+        ch = self._channels()
+        self.ch.setText(self.CHANNEL_NAMES[ch])
+        changed = ch != self._channel_options()[0]
+        self.ch.set_kind("accent" if changed else "neutral")
+        self.ch.setEnabled(self._volume_editable() and j.analysis is not None)
+        self.ch.setToolTip("Audio channels: click to change (the default is the most the source has, up to 5.1; "
+                           "never upmixed)" if self._volume_editable() else
+                           "Audio channels (can't change them while it's encoding or once it's encoded)")
         if segments is not None:
             self.bar.set_segments(segments)
         meta = j.analysis.meta if j.analysis and j.analysis.meta else None
@@ -282,10 +320,12 @@ class JobItem(CardRow):
                 elif k in ("encode", "sub") or t == "no subs":   # a video stream / the subtitles
                     target = ("video", n_video) if k == "encode" else ("sub", 0)
                     n_video += k == "encode"
-                    sp = Pill(t, k, small=True, clickable=True)
-                    sp.setToolTip("No subtitle track chosen: click to add one in the preview" if t == "no subs" else
-                                  "Click to show " + ("this video stream" if k == "encode" else "the subtitles")
-                                  + " in the preview")
+                    edited = k == "encode" and t.endswith(" *")       # changed for this stream: thick outline
+                    sp = Pill(t[:-2] if edited else t, k, small=True, clickable=True, edited=edited)
+                    sp.setToolTip("No subtitle track chosen: click to add one" if t == "no subs" else
+                                  ("Bitrate changed for this stream. " if edited else "")
+                                  + "Click to change this stream's bitrate" if k == "encode" else
+                                  "Click to edit the subtitle tracks")
                     sp.clicked.connect(lambda j=self.job, tg=target: self.stream_clicked.emit(j, *tg))
                     self.pills_lay.addWidget(sp)
                 elif t == "no metadata":
@@ -1812,6 +1852,7 @@ class MainWindow(QMainWindow):
             w.delete_clicked.connect(self.delete_job_output)
             w.title_renamed.connect(self._rename_job)
             w.volume_changed.connect(self._set_job_volume)
+            w.channels_changed.connect(self._set_job_channels)
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, id(job))
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
@@ -1902,6 +1943,21 @@ class MainWindow(QMainWindow):
             self.preview._load_overrides(job.overrides)
             self.preview.refresh()
 
+    def _set_job_channels(self, job: Job, ch: int):
+        """The channels pill on a queue card: the movie's audio layout (like the preview's Channels
+        field; 0 = the most the source has, up to 5.1)."""
+        if job not in self.jobs or job.state in (RUNNING, DONE):
+            return
+        if job.overrides is None:
+            job.overrides = an.default_overrides(self.settings, job.preset_name)
+        job.overrides["audio_channels"] = int(ch)
+        for st in job.video_streams or []:           # the card sets it for the whole movie
+            st.get("edits", {}).pop("audio_channels", None)
+        self._refresh_job(job)
+        if self.preview.job is job:
+            self.preview._load_overrides(job.overrides)
+            self.preview.refresh()
+
     def _rename_job(self, job: Job, title: str):
         """A queue card's title was renamed: it's the movie's title from now on (file names, the
         manifest), also after the analysis or a metadata lookup finishes. Look up in the preview
@@ -1982,7 +2038,7 @@ class MainWindow(QMainWindow):
             self.settings_page.set_duplicate_pref(key, value)
 
     def _show_stream(self, job: Job, kind: str, n: int):
-        """A stream pill on a queue card. A video pill ("1080p 3200k") offers the presets right there;
+        """A stream pill on a queue card. A video pill ("1080p 3200k") offers bitrates for that stream;
         the subtitle pill opens the card's subtitle tracks. Either one also points at that stream in the
         preview, but only while the Preview tab is showing (it never opens a hidden preview)."""
         if job not in self.jobs:
@@ -1993,7 +2049,7 @@ class MainWindow(QMainWindow):
         if self.preview_panel.isVisible() and self.tabs.currentIndex() == 0:
             self.preview.focus_stream(kind, n)
         if kind == "video":
-            self._preset_menu(job)
+            self._bitrate_menu(job, n)
         else:
             self._toggle_subs(job)
 
@@ -2016,36 +2072,62 @@ class MainWindow(QMainWindow):
         elif job.sub_streams == []:                  # back from a no-subtitle preset: the usual tracks
             job.sub_streams = None
 
-    def _preset_menu(self, job: Job):
+    BITRATE_LADDER = (300, 400, 500, 600, 700, 800, 1000, 1200, 1400, 1600, 1800, 2000, 2400, 2800, 3200,
+                      3600, 4000, 4500, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000, 20000, 25000)
+
+    def _video_pill_stream(self, job: Job, n: int):
+        """(index in job.video_streams, the stream as encoded, its bitrate without an edit here) for the
+        card's n-th video pill, or None."""
+        src = job.analysis.source if job.analysis else None
+        vs = an.resolve_video_streams(self.settings, job.preset_name, job.overrides, job.video_streams, src)
+        if not (0 <= n < len(vs)):
+            return None
+        idx = vs[n]["_stream"]
+        plain = copy.deepcopy(job.video_streams if job.video_streams is not None
+                              else an.default_video_streams(self.settings, job.preset_name))
+        plain[idx].get("edits", {}).pop("video_bitrate_kbps", None)
+        base = next((v for v in an.resolve_video_streams(self.settings, job.preset_name, job.overrides, plain, src)
+                     if v["_stream"] == idx), vs[n])
+        return idx, vs[n], int(base["video_bitrate_kbps"])
+
+    def _bitrate_menu(self, job: Job, n: int):
         from PySide6.QtGui import QCursor
         from PySide6.QtWidgets import QMenu
-        m = QMenu(self)
+        found = self._video_pill_stream(job, n)
+        if found is None:
+            return
+        idx, v, default = found
+        cur = int(v["video_bitrate_kbps"])
         editable = job.state in EDITABLE
-        for p in self.settings.get("presets", []):
-            a = m.addAction(p["name"])
-            a.setCheckable(True)
-            a.setChecked(p["name"] == job.preset_name)
+        m = QMenu(self)
+        head = m.addAction(f"{v.get('label', 'Video')} video bitrate")
+        head.setEnabled(False)
+        lo, hi = default * 0.4, default * 2.0
+        vals = sorted({b for b in self.BITRATE_LADDER if lo <= b <= hi} | {default, cur}, reverse=True)
+        for b in vals:
+            a = m.addAction(f"{b}k" + ("  (default)" if b == default else "") + ("   ✓" if b == cur else ""))
             a.setEnabled(editable)
-            a.triggered.connect(lambda _=False, n=p["name"]: self._pick_preset(job, n))
+            a.triggered.connect(lambda _=False, b=b: self._set_stream_bitrate(job, idx, None if b == default else b))
         if not editable:
             m.addSeparator()
-            note = m.addAction("Can't change the preset while it's encoding or once it's encoded")
+            note = m.addAction("Can't change it while it's encoding or once it's encoded")
             note.setEnabled(False)
         m.exec(QCursor.pos())
 
-    def _pick_preset(self, job: Job, name: str):
-        if job not in self.jobs or job.state not in EDITABLE or name == job.preset_name:
+    def _set_stream_bitrate(self, job: Job, idx: int, kbps: int | None):
+        """One video stream's bitrate, from its pill on the card (None: back to the preset's)."""
+        if job not in self.jobs or job.state not in EDITABLE:
             return
-        self.set_job_preset(job, name)
-        self.log_job(job, f"Preset: {name}")
-        if self.preview.job is job:
-            self.preview.show_job(job)
-        self._refresh_job(job)
-        if self._subs_open is job:
-            self._fill_subs(job)
-
-    SUB_LANGS = ("eng", "spa", "fre", "ger", "ita", "por", "dut", "swe", "nor", "dan", "fin", "pol", "rus",
-                 "jpn", "kor", "chi", "ara", "hin", "tur", "gre", "heb", "cze", "hun", "rum", "und")
+        if job.video_streams is None:
+            job.video_streams = an.default_video_streams(self.settings, job.preset_name)
+        if not (0 <= idx < len(job.video_streams)):
+            return
+        edits = job.video_streams[idx].setdefault("edits", {})
+        if kbps is None:
+            edits.pop("video_bitrate_kbps", None)
+        else:
+            edits["video_bitrate_kbps"] = int(kbps)
+        self._overrides_changed(job)
 
     def _toggle_subs(self, job: Job):
         if self._subs_open is job:
