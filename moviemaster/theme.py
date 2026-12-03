@@ -959,6 +959,70 @@ class Spinner(QWidget):
         p.end()
 
 
+def sub_panel_qss() -> str:
+    """Style sheet for a card's subtitle panel. Set on the panel itself: the card's own sheet makes
+    every background inside it transparent, and a closer sheet wins."""
+    ar, ag, ab = ACCENT_RGB
+    fr, fg, fb = _rgb(FAILED)
+    return f"""
+QFrame#CardSubs {{ background: transparent; border: none; border-top: 1px solid {BORDER}; }}
+QPushButton#SubBtn, QPushButton#SubRemove {{ background: {BUTTON}; border: 1px solid {BUTTON_BORDER};
+    border-radius: {RADIUS}px; color: {TEXT}; }}
+QPushButton#SubBtn:hover, QPushButton#SubRemove:hover {{ background: {BUTTON_HOVER}; border-color: {BUTTON_BORDER_HOVER}; }}
+QPushButton#SubBtn:disabled, QPushButton#SubRemove:disabled {{ color: {FAINT}; border-color: {BORDER}; background: {PANEL_HI}; }}
+QPushButton#SubBtn, QPushButton#SubAdd, QPushButton#SubDone {{ padding: 3px 10px; font-weight: 600; border-radius: {RADIUS}px; }}
+QPushButton#SubBtn[menu="true"], QPushButton#SubAdd[menu="true"] {{ padding-right: 22px; }}
+QPushButton#SubBtn::menu-indicator, QPushButton#SubAdd::menu-indicator {{ subcontrol-position: right center; right: 7px; }}
+QPushButton#SubAdd {{ color: {ACCENT_HI}; background: rgba({ar},{ag},{ab},0.14); border: 1px solid rgba({ar},{ag},{ab},0.6); }}
+QPushButton#SubAdd:hover {{ background: rgba({ar},{ag},{ab},0.24); border-color: {ACCENT}; }}
+QPushButton#SubAdd:disabled {{ color: {FAINT}; background: {PANEL_HI}; border-color: {BORDER}; }}
+QPushButton#SubDone {{ background: {ACCENT}; color: {ACCENT_TEXT}; border: 1px solid {ACCENT}; padding: 3px 18px; }}
+QPushButton#SubDone:hover {{ background: {ACCENT_HI}; border-color: {ACCENT_HI}; }}
+QPushButton#SubRemove {{ padding: 0; min-width: 26px; max-width: 26px; min-height: 24px; max-height: 24px;
+    font-size: 12pt; font-weight: 600; color: {MUTED}; }}
+QPushButton#SubRemove:hover {{ color: {DANGER_TEXT}; background: rgba({fr},{fg},{fb},0.18); border-color: rgba({fr},{fg},{fb},0.6); }}
+QPushButton#SubRemove:disabled {{ color: {FAINT}; }}
+"""
+
+
+class GrabCursor(QObject):
+    """A card that can be dragged shows the grab hand on its empty space; anything on it you can click
+    or type in (buttons, clickable pills, a renamable title, text fields) keeps the normal arrow.
+    Watches the card's widgets as they come and go, so rows added later (e.g. the subtitle panel) are
+    covered too."""
+
+    @classmethod
+    def attach(cls, card: QWidget):
+        if getattr(card, "_grab_cursor", None) is None:
+            card._grab_cursor = cls(card)
+
+    def __init__(self, card: QWidget):
+        super().__init__(card)
+        card.setCursor(Qt.CursorShape.OpenHandCursor)
+        self._watch(card)
+
+    def _watch(self, w: QWidget):
+        w.installEventFilter(self)
+        for c in w.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            self._watch(c)
+            self._style(c)
+
+    @staticmethod
+    def _style(w: QWidget):
+        from PySide6.QtWidgets import QAbstractButton, QComboBox
+        if isinstance(w, (QAbstractButton, QLineEdit, QComboBox, QAbstractSpinBox)) or getattr(w, "_clickable", False):
+            w.setCursor(Qt.CursorShape.ArrowCursor)
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t == QEvent.Type.ChildAdded and isinstance(ev.child(), QWidget):
+            ev.child().installEventFilter(self)
+        elif t == QEvent.Type.ChildPolished and isinstance(ev.child(), QWidget):
+            self._watch(ev.child())                 # built by now: its type and children are known
+            self._style(ev.child())
+        return False
+
+
 class CardRow(QWidget):
     """A list row that draws its own rounded card: normal, hover, selected, finished (green) and
     failed (red)."""
@@ -1206,6 +1270,10 @@ class EditableTitle(ElideLabel):
 
     def set_editable(self, on: bool, edit_text: str = "", why_not: str = ""):
         self.editable, self.edit_text, self.why_not = bool(on), edit_text, why_not
+        if self.editable:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+        else:
+            self.unsetCursor()
         self._apply()
         if not self.editable:
             self._fade_box(False)
@@ -2452,6 +2520,7 @@ class QueueLine(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(30)
         self._timer.timeout.connect(self._tick)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)    # it can be dragged
         self._grow = 0.0                         # 0..1: hover growth (drawn up to GROW larger)
         from PySide6.QtCore import QVariantAnimation, QEasingCurve
         self._grow_anim = QVariantAnimation(self)
@@ -2790,6 +2859,11 @@ class ReorderList(QListWidget):
             self.reordered.emit()
         e.setDropAction(Qt.DropAction.IgnoreAction)   # the move is done: don't let Qt remove the row
         e.accept()
+
+    def setItemWidget(self, item, widget):
+        if isinstance(widget, CardRow):
+            GrabCursor.attach(widget)
+        super().setItemWidget(item, widget)
 
     def move_row(self, src: int, dest: int):
         """Move a row programmatically (dest counts rows before the move, like moveRows)."""

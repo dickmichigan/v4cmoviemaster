@@ -189,7 +189,7 @@ class JobItem(CardRow):
         # the subtitle pill opens this: the movie's subtitle tracks, editable right on the card
         self.subs_box = QFrame()
         self.subs_box.setObjectName("CardSubs")
-        self.subs_box.setStyleSheet(f"QFrame#CardSubs {{ background: transparent; border-top: 1px solid {theme.BORDER}; }}")
+        self.subs_box.setStyleSheet(theme.sub_panel_qss())
         self.subs_lay = QVBoxLayout(self.subs_box)
         self.subs_lay.setContentsMargins(0, 8, 0, 0)
         self.subs_lay.setSpacing(4)
@@ -2081,6 +2081,10 @@ class MainWindow(QMainWindow):
         from .library import order_subtitles
         item, w = self._items[id(job)]
         _clear_layout(w.subs_lay)
+        # Rebuild with the panel hidden: new rows on a visible panel stay hidden until the event loop
+        # shows them, so they'd count for nothing in the height worked out below (a squashed panel).
+        w.subs_box.hide()
+        w.subs_box.setStyleSheet(theme.sub_panel_qss())     # the current colours (the theme may have changed)
         editable = job.state in EDITABLE
         subs = an.resolve_sub_streams(job.analysis, job.sub_streams if job.sub_streams is not None
                                       else an.default_sub_streams(job.analysis))
@@ -2099,7 +2103,9 @@ class MainWindow(QMainWindow):
             row.setSpacing(6)
             lang = ff.LANG_NAMES.get(str(st.get("language", "")).lower(), st.get("label") or "Unknown")
             lb = QPushButton(lang)
-            lb.setObjectName("Flat")
+            lb.setObjectName("SubBtn")
+            lb.setProperty("menu", True)
+            lb.setMinimumWidth(112)
             lb.setEnabled(editable)
             lb.setToolTip("Change the language")
             lm = QMenu(lb)
@@ -2118,19 +2124,21 @@ class MainWindow(QMainWindow):
                                    tooltip="subtitle_1 in the manifest, the player's default"))
             else:
                 mk = QPushButton("Make main")
-                mk.setObjectName("Flat")
+                mk.setObjectName("SubBtn")
+                mk.setToolTip("Make this the main track (subtitle_1 in the manifest, the player's default)")
                 mk.setEnabled(editable)
                 mk.clicked.connect(lambda _=False, i=idx: self._sub_set(job, i, {"main": True}))
                 row.addWidget(mk)
             rm = QPushButton("×")
-            rm.setObjectName("Flat")
+            rm.setObjectName("SubRemove")
             rm.setToolTip("Remove this subtitle track")
             rm.setEnabled(editable)
             rm.clicked.connect(lambda _=False, i=idx: self._sub_remove(job, i))
             row.addWidget(rm)
             w.subs_lay.addLayout(row)
         add = QPushButton("＋  Add subtitle")
-        add.setObjectName("Flat")
+        add.setObjectName("SubAdd")
+        add.setProperty("menu", True)
         add.setEnabled(editable)
         am = QMenu(add)
         pv = an.build_preview(job.analysis, self.settings, job.preset_name, job.overrides, job.video_streams,
@@ -2149,7 +2157,7 @@ class MainWindow(QMainWindow):
         bottom.addWidget(add)
         bottom.addStretch(1)
         done = QPushButton("Done")
-        done.setObjectName("Flat")
+        done.setObjectName("SubDone")
         done.clicked.connect(self._close_subs)
         bottom.addWidget(done)
         w.subs_lay.addLayout(bottom)
