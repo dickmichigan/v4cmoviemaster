@@ -995,7 +995,7 @@ class MainWindow(QMainWindow):
         self.nav_settings = theme.NavButton("Settings")
         self.update_badge = theme.TabBadge(20)          # up arrow: an update is waiting (Settings → Updates)
         self.nav_settings.add_badge(self.update_badge)
-        # while the page is being built, the tab turns process yellow (after 0.1 s; see _build_settings_page)
+        # clicked while its page is still being built: the tab turns process yellow (see _build_settings_page)
         self._settings_building = False
         self.nav_settings.clicked.connect(lambda: self.show_page(2))
         self.nav_settings.installEventFilter(self)   # hover: start building the page before the click
@@ -1227,7 +1227,7 @@ class MainWindow(QMainWindow):
                 b.setChecked(False)
             return
         if i == 2 and cur != 2:
-            self._ensure_settings_page()
+            self._ensure_settings_page(clicked=True)
         self.pages.setCurrentIndex(i)
         self.nav_encode.setChecked(i == 0)
         self.nav_library.setChecked(i == 1)
@@ -2852,15 +2852,15 @@ class MainWindow(QMainWindow):
         import json
         return json.dumps(self.settings, sort_keys=True, default=str)
 
-    def _build_settings_page(self):
+    def _build_settings_page(self, clicked: bool = False):
         """Building the page takes a moment (well under a second, longer on a slow PC). It's built in
-        steps; between them the window handles its timers (not clicks or keys), so after 0.1 s the
-        Settings tab turns process yellow until it's ready."""
+        steps; between them the window handles its timers (not clicks or keys). Once the Settings tab
+        has been clicked (``clicked``, or pressed while a hover started the build), it turns process
+        yellow until the page is ready; a build started by hovering alone shows nothing."""
         if self._settings_building:
             return
         self._settings_building = True
         old = self.settings_page
-        started = time.monotonic()
         tab = self.nav_settings
 
         def loading(on: bool):
@@ -2870,8 +2870,13 @@ class MainWindow(QMainWindow):
                 tab.style().polish(tab)
                 tab.repaint()
 
+        def pressed() -> bool:           # the tab is being clicked (the click itself waits for the build)
+            from PySide6.QtGui import QCursor
+            return bool(QApplication.mouseButtons() & Qt.MouseButton.LeftButton) and \
+                tab.rect().contains(tab.mapFromGlobal(QCursor.pos()))
+
         def tick():
-            if time.monotonic() - started >= 0.1:
+            if clicked or pressed():
                 loading(True)
             QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
         try:
@@ -2900,12 +2905,12 @@ class MainWindow(QMainWindow):
         page.update_install.connect(self.install_update)
         self._show_update_state()
 
-    def _ensure_settings_page(self):
+    def _ensure_settings_page(self, clicked: bool = False):
         """Build the Settings page once and keep it. It's rebuilt only when the saved settings were
         changed somewhere else since (and it has no unsaved edits of its own)."""
         page = self.settings_page
         if page is None or (getattr(page, "_source", None) != self._settings_key() and not page.is_dirty()):
-            self._build_settings_page()
+            self._build_settings_page(clicked)
 
     def _leave_settings(self) -> bool:
         """Leaving the Settings page: unsaved changes? Save / Discard / Stay. True = may leave."""
