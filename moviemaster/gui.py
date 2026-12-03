@@ -2036,6 +2036,9 @@ class MainWindow(QMainWindow):
         self._refresh_job(job)
         if self.preview.job is job:
             self.preview.q_title.setText(title)
+        # no metadata yet: the new name may be what OMDb knows it as, so search with it
+        if self._meta_missing(job) and self.settings.get("omdb_api_key", "").strip():
+            self._card_meta_lookup(job)
 
     def _on_meta_early(self, job: Job, meta, error):
         """The metadata lookup done first thing after adding a movie (the rest is still analysing)."""

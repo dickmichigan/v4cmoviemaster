@@ -214,7 +214,8 @@ def _queries(title: str) -> list[str]:
 # corrected word swaps them for common ones ("godfather": "fat", "ath"). Candidates are the
 # one-slip edits of each word, ranked by how much more English they look, minus a cost for
 # the kind of slip (a swap or a doubled letter is cheaper than a stray or missing letter).
-SPELLING_VARIANTS = 8                   # titles looked up (all at once) when nothing else matched
+SPELLING_VARIANTS = 8                   # titles tried when nothing else matched
+SPELLING_WAVE = 2                       # of those, looked up at the same time (stops at the first match)
 PLURAL_VARIANTS = 2                     # of those, ones with an "s" added or dropped
 PLAUSIBLE_WORD = 3.0                    # _english() score above which a word looks correctly spelled
 _LETTERS = "abcdefghijklmnopqrstuvwxyz"
@@ -285,22 +286,22 @@ def spelling_variants(title: str, limit: int = SPELLING_VARIANTS) -> list[str]:
 
 
 def spelling_match(key: str, title: str, year) -> dict | None:
-    """Look the spelling variants up on OMDb all at once; the closest hit, or None."""
+    """Look the spelling variants up on OMDb, likeliest first, a couple at a time (quick, but
+    without spending requests past the first match); the first close hit, or None."""
     from concurrent.futures import ThreadPoolExecutor
     variants = spelling_variants(title)
-    if not variants:
-        return None
 
     def get(t):
         try:
             return omdb_lookup(key, t, None)
         except MetadataError:
             return None
-    with ThreadPoolExecutor(max_workers=len(variants)) as ex:
-        hits = [m for m in ex.map(get, variants) if m]
-    best = max(hits, key=lambda m: title_score(title, year, m["title"], m.get("year")), default=None)
-    if best is not None and title_score(title, year, best["title"], best.get("year")) >= MATCH_THRESHOLD:
-        return best
+    with ThreadPoolExecutor(max_workers=SPELLING_WAVE) as ex:
+        for i in range(0, len(variants), SPELLING_WAVE):
+            hits = [m for m in ex.map(get, variants[i:i + SPELLING_WAVE]) if m]
+            best = max(hits, key=lambda m: title_score(title, year, m["title"], m.get("year")), default=None)
+            if best is not None and title_score(title, year, best["title"], best.get("year")) >= MATCH_THRESHOLD:
+                return best
     return None
 
 
@@ -329,8 +330,8 @@ def fuzzy_match(key: str, title: str, year) -> str | None:
             sc = title_score(title, year, c.get("Title", ""), c.get("Year"))
             if sc > best_score and c.get("imdbID"):
                 best, best_score = c["imdbID"], sc
-        if best_score >= 0.97:
-            break                                  # as good as it gets: no more searches
+        if best_score >= MATCH_THRESHOLD:
+            break                                  # a match: no more searches (they cost requests)
     return best if best_score >= MATCH_THRESHOLD else None
 
 
