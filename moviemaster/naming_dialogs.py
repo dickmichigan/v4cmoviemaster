@@ -261,3 +261,86 @@ class DeleteDialog(QDialog):
     def _go(self):
         self.confirmed = True
         self.accept()
+
+
+class ExportKeyDialog(QDialog):
+    """Package logins into one all-in-one key file (.v4ckey): the current Bunny.net / OMDb /
+    OpenSubtitles logins (ticked) and any saved logins. The file is encrypted: only V4C Movie Master
+    opens it, by Import Key or by dropping it onto the window."""
+
+    def __init__(self, parent, settings: dict):
+        super().__init__(parent)
+        from . import profiles
+        self.setWindowTitle("Export a key file")
+        self.settings = settings
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setSpacing(8)
+        h = QLabel("Export a key file")
+        h.setStyleSheet("font-size: 12pt; font-weight: 600;")
+        lay.addWidget(h)
+        intro = QLabel("One encrypted file with the logins you tick: import it on another PC with "
+                       "Import Key, or drop it onto the window.")
+        intro.setWordWrap(True)
+        intro.setObjectName("Muted")
+        lay.addWidget(intro)
+        self.items = []               # (checkbox, kind, name, values)
+        for kind in profiles.LOGIN_KINDS:
+            label, keys = profiles.KINDS[kind]
+            cur = {k: settings.get(k) for k in keys if settings.get(k)}
+            if cur:
+                hint = cur.get("bunny_storage_zone") or cur.get("opensubtitles_username") or ""
+                self._add(f"Current {label} login" + (f"  ({hint})" if hint else ""), kind, f"{label} (current)", cur, True)
+            for name in profiles.list_profiles(kind):
+                try:
+                    vals = profiles.load(kind, name)
+                except Exception:
+                    continue
+                self._add(f"Saved {label} login: {name}", kind, name, vals, False)
+        if not self.items:
+            none = QLabel("No logins are filled in yet.")
+            none.setObjectName("Muted")
+            lay.addWidget(none)
+        for cb, *_ in self.items:
+            lay.addWidget(cb)
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        go = QPushButton("Export…")
+        go.setObjectName("Primary")
+        go.setEnabled(bool(self.items))
+        go.clicked.connect(self._export)
+        btns.addWidget(cancel)
+        btns.addWidget(go)
+        lay.addSpacing(6)
+        lay.addLayout(btns)
+        self.setMinimumWidth(440)
+
+    def _add(self, text, kind, name, values, on):
+        cb = QCheckBox(text)
+        cb.setChecked(on)
+        self.items.append((cb, kind, name, values))
+
+    def _export(self):
+        from pathlib import Path
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        from . import profiles
+        chosen = [(k, n, v) for cb, k, n, v in self.items if cb.isChecked()]
+        if not chosen:
+            QMessageBox.information(self, "Export a key file", "Tick at least one login.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save the key file",
+                                              str(Path.home() / f"V4C Movie Master keys{profiles.KEY_EXT}"),
+                                              f"V4C key files (*{profiles.KEY_EXT})")
+        if not path:
+            return
+        try:
+            out = profiles.export_key_file(path, chosen)
+        except profiles.ProfileError as e:
+            QMessageBox.warning(self, "Export a key file", str(e))
+            return
+        self.saved_path = str(out)
+        QMessageBox.information(self, "Export a key file",
+                                f"Saved {len(chosen)} login(s) to\n{out}\n\nKeep it private: it opens your accounts.")
+        self.accept()

@@ -427,10 +427,12 @@ class StreamsController:
             menu.addSeparator()
         menu.addAction("From a subtitle file…", lambda: self._add_sub_file(button))
         from . import opensubs
-        act = menu.addAction("Download from OpenSubtitles…", lambda: self._add_sub_download(button))
-        if not opensubs.configured(self.settings):
-            act.setEnabled(False)
-            act.setText("Download from OpenSubtitles…  (add an API key in Settings → OpenSubtitles)")
+        if opensubs.configured(self.settings):
+            menu.addAction("Download from OpenSubtitles…", lambda: self._add_sub_download(button))
+        else:                       # no key: the reminder bubble by the status dot explains (Import Key)
+            win = button.window()
+            menu.addAction("Download from OpenSubtitles…  (needs an API key)",
+                           lambda: win.remind_credentials("OpenSubtitles") if hasattr(win, "remind_credentials") else None)
         menu.exec(button.mapToGlobal(QPoint(16, button.height() // 2)))
 
     def _add_sub_file(self, parent: QWidget):

@@ -251,6 +251,10 @@ class SettingsPage(QWidget):
     key_checked = Signal()                         # Test connection checked a Bunny.net API key
     update_check = Signal()                        # Updates tab: "Check for updates" pressed
     update_install = Signal()                      # Updates tab: "Update and restart…" pressed
+    import_key = Signal()                          # Credentials: Import Key…
+    export_key = Signal()                          # Credentials / General: Export key file…
+    install_packages = Signal()                    # Credentials: Install packages (FFmpeg + OCR)
+    clear_data = Signal()                          # General: Clear local save data…
 
     def __init__(self, settings: dict, parent=None):
         super().__init__(parent)
@@ -269,7 +273,7 @@ class SettingsPage(QWidget):
         # and the services and tools (in the same order as the status pills in the top bar).
         left = [(self._general_tab(), "General"), (self._presets_tab(), "Encoding presets"),
                 (self.theme_tab, "Theme"), (self._updates_tab(), "Updates")]
-        right = [(self._ffmpeg_tab(), "FFmpeg"), (self._ocr_tab(), "Subtitle OCR"),
+        right = [(self._credentials_tab(), "Credentials"), (self._ffmpeg_tab(), "FFmpeg"), (self._ocr_tab(), "Subtitle OCR"),
                  (self._opensubs_tab(), "OpenSubtitles"), (self._metadata_tab(), "OMDb"),
                  (self._bunny_tab(), "Bunny.net")]
         for widget, name in left + right:
@@ -365,6 +369,79 @@ class SettingsPage(QWidget):
                 b.style().polish(b)
             if name == "Bunny.net":
                 _TabShield.set(b, shield)
+
+    # ------------------------------------------------------------------ Credentials
+    CRED_ROWS = (("ACCOUNTS", ("Bunny.net", "OMDb", "OpenSubtitles")), ("PACKAGES", ("FFmpeg", "Subtitle OCR")))
+    DOT = {"ok": "#5fd17a", "missing": "#f2c14e", "error": "#f0565a"}
+
+    def _credentials_tab(self) -> QWidget:
+        """Every account and package in one place (the status dot in the top bar opens this)."""
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(*TAB_MARGINS)
+        v.setSpacing(10)
+        intro = QLabel("Everything the app needs, in one place. Import a key file (or drop one onto the "
+                       "window like a movie) to fill in logins; export one to move them to another PC.")
+        intro.setWordWrap(True)
+        intro.setObjectName("Muted")
+        v.addWidget(intro)
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+        for text, icon, sig in (("Import Key…", theme.key_icon(theme.TEXT), self.import_key),
+                                ("Export key file…", theme.key_icon(theme.MUTED), self.export_key),
+                                ("Install packages", theme.package_icon(theme.TEXT), self.install_packages)):
+            b = QPushButton(text)
+            b.setIcon(icon)
+            b.clicked.connect(sig.emit)
+            btns.addWidget(b)
+            if text.startswith("Install"):
+                self.cred_install_btn = b
+        btns.addStretch(1)
+        v.addLayout(btns)
+        self.cred_rows = {}
+        for title, names in self.CRED_ROWS:
+            v.addSpacing(6)
+            v.addWidget(_section_label(title))
+            for name in names:
+                row = QHBoxLayout()
+                row.setSpacing(10)
+                dot = QLabel("●")
+                dot.setFixedWidth(16)
+                lab = QLabel(f"<b>{name}</b>")
+                lab.setFixedWidth(130)
+                txt = QLabel("")
+                txt.setObjectName("Muted")
+                txt.setWordWrap(True)
+                go = QPushButton("Set up  ›")
+                go.setObjectName("Flat")
+                go.clicked.connect(lambda _=False, n=name: self.show_tab(n))
+                row.addWidget(dot)
+                row.addWidget(lab)
+                row.addWidget(txt, 1)
+                row.addWidget(go)
+                v.addLayout(row)
+                self.cred_rows[name] = (dot, txt, go)
+        v.addStretch(1)
+        return w
+
+    def set_credentials_status(self, status: dict):
+        """``status``: name -> (state "ok" / "missing" / "error", text), from the main window."""
+        for name, (dot, txt, go) in getattr(self, "cred_rows", {}).items():
+            state, text = status.get(name, ("missing", ""))
+            dot.setStyleSheet(f"color: {self.DOT.get(state, self.DOT['missing'])}; font-size: 13pt;")
+            txt.setText(text)
+            go.setText("Open  ›" if state == "ok" else "Set up  ›")
+        pk = [n for n in ("FFmpeg", "Subtitle OCR") if status.get(n, ("ok",))[0] != "ok"]
+        if hasattr(self, "cred_install_btn"):
+            self.cred_install_btn.setEnabled(bool(pk))
+            self.cred_install_btn.setToolTip("Installs " + " and ".join(pk) if pk else "Everything is installed")
+        overall = "error" if status.get("Bunny.net", ("ok",))[0] != "ok" else \
+            "warn" if any(v[0] != "ok" for v in status.values()) else "copy"
+        for n, b in zip(self._section_names, self._section_btns):
+            if n == "Credentials" and b.property("state") != overall:
+                b.setProperty("state", overall)
+                b.style().unpolish(b)
+                b.style().polish(b)
 
     # ------------------------------------------------------------------ Updates
     def _updates_tab(self) -> QWidget:
@@ -616,6 +693,13 @@ class SettingsPage(QWidget):
             self.dup_combos[key] = combo
             f.addRow(label, _hinted(combo, hint))
 
+        f.addRow(_section_label("CREDENTIALS"))
+        exp = QPushButton("Export key file…")
+        exp.setIcon(theme.key_icon(theme.MUTED))
+        exp.clicked.connect(lambda: self.export_key.emit())
+        f.addRow("All-in-one key:", _hinted(exp, "Packs your Bunny.net, OMDb and OpenSubtitles logins (any or all, "
+                                            "current or saved) into one encrypted .v4ckey file. Import it with "
+                                            "Import Key, or drop it onto the window."))
         f.addRow(_section_label("SUBTITLES"))
         self.extract_subs = QCheckBox("Extract embedded subtitles and convert them to .vtt")
         self.extract_subs.setChecked(self.s.get("extract_subtitles", True))
@@ -636,6 +720,14 @@ class SettingsPage(QWidget):
         self.audio_lang = QLineEdit(self.s.get("preferred_audio_language", ""))
         self.audio_lang.setPlaceholderText("e.g. eng. Empty = the file's default audio track")
         f.addRow("Preferred audio language:", self.audio_lang)
+
+        f.addRow(_section_label("RESET"))
+        clear = QPushButton("Clear Local Save Data…")
+        clear.setObjectName("Danger")
+        clear.clicked.connect(lambda: self.clear_data.emit())
+        f.addRow("", _hinted(clear, "Back to a fresh install: removes every setting, saved login, credential, "
+                                    "custom theme and preset from this PC, then restarts the app. Your encoded "
+                                    "movies and the server are not touched."))
         return w
 
     def _ocr_tab(self) -> QWidget:

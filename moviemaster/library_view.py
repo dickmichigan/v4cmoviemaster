@@ -1058,8 +1058,11 @@ class LibraryPage(QWidget):
     def _start_uploads(self):
         s = self._settings()
         if not all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname")):
-            QMessageBox.warning(self, "Bunny.net", "Set the storage zone, password and CDN hostname in "
-                                "Settings → Bunny.net first.")
+            if hasattr(self.win, "remind_credentials"):
+                self.win.remind_credentials("Bunny.net")        # the bubble by the status dot
+            else:
+                QMessageBox.warning(self, "Bunny.net", "Set the storage zone, password and CDN hostname in "
+                                    "Settings → Bunny.net first.")
             return
         by_name = {p.name: p for p in self.packages}
         todo = [by_name[n] for n in self._upload_range() if n in by_name and self._eligible(by_name[n])]

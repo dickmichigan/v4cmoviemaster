@@ -413,3 +413,21 @@ def restart(env: dict | None = None) -> None:
     else:
         kw["start_new_session"] = True
     subprocess.Popen(cmd, **kw)
+
+
+def relaunch(env: dict | None = None) -> None:
+    """Start this app again (no update involved): the installed .exe, or app.py from source. The caller
+    then quits this copy."""
+    env = dict(env or os.environ)
+    env["V4C_JUST_UPDATED"] = "1"            # don't self-update in the middle of a plain restart
+    if getattr(sys, "frozen", False):
+        cmd, cwd = [sys.executable], str(app_dir())
+    else:
+        cmd, cwd = [python_exe(), str(ROOT / "app.py")], str(ROOT)
+    kw = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+          "stderr": subprocess.DEVNULL, "close_fds": True}
+    if sys.platform == "win32":
+        kw["creationflags"] = 0x00000008 | 0x00000200
+    else:
+        kw["start_new_session"] = True
+    subprocess.Popen(cmd, **kw)

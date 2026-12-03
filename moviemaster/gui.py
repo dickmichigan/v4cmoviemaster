@@ -13,7 +13,8 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from html import escape
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
@@ -768,6 +769,9 @@ class PreviewPanel(QWidget):
     def _lookup(self):
         if self.job is None:
             return
+        if not self.win.settings.get("omdb_api_key", "").strip():
+            self.win.remind_credentials("OMDb")               # no key: the bubble by the status dot
+            return
         t = self.q_title.text().strip()
         y = self.q_year.text().strip()
         self.lookup_spin.start()
@@ -812,6 +816,7 @@ _DRAG_EVENTS = frozenset((QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Ty
 
 class MainWindow(QMainWindow):
     _admin_checked = Signal()                     # background Bunny.net account-key check finished
+    _bunny_checked = Signal(str, str)             # Bunny.net connection check: "ok" / "fail", message
 
     def __init__(self):
         super().__init__()
@@ -897,15 +902,13 @@ class MainWindow(QMainWindow):
         self.nav_settings.installEventFilter(self)   # hover: start building the page before the click
         tl.addWidget(self.nav_settings)
         self.nav_encode.setChecked(True)
-        tl.addSpacing(18)
-        self.tool_pills = QWidget()
-        self.tool_pills.setStyleSheet("background: transparent;")
-        self.tool_pills.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.tool_pills_lay = QHBoxLayout(self.tool_pills)
-        self.tool_pills_lay.setContentsMargins(0, 0, 0, 0)
-        self.tool_pills_lay.setSpacing(6)
-        tl.addWidget(self.tool_pills)
         tl.addStretch(1)
+        # The status pills (FFmpeg, OCR, OpenSubtitles, OMDb, Bunny.net) were replaced by one glowing
+        # status dot; _update_tool_pills still works out each one's state (Settings' tabs and the
+        # Credentials section use them). _tool_pill() is kept for if the pills come back.
+        self.status_dot = theme.StatusDot()
+        self.status_dot.clicked.connect(lambda: self.open_settings("Credentials"))
+        tl.addWidget(self.status_dot)
         root.addWidget(top)
 
         # ---- body
@@ -1088,6 +1091,14 @@ class MainWindow(QMainWindow):
 
         # drag & drop anywhere in the window
         self.overlay = DropOverlay(central)
+        # reminder bubble beside the status dot (missing credentials / packages); fades out by itself
+        self.bubble = theme.SpeechBubble(central)
+        self.bubble.action.connect(self._bubble_action)
+        self._bubble_hide = QTimer(self)
+        self._bubble_hide.setSingleShot(True)
+        self._bubble_hide.setInterval(25000)
+        self._bubble_hide.timeout.connect(self.bubble.fade_out)
+        self._bunny_checked.connect(self._on_bunny_checked)
         self._overlay_timer = QTimer(self)
         self._overlay_timer.setSingleShot(True)
         self._overlay_timer.timeout.connect(self.overlay.hide)
@@ -1101,6 +1112,7 @@ class MainWindow(QMainWindow):
         self._library_count(sum(1 for p in self.library.packages if not p.upload))
         self.log_app("Ready. Drop movie files anywhere on the window.")
         QTimer.singleShot(400, self._first_run_ffmpeg_check)
+        QTimer.singleShot(700, self.check_bunny)       # the status dot (and the launch reminder) follow it
         self._init_updates()
 
     # ------------------------------------------------------------------ pages
@@ -1284,13 +1296,17 @@ class MainWindow(QMainWindow):
                 self._overlay_timer.start(80)
                 return False
             md = ev.mimeData()
-            if not md.hasUrls() or not any(Path(u.toLocalFile()).suffix.lower() in VIDEO_EXTS
+            from .profiles import KEY_EXT, is_key_file
+            if not md.hasUrls() or not any(Path(u.toLocalFile()).suffix.lower() in VIDEO_EXTS | {KEY_EXT, ".json"}
                                             or Path(u.toLocalFile()).is_dir() for u in md.urls()):
                 return False
             ev.acceptProposedAction()
             if t == QEvent.Type.Drop:
                 self._overlay_timer.stop()
                 self.overlay.hide()
+                keys = [u.toLocalFile() for u in md.urls() if is_key_file(u.toLocalFile())]
+                for k in keys:                      # a key / login file: import it, like a movie is queued
+                    self.import_key(k)
                 paths = video_paths(md.urls())
                 if paths:
                     self.add_files(paths, pulse=True)
@@ -1333,7 +1349,10 @@ class MainWindow(QMainWindow):
     SHORT_NAMES = {"Subtitle OCR": "OCR", "Bunny.net": "Bunny", "OpenSubtitles": "OpenSubs"}
 
     def _fit_top_bar(self):
-        """Short pill names when the window is too narrow for the full ones."""
+        """(Was: short pill names in a narrow window. The pills are gone; the bubble follows the dot.)"""
+        if getattr(self, "bubble", None) is not None and self.bubble.isVisible():
+            self.bubble.reposition()
+        return
         if not hasattr(self, "top_bar"):
             return
         want = self._full_bar_width() > self.centralWidget().width() - 24
@@ -1399,58 +1418,232 @@ class MainWindow(QMainWindow):
         return state
 
     def _update_tool_pills(self):
-        _clear_layout(self.tool_pills_lay)
+        """Work out each tool's / account's state (for the status dot, Settings' tabs and the
+        Credentials section)."""
         s = self.settings
-        ok_ff = ff.find_tool("ffmpeg", s.get("ffmpeg_path", "")) and ff.find_tool("ffprobe", s.get("ffprobe_path", ""))
-        self.tool_pills_lay.addWidget(self._tool_pill("FFmpeg", "copy" if ok_ff else "error",
-                                                      ok_ff or "ffmpeg not found", "FFmpeg"))
-        if not ok_ff:
-            get = QPushButton("Download ffmpeg")
-            get.setObjectName("Primary")
-            get.setFixedHeight(22)
-            get.setStyleSheet("padding: 0 10px; font-size: 9pt;")
-            get.clicked.connect(self.download_ffmpeg)
-            self.tool_pills_lay.addWidget(get)
+        ok_ff = bool(ff.find_tool("ffmpeg", s.get("ffmpeg_path", "")) and ff.find_tool("ffprobe", s.get("ffprobe_path", "")))
         ocr = bs.find_tesseract(s.get("tesseract_path", ""))
-        self.tool_pills_lay.addWidget(self._tool_pill(
-            "Subtitle OCR", "copy" if ocr else "warn",
-            f"Tesseract OCR found ({ocr}): picture-based subtitles (Blu-ray PGS, DVD VobSub) can be "
-            f"turned into text .vtt files" if ocr else
-            "Tesseract OCR not found: picture-based subtitles (Blu-ray PGS, DVD VobSub) will be skipped. "
-            "Text subtitles still work. Click Install OCR to set it up.", "Subtitle OCR"))
-        if not ocr:
-            get = QPushButton("Install OCR")
-            get.setFixedHeight(22)
-            get.setStyleSheet("padding: 0 10px; font-size: 9pt;")
-            get.setToolTip("Download and set up Tesseract OCR for picture-based subtitles (~50 MB)")
-            get.clicked.connect(self.install_ocr)
-            self.tool_pills_lay.addWidget(get)
         os_ok = bool(s.get("opensubtitles_api_key", "").strip())
-        self.tool_pills_lay.addWidget(self._tool_pill("OpenSubtitles", "copy" if os_ok else "warn",
-                                                      ("Missing subtitles are downloaded from OpenSubtitles"
-                                                       if s.get("opensubtitles_auto", True) else
-                                                       "OpenSubtitles ready: + Add subtitle stream → Download")
-                                                      if os_ok else "No OpenSubtitles API key", "OpenSubtitles"))
-        key = s.get("omdb_api_key", "").strip()
-        self.tool_pills_lay.addWidget(self._tool_pill("OMDb", "copy" if key else "warn",
-                                                      "Movie metadata from OMDb (IMDb data)" if key else
-                                                      "No OMDb API key: titles come from file names", "OMDb"))
-        bunny = all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname"))
+        key = bool(s.get("omdb_api_key", "").strip())
+        bunny = self._bunny_configured()
+        conn = getattr(self, "_bunny_conn", "")
         shield = bunny and self._bunny_admin_state() == "ok"
-        tip = s.get("bunny_cdn_hostname") or "Not configured"
-        if shield:
-            tip += "\nAccount API key connected: removed movies are cleared from the CDN cache straight away"
-        self.tool_pills_lay.addWidget(self._tool_pill("Bunny.net", "copy" if bunny else "error", tip, "Bunny.net",
-                                                      shield=shield))
         self._tool_states = {
             "FFmpeg": "copy" if ok_ff else "error", "Subtitle OCR": "copy" if ocr else "warn",
             "OpenSubtitles": "copy" if os_ok else "warn", "OMDb": "copy" if key else "warn",
-            "Bunny.net": "copy" if bunny else "error"}
+            "Bunny.net": "copy" if bunny and conn != "fail" else "error"}
         self._bunny_shield = shield
         if self.settings_page is not None:
             self.settings_page.set_section_states(self._tool_states, shield)
-        # The pills never get squeezed: the preset drop-down gives up width instead.
-        self.tool_pills.setMinimumWidth(self.tool_pills_lay.sizeHint().width())
+            self.settings_page.set_credentials_status(self.credentials_status())
+        self._update_status_dot()
+
+    # ------------------------------------------------------------------ status dot + reminder bubble
+    def _bunny_configured(self) -> bool:
+        return all(self.settings.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname"))
+
+    def credentials_status(self) -> dict:
+        """name -> (state "ok" / "missing" / "error", text) for the dot, the bubble and Settings."""
+        st = getattr(self, "_tool_states", {})
+        conn, msg = getattr(self, "_bunny_conn", ""), getattr(self, "_bunny_msg", "")
+        bunny = ("missing", "Not set up: needed for uploading") if not self._bunny_configured() else \
+            ("error", f"Can't connect: {msg}" if msg else "Can't connect") if conn == "fail" else \
+            ("ok", "Connected" if conn == "ok" else "Checking the connection…")
+        return {
+            "Bunny.net": bunny,
+            "OMDb": ("ok", "API key set") if self.settings.get("omdb_api_key", "").strip() else
+                    ("missing", "No API key: titles come from file names"),
+            "OpenSubtitles": ("ok", "API key set") if self.settings.get("opensubtitles_api_key", "").strip() else
+                             ("missing", "No API key: no subtitle downloads"),
+            "FFmpeg": ("ok", "Installed") if st.get("FFmpeg") == "copy" else ("missing", "Not installed: needed to encode"),
+            "Subtitle OCR": ("ok", "Installed") if st.get("Subtitle OCR") == "copy" else
+                            ("missing", "Not installed: picture subtitles are skipped"),
+        }
+
+    CRED_NAMES = ("Bunny.net", "OMDb", "OpenSubtitles")
+    PACKAGE_NAMES = ("FFmpeg", "Subtitle OCR")
+
+    def _update_status_dot(self):
+        if not hasattr(self, "status_dot"):
+            return
+        cs = self.credentials_status()
+        red = cs["Bunny.net"][0] != "ok"
+        missing = [n for n, (state, _t) in cs.items() if state != "ok" and n != "Bunny.net"]
+        state = "red" if red else "yellow" if missing else "green"
+        lines = [f"{'●' if v[0] == 'ok' else '○'} {n}: {v[1]}" for n, v in cs.items()]
+        self.status_dot.set_state(state, "\n".join(lines) + "\n\nClick to open Settings → Credentials")
+
+    def _bubble_text(self, context: str = "") -> tuple[str, str, str] | None:
+        """(html, action kind "key" / "packages", button label) for the reminder, or None if all's set.
+        ``context``: the account just needed ("Bunny.net", "OMDb", "OpenSubtitles"), if any."""
+        cs = self.credentials_status()
+        drop = "Import a key file, or drop one onto the window."
+        if context and cs.get(context, ("ok",))[0] != "ok":
+            need = {"Bunny.net": "uploading", "OMDb": "movie metadata (titles, years, posters)",
+                    "OpenSubtitles": "downloading subtitles"}.get(context, "this")
+            return (f"<b>{context} isn't set up.</b> Its credentials are needed for {need}. {drop}", "key", "Import Key")
+        creds = [n for n in self.CRED_NAMES if cs[n][0] != "ok"]
+        if creds:
+            uses = {"Bunny.net": "uploading", "OMDb": "movie metadata", "OpenSubtitles": "subtitle downloads"}
+            needs = [uses[n] for n in creds]
+            needs = ", ".join(needs[:-1]) + " and " + needs[-1] if len(needs) > 1 else needs[0]
+            if cs["Bunny.net"][0] == "error":
+                head = f"<b>Bunny.net can't connect</b> ({escape(cs['Bunny.net'][1].split(': ', 1)[-1].rstrip('.'))})."
+                others = [n for n in creds if n != "Bunny.net"]
+                if others:
+                    head += " Also missing: " + ", ".join(others) + "."
+            else:
+                head = "<b>Credentials are missing:</b> " + ", ".join(creds) + "."
+            return (f"{head} They're needed for {needs}. {drop}", "key", "Import Key")
+        pkgs = [n for n in self.PACKAGE_NAMES if cs[n][0] != "ok"]
+        if pkgs:
+            return (f"<b>Packages are missing:</b> {', '.join(pkgs)}. Install them in one go.",
+                    "packages", "Install Packages")
+        return None
+
+    def remind_credentials(self, context: str = "") -> bool:
+        """Show the reminder bubble by the status dot (at launch, or when a missing account is needed).
+        Returns True if something is missing."""
+        msg = self._bubble_text(context)
+        if msg is None:
+            if getattr(self, "bubble", None) is not None:
+                self.bubble.fade_out()
+            return False
+        html, kind, label = msg
+        icon = theme.key_icon(theme.TEXT) if kind == "key" else theme.package_icon(theme.TEXT)
+        self.bubble.show_at(self.status_dot, html, kind, label, icon)
+        self._bubble_hide.start()
+        return True
+
+    def _bubble_action(self, kind: str):
+        self.bubble.fade_out()
+        if kind == "key":
+            self.import_key()
+        elif kind == "packages":
+            self.install_packages()
+
+    def check_bunny(self):
+        """Background check that the Bunny.net storage login works (the dot goes red if it doesn't)."""
+        if not self._bunny_configured():
+            self._on_bunny_checked("", "")              # nothing to check: red (and the launch reminder)
+            return
+        settings = dict(self.settings)
+
+        def work():
+            from .bunny import BunnyStorage
+            try:
+                BunnyStorage(settings).list_dir(settings.get("bunny_base_path", "").strip("/"))
+                self._bunny_checked.emit("ok", "")
+            except Exception as e:
+                self._bunny_checked.emit("fail", str(e))
+        threading.Thread(target=work, daemon=True, name="bunny-check").start()
+
+    def _on_bunny_checked(self, result: str, msg: str):
+        self._bunny_conn, self._bunny_msg = result, self._redact(msg)
+        self._update_tool_pills()
+        if not getattr(self, "_launch_reminded", False):        # once per launch, when the state is known
+            self._launch_reminded = True
+            QTimer.singleShot(400, self.remind_credentials)
+
+    # ------------------------------------------------------------------ key files + packages
+    def import_key(self, path: str | None = None):
+        """Import an all-in-one key file (or a single login preset file): every login is saved as a
+        saved login, and the ones for accounts that aren't set up (or don't work) are used right away."""
+        from . import profiles
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import a key file", str(Path.home()),
+                                                  f"V4C key files (*{profiles.KEY_EXT} *.json);;All files (*)")
+            if not path:
+                return
+        try:
+            logins = profiles.import_key_file(path)
+        except profiles.ProfileError as e:
+            self.log_app(f"✘ {e}")
+            QMessageBox.warning(self, "Import key", str(e))
+            return
+        cs = self.credentials_status()
+        status_of = {"bunny": "Bunny.net", "metadata": "OMDb", "opensubtitles": "OpenSubtitles"}
+        new, used, kept, seen = dict(self.settings), [], [], set()
+        for kind, name, values in logins:
+            label = status_of[kind]
+            if kind not in seen and cs[label][0] != "ok":
+                new.update(values)
+                used.append(f"{label} ({name})")
+            else:
+                kept.append(f"{label} ({name})")
+            seen.add(kind)
+        if used:
+            self._apply_settings(new)
+            if self.settings_page is not None and not self.settings_page.is_dirty():
+                self._build_settings_page()
+        msg = ("Imported " + ", ".join(used) + (" and saved " + ", ".join(kept) if kept else "") if used else
+               "Saved " + ", ".join(kept) + " as saved logins (switch to them in Settings)")
+        self.log_app(f"✔ {msg}.")
+        self.check_bunny()
+        self._update_tool_pills()
+        self.bubble.show_at(self.status_dot, f"<b>Key imported.</b> {escape(msg)}.", "", "", QIcon())
+        self.bubble.button.hide()
+        self._bubble_hide.start()
+
+    def export_key(self):
+        from .naming_dialogs import ExportKeyDialog
+        ExportKeyDialog(self, self.settings).exec()
+
+    def clear_local_data(self):
+        """Settings → General → Clear Local Save Data: after a clear warning, delete everything the app
+        saved on this PC and restart it as a fresh install."""
+        from . import config, updater
+        busy = [b for b in self._busy_work() if "unsaved" not in b]
+        if busy:
+            QMessageBox.information(self, "Clear local save data",
+                                    "Something is still running (" + "; ".join(busy) + "). Stop it first.")
+            return
+        warn = theme.PILLS["warn"][0]
+        box = QMessageBox(QMessageBox.Icon.Warning, "Clear local save data",
+                          "<b>Clear all of V4C Movie Master's saved data on this PC?</b><br><br>"
+                          "This deletes, permanently:<br>"
+                          "&nbsp;&nbsp;• every setting (output folder, presets, defaults, theme and UI scale)<br>"
+                          "&nbsp;&nbsp;• your credentials: Bunny.net, OMDb and OpenSubtitles logins and API keys, "
+                          "and all saved logins<br>"
+                          "&nbsp;&nbsp;• saved themes, the manifest template and downloaded subtitles<br><br>"
+                          "It doesn't touch your encoded movies, anything on the server, or the installed "
+                          "FFmpeg and Tesseract.<br><br>"
+                          f"<span style='color:{warn}'>⚠ This can't be undone. Export a key file first "
+                          "(Settings → General) if you want to keep your logins.</span><br><br>"
+                          "The app restarts as a fresh install.", parent=self)
+        box.setTextFormat(Qt.TextFormat.RichText)
+        go = box.addButton("Clear and restart", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.exec()
+        if box.clickedButton() is not go:
+            return
+        try:
+            removed = config.clear_local_data()
+        except Exception as e:
+            QMessageBox.warning(self, "Clear local save data", f"Couldn't clear the saved data: {e}")
+            return
+        config.SAVING_DISABLED = True             # nothing on the way out may write the old settings back
+        self.log_app(f"Cleared local save data ({', '.join(removed) or 'nothing saved yet'}). Restarting…")
+        try:
+            updater.relaunch()
+        except Exception as e:
+            QMessageBox.information(self, "Clear local save data",
+                                    f"The data is cleared. Open the app again to start fresh ({e}).")
+        self._updating = True                     # close without the usual questions
+        self.close()
+
+    def install_packages(self):
+        """FFmpeg and Tesseract OCR in one go (whichever is missing)."""
+        cs = self.credentials_status()
+        if cs["FFmpeg"][0] != "ok":
+            self.download_ffmpeg()
+        if cs["Subtitle OCR"][0] != "ok":
+            from .ffmpeg_dialog import install_tesseract
+            if install_tesseract(self, self.log_app, ask=False):
+                self.log_app("Tesseract OCR installed.")
+                self.ocr_changed()
+        self._update_tool_pills()
 
     PREVIEW_SHARE = 0.39             # default preview width, as a share of the Encode page
 
@@ -2140,6 +2333,7 @@ class MainWindow(QMainWindow):
     def settings_changed(self):
         """Something outside the Settings dialog (e.g. a Library login switch) changed settings."""
         self._update_tool_pills()
+        self.check_bunny()
 
     # ------------------------------------------------------------------ settings page
     def _settings_key(self) -> str:
@@ -2162,6 +2356,11 @@ class MainWindow(QMainWindow):
         self.settings_page = page
         page.set_section_states(self._tool_states, self._bunny_shield)
         page.update_check.connect(lambda: self.check_for_updates(manual=True))
+        page.import_key.connect(lambda: self.import_key())
+        page.export_key.connect(self.export_key)
+        page.install_packages.connect(self.install_packages)
+        page.clear_data.connect(self.clear_local_data)
+        page.set_credentials_status(self.credentials_status())
         page.update_install.connect(self.install_update)
         self._show_update_state()
 
@@ -2239,6 +2438,7 @@ class MainWindow(QMainWindow):
             self.library.reload_local()          # the output folder may have changed
             if [self.settings.get(k) for k in bunny_keys] != old_bunny:
                 self.library._folder_changed()   # another login or folder: list that one instead
+                self.check_bunny()               # (the status dot)
             else:
                 self.library.update_folder_label()
                 self.library.reload_profiles()

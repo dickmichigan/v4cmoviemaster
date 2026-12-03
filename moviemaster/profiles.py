@@ -183,3 +183,92 @@ def matching(kind: str, settings: dict) -> Optional[str]:
         if compared and all(str(vals[k]) == str(settings.get(k, "")) for k in compared):
             return name
     return None
+
+
+# ---------------------------------------------------------------- key files (all-in-one credentials)
+# A key file bundles one or more login presets (Bunny.net, OMDb, OpenSubtitles) into a single sealed
+# file, so a whole setup moves to another PC (or person) in one go:
+#
+#     {"kind": "v4c-keys", "version": 1, "sealed": "v4c1:…"}   (sealed: {"logins": [{kind, name, values}…]})
+#
+# Like single presets it's encrypted: only V4C Movie Master can read it. Dropped onto the window or
+# picked with "Import Key", a key file (or a single login preset file) is imported automatically.
+KEY_EXT = ".v4ckey"
+KEY_KIND = "v4c-keys"
+LOGIN_KINDS = ("bunny", "metadata", "opensubtitles")
+
+
+def export_key_file(path: str | Path, logins: list[tuple[str, str, dict]]) -> Path:
+    """Write ``logins`` ((kind, name, values) for login kinds) as one sealed key file."""
+    from .vault import seal
+    items = []
+    for kind, name, values in logins:
+        if kind not in LOGIN_KINDS:
+            continue
+        keys = KINDS[kind][1]
+        vals = {k: values[k] for k in keys if values.get(k) not in (None, "")}
+        if vals:
+            items.append({"kind": kind, "name": name or KINDS[kind][0], "values": vals})
+    if not items:
+        raise ProfileError("Nothing to export: no logins are filled in.")
+    path = Path(path)
+    if path.suffix.lower() != KEY_EXT:
+        path = path.with_suffix(KEY_EXT)
+    path.write_text(json.dumps({"kind": KEY_KIND, "version": 1,
+                                "sealed": seal(json.dumps({"logins": items}))}, indent=2), encoding="utf-8")
+    return path
+
+
+def read_key_file(path: str | Path) -> list[tuple[str, str, dict]]:
+    """The logins in a key file, or in a single login preset file: [(kind, name, values)].
+    Raises ProfileError if the file is neither (or can't be opened)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ProfileError(f"Not a key file: {e}") from e
+    if not isinstance(data, dict):
+        raise ProfileError("Not a key file.")
+    if data.get("kind") == KEY_KIND:
+        from .vault import VaultError, unseal
+        try:
+            payload = json.loads(unseal(data.get("sealed", "")))
+        except (VaultError, ValueError) as e:
+            raise ProfileError(f"This key file can't be opened: {e}") from e
+        out = []
+        for it in payload.get("logins") or []:
+            kind = it.get("kind")
+            if kind in LOGIN_KINDS and isinstance(it.get("values"), dict):
+                keys = KINDS[kind][1]
+                out.append((kind, str(it.get("name") or KINDS[kind][0]),
+                            {k: v for k, v in it["values"].items() if k in keys}))
+        if not out:
+            raise ProfileError("This key file holds no logins.")
+        return out
+    kind = data.get("kind")
+    if kind in LOGIN_KINDS and (isinstance(data.get("values"), dict) or "sealed" in data):
+        values = _values_of(kind, data)
+        keys = KINDS[kind][1]
+        return [(kind, str(data.get("name") or Path(path).stem), {k: values[k] for k in keys if k in values})]
+    raise ProfileError("This isn't a V4C Movie Master key or login file.")
+
+
+def is_key_file(path: str | Path) -> bool:
+    """Cheap check for drag & drop: a key file, or a JSON file that's a login preset."""
+    p = Path(path)
+    if p.suffix.lower() == KEY_EXT:
+        return True
+    if p.suffix.lower() != ".json" or not p.is_file() or p.stat().st_size > 1_000_000:
+        return False
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and (data.get("kind") == KEY_KIND or data.get("kind") in LOGIN_KINDS)
+
+
+def import_key_file(path: str | Path) -> list[tuple[str, str, dict]]:
+    """Read a key / login file and save each login as a saved preset (same name: replaced)."""
+    logins = read_key_file(path)
+    for kind, name, values in logins:
+        save(kind, name, values)
+    return logins

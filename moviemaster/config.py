@@ -27,6 +27,28 @@ def app_data_dir() -> Path:
     return d
 
 
+def clear_local_data() -> list[str]:
+    """Delete everything the app saved in its app-data folder (settings, saved logins and themes, the
+    manifest template, downloaded subtitles): back to a fresh install. Encoded movies (in the output
+    folder), the server, and the downloaded ffmpeg / Tesseract (kept elsewhere) are not touched.
+    Returns what was removed."""
+    import shutil
+    d = app_data_dir()
+    if d.name != "V4CMovieMaster":                     # never anything but the app's own folder
+        raise RuntimeError(f"Refusing to clear {d}")
+    removed = []
+    for child in d.iterdir():
+        try:
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+            removed.append(child.name)
+        except OSError:
+            pass
+    return removed
+
+
 SETTINGS_PATH = app_data_dir() / "settings.json"
 TEMPLATE_PATH = app_data_dir() / "manifest_template.json"
 
@@ -230,8 +252,13 @@ def load_settings() -> dict:
     return settings
 
 
+SAVING_DISABLED = False        # set after "Clear local save data": the closing app mustn't write anything back
+
+
 def save_settings(settings: dict) -> None:
     """Passwords and API keys are written encrypted (see vault.py); the dict in memory stays plain."""
+    if SAVING_DISABLED:
+        return
     from .vault import protect_settings
     SETTINGS_PATH.write_text(json.dumps(protect_settings(settings), indent=2), encoding="utf-8")
 

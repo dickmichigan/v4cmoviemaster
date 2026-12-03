@@ -1523,6 +1523,209 @@ def menu_icon(color: str = MUTED, scale: int = 2):
     return QIcon(px)
 
 
+def key_icon(color: str = TEXT, scale: int = 2):
+    """A key: ring on the left, shaft with two teeth to the right."""
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(22 * scale, 22 * scale)
+    px.fill(Qt.GlobalColor.transparent)
+    px.setDevicePixelRatio(scale)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(QColor(color), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawEllipse(QPointF(7, 11), 4.2, 4.2)
+    p.drawLine(QPointF(11.2, 11), QPointF(19.5, 11))
+    p.drawLine(QPointF(16.5, 11), QPointF(16.5, 14.5))
+    p.drawLine(QPointF(19.5, 11), QPointF(19.5, 14))
+    p.end()
+    return QIcon(px)
+
+
+def package_icon(color: str = TEXT, scale: int = 2):
+    """A box with a down arrow: install / download."""
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(22 * scale, 22 * scale)
+    px.fill(Qt.GlobalColor.transparent)
+    px.setDevicePixelRatio(scale)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(QColor(color), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawPolyline(QPolygonF([QPointF(4, 12), QPointF(4, 18.5), QPointF(18, 18.5), QPointF(18, 12)]))
+    p.drawLine(QPointF(11, 3.5), QPointF(11, 13))
+    p.drawPolyline(QPolygonF([QPointF(7, 9.5), QPointF(11, 13.5), QPointF(15, 9.5)]))
+    p.end()
+    return QIcon(px)
+
+
+class StatusDot(QWidget):
+    """The app's overall status, top right: a glowing dot. green = everything is set up, yellow =
+    something optional is missing (an account or a package), red = Bunny.net can't connect (it pulses
+    harder). ``clicked`` opens Settings → Credentials."""
+    clicked = Signal()
+    COLORS = {"green": "#5fd17a", "yellow": "#f2c14e", "red": "#f0565a", "unknown": "#8a93a0"}
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedSize(30, 30)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.state = "unknown"
+        self._phase = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.setLoopCount(-1)
+        self._anim.valueChanged.connect(self._tick)
+        self.set_state("unknown")
+
+    def set_state(self, state: str, tip: str = ""):
+        self.state = state if state in self.COLORS else "unknown"
+        self.setToolTip(tip)
+        speed = {"red": 1100, "yellow": 2600}.get(self.state)
+        self._anim.stop()
+        if speed:
+            self._anim.setDuration(speed)
+            self._anim.start()
+        else:
+            self._phase = 0.0
+        self.update()
+
+    def _tick(self, v):
+        self._phase = float(v)
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
+
+    def paintEvent(self, _e):
+        import math
+        from PySide6.QtGui import QRadialGradient
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c = QPointF(self.width() / 2, self.height() / 2)
+        col = QColor(self.COLORS[self.state])
+        wave = (1 - math.cos(self._phase * 2 * math.pi)) / 2          # 0 → 1 → 0
+        strength = {"red": 0.55 + 0.45 * wave, "yellow": 0.45 + 0.25 * wave}.get(self.state, 0.4)
+        glow_r = 6.5 + {"red": 7.5, "yellow": 5.0}.get(self.state, 4.0) * (wave if self.state != "green" else 0.6)
+        g = QRadialGradient(c, glow_r + 4)
+        halo = QColor(col)
+        halo.setAlphaF(0.55 * strength)
+        g.setColorAt(0.0, halo)
+        g.setColorAt(0.45, QColor(halo.red(), halo.green(), halo.blue(), int(110 * strength)))
+        g.setColorAt(1.0, QColor(halo.red(), halo.green(), halo.blue(), 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(g)
+        p.drawEllipse(c, glow_r + 4, glow_r + 4)
+        core = QRadialGradient(QPointF(c.x() - 1.2, c.y() - 1.4), 6)
+        core.setColorAt(0.0, col.lighter(150))
+        core.setColorAt(1.0, col)
+        p.setBrush(core)
+        p.drawEllipse(c, 5, 5)
+
+
+class SpeechBubble(QWidget):
+    """A small horizontal bubble pointing right (at the status dot): a message, a square action button
+    with an icon, and a ×. It fades in gently; ``show_at(anchor_widget, ...)`` places it to the
+    anchor's left. ``action`` fires when the button is pressed."""
+    action = Signal(str)
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QGraphicsOpacityEffect, QToolButton
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self._kind = ""
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 10, 22, 10)          # the right margin holds the arrow
+        lay.setSpacing(12)
+        self.text = QLabel()
+        self.text.setWordWrap(True)
+        self.text.setTextFormat(Qt.TextFormat.RichText)
+        self.text.setFixedWidth(300)
+        self.text.setStyleSheet(f"color: {TEXT}; background: transparent; font-size: 9pt;")
+        lay.addWidget(self.text)
+        self.button = QToolButton()
+        self.button.setObjectName("BubbleAction")
+        self.button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.button.setIconSize(QSize(22, 22))
+        self.button.setFixedSize(88, 64)
+        self.button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.button.setStyleSheet(
+            f"QToolButton#BubbleAction {{ background: {ACCENT_DIM}; color: {TEXT}; border: 1px solid {ACCENT};"
+            f" border-radius: 8px; font-weight: 600; font-size: 8.5pt; padding: 4px; }}"
+            f"QToolButton#BubbleAction:hover {{ background: {ACCENT}; color: {BG}; }}")
+        self.button.clicked.connect(lambda: self.action.emit(self._kind))
+        lay.addWidget(self.button)
+        self.close_btn = QToolButton()
+        self.close_btn.setText("×")
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.setToolTip("Hide")
+        self.close_btn.setStyleSheet(f"QToolButton {{ color: {MUTED}; background: transparent; border: none;"
+                                     f" font-size: 13pt; padding: 0 2px; }} QToolButton:hover {{ color: {TEXT}; }}")
+        self.close_btn.clicked.connect(self.fade_out)
+        lay.addWidget(self.close_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self._fx = QGraphicsOpacityEffect(self)
+        self._fx.setOpacity(0.0)
+        self.setGraphicsEffect(self._fx)
+        self._fade = QVariantAnimation(self)
+        self._fade.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self._fade.valueChanged.connect(lambda v: self._fx.setOpacity(float(v)))
+        self._fade.finished.connect(lambda: self.hide() if self._fx.opacity() < 0.05 else None)
+        self._anchor = None
+        self.hide()
+
+    def show_at(self, anchor: QWidget, html: str, kind: str, label: str, icon):
+        self._anchor, self._kind = anchor, kind
+        self.text.setText(html)
+        self.button.setText(label)
+        self.button.setIcon(icon)
+        self.adjustSize()
+        self.reposition()
+        self.raise_()
+        if not self.isVisible() or self._fx.opacity() < 0.99:
+            self.show()
+            self._fade.stop()
+            self._fade.setDuration(650)
+            self._fade.setStartValue(self._fx.opacity())
+            self._fade.setEndValue(1.0)
+            self._fade.start()
+
+    def reposition(self):
+        a = self._anchor
+        if a is None or self.parentWidget() is None:
+            return
+        tip = a.mapTo(self.parentWidget(), QPoint(0, a.height() // 2))
+        x = max(8, tip.x() - self.width() + 4)
+        y = max(4, tip.y() - self.height() // 2 + 18)        # hangs a little below the dot's centre
+        self.move(x, y)
+
+    def fade_out(self):
+        if not self.isVisible():
+            return
+        self._fade.stop()
+        self._fade.setDuration(350)
+        self._fade.setStartValue(self._fx.opacity())
+        self._fade.setEndValue(0.0)
+        self._fade.start()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -12, -1)
+        path = QPainterPath()
+        path.addRoundedRect(r, 12, 12)
+        # the arrow, pointing right at the dot (level with the dot: 18 px above the middle)
+        ay = min(r.bottom() - 14, max(r.top() + 14, self.height() / 2 - 18))
+        arrow = QPainterPath()
+        arrow.moveTo(r.right() - 1, ay - 8)
+        arrow.lineTo(r.right() + 10, ay)
+        arrow.lineTo(r.right() - 1, ay + 8)
+        arrow.closeSubpath()
+        path = path.united(arrow)
+        p.setPen(QPen(QColor(BORDER_HI), 1.2))
+        p.setBrush(QColor(PANEL_HI))
+        p.drawPath(path)
+
+
 class TabBadge(QWidget):
     """Notification circle next to a top-bar tab.
 
