@@ -10,6 +10,8 @@ English all under "en", and anything like "en-GB" is read as English (eng) here 
 
 from __future__ import annotations
 
+import json
+import math
 import os
 import re
 import struct
@@ -54,12 +56,84 @@ class Result:
     machine_translated: bool
     fps: float
     uploaded: str
+    # how well it fits this movie file (set by search() when it knows the video; neutral otherwise)
+    fps_fit: float = 0.5             # 1 = made for this frame rate, 0 = another one, 0.5 = unknown
+    same_cut: bool = True            # no sign of another edition (Extended, Director's Cut, …)
+    release_fit: float = 0.0         # same kind of release (Blu-ray / WEB / DVD …) and release group
+    note: str = ""                   # what happened after the download (synced, another cut?)
 
     @property
     def score(self) -> tuple:
-        """Higher is better: exact file match, then human-made full subtitles, then popularity."""
-        return (self.hash_match, not self.machine_translated, not self.foreign_parts_only,
-                self.trusted, not self.hearing_impaired, self.downloads)
+        """Higher is better: exact file match, then complete human-made subtitles for the same cut,
+        then the same frame rate, then a similar release and popularity."""
+        return (self.hash_match, not self.machine_translated, not self.foreign_parts_only, self.same_cut,
+                not self.hearing_impaired, self.fps_fit,
+                round(self.release_fit + math.log10(self.downloads + 1), 2), self.trusted)
+
+
+@dataclass
+class Video:
+    """The movie file a subtitle is for: used to rank matches and to sync the download to its audio."""
+    path: str
+    duration: float = 0.0
+    fps: float = 0.0
+    ffmpeg: str = ""
+    audio_index: int | None = None
+    name: str = ""                   # the original file name (release name hints), if it differs from path
+
+    @property
+    def release_name(self) -> str:
+        return Path(self.name or self.path).stem
+
+
+# Release names: what kind of release, which edition, which group.
+_SOURCES = (("bluray", r"blu-?ray|bdrip|brrip|bd(?:25|50|rip)?|remux|uhd"),
+            ("web", r"web-?dl|web-?rip|web|amzn|nf|dsnp|hmax|atvp|itunes|hulu"),
+            ("dvd", r"dvd-?rip|dvd(?:5|9|r|scr)?|ntsc"),
+            ("tv", r"hdtv|pdtv|tvrip|dsr"),
+            ("vhs", r"vhs(?:rip)?"))
+_EDITIONS = (("extended", r"extended"), ("directors", r"director'?s|dc"), ("uncut", r"uncut|unrated"),
+             ("final", r"final cut"), ("redux", r"redux"))
+_NOT_GROUPS = {"x264", "x265", "h264", "h265", "hevc", "avc", "xvid", "divx", "aac", "ac3", "dts", "mkv", "mp4",
+               "srt", "eng", "en", "english", "1080p", "720p", "2160p", "480p", "web", "dl", "rip", "hd"}
+
+
+def _words(name: str) -> str:
+    return " " + re.sub(r"[^a-z0-9']+", " ", name.lower()) + " "
+
+
+def release_source(name: str) -> str:
+    w = _words(name)
+    return next((k for k, rx in _SOURCES if re.search(rf" (?:{rx}) ", w)), "")
+
+
+def release_editions(name: str) -> frozenset:
+    w = _words(name)
+    return frozenset(k for k, rx in _EDITIONS if re.search(rf" (?:{rx}) ", w))
+
+
+def release_group(name: str) -> str:
+    """The release group at the end of a scene name ("…x264-AMIABLE" -> "amiable")."""
+    name = re.sub(r"\.(mkv|mp4|m4v|avi|mov|ts|wmv|srt|sub|ass|vtt)$", "", name.strip(), flags=re.I)
+    m = re.search(r"-\s*([A-Za-z0-9]{2,})$", name)
+    g = m.group(1).lower() if m else ""
+    return "" if g in _NOT_GROUPS else g
+
+
+def rate_fit(res: Result, video: Video) -> None:
+    """Fill in how well ``res`` fits ``video`` (frame rate, edition, kind of release)."""
+    if res.fps > 0 and video.fps > 0:
+        res.fps_fit = 1.0 if abs(res.fps - video.fps) < 0.05 else 0.0
+    ours, theirs = video.release_name, res.release or res.file_name
+    res.same_cut = release_editions(ours) == release_editions(theirs)
+    fit = 0.0
+    a, b = release_source(ours), release_source(theirs)
+    if a and b:
+        fit += 1.5 if a == b else -0.5
+    g = release_group(ours)
+    if g and g == release_group(theirs):
+        fit += 1.0
+    res.release_fit = fit
 
 
 def configured(settings: dict) -> bool:
@@ -135,7 +209,7 @@ def login(settings: dict, force: bool = False) -> tuple[str | None, str]:
 
 
 def search(settings: dict, lang3: str, imdb_id: str | None = None, title: str = "", year=None,
-           path: str | None = None) -> list[Result]:
+           path: str | None = None, video: Video | None = None) -> list[Result]:
     key = settings.get("opensubtitles_api_key", "").strip()
     if not key:
         raise SubsError("No OpenSubtitles API key set (Settings → OpenSubtitles).")
@@ -173,6 +247,9 @@ def search(settings: dict, lang3: str, imdb_id: str | None = None, title: str = 
             fps=float(a.get("fps") or 0), uploaded=(a.get("upload_date") or "")[:10]))
     want = ff.norm_lang(lang3)
     out = [x for x in out if x.language == want]
+    if video is not None:
+        for x in out:
+            rate_fit(x, video)
     out.sort(key=lambda x: x.score, reverse=True)
     return out
 
@@ -219,10 +296,74 @@ def download(settings: dict, res: Result, folder: Path, log=None) -> Path:
     return dst
 
 
-def fetch_best(settings: dict, lang3: str, imdb_id, title: str, year, path: str, log=None):
-    """Find and download the best match for one language. Returns (file path, Result) or None."""
-    results = search(settings, lang3, imdb_id, title, year, path)
+MAX_TRIES = 2        # downloads per language when the first one looks made for another cut (daily quota!)
+
+
+def synced(settings: dict, raw: Path, video: Video | None, log=None) -> tuple[Path, str, bool]:
+    """Line the downloaded ``raw`` subtitle up with ``video``'s audio (Settings → OpenSubtitles →
+    sync, on by default). Returns (file to use, what happened, whether it fits this movie)."""
+    if video is None or not video.ffmpeg or video.duration <= 0:
+        return raw, "", True
+    from . import subsync
+    text = raw.read_text(encoding="utf-8")
+    problem = subsync.check_runtime(text, video.duration)
+    if not settings.get("opensubtitles_sync", True):
+        return raw, problem, not problem
+    try:
+        key = movie_hash(video.path)[:10]
+    except (OSError, SubsError):
+        key = f"{int(video.duration)}"
+    dst = raw.with_name(f"{raw.stem}.sync-{key}.srt")
+    meta = dst.with_suffix(".json")
+    try:
+        if dst.exists() and meta.exists():
+            m = json.loads(meta.read_text(encoding="utf-8"))
+            return dst, m.get("note", ""), bool(m.get("fits", True))
+    except (OSError, ValueError):
+        pass
+    try:
+        res = subsync.sync_file(raw, dst, video.ffmpeg, video.path, video.audio_index, video.duration)
+    except Exception as e:                 # never let the sync stop the subtitle from being used
+        if log:
+            log(f"Subtitle sync skipped: {e}")
+        return raw, problem, not problem
+    if res.applied:
+        problem = subsync.check_runtime(dst.read_text(encoding="utf-8"), video.duration)
+    # (nothing worth saying when there was too little to compare: a short clip, a silent film)
+    note = res.describe() if res.applied or res.reason == "already in sync" else ""
+    # no clear match with a whole movie's dialogue: probably made for another release (short clips
+    # have too little speech to judge)
+    weak = not res.applied and res.reason.startswith("kept as it was (no clear") and video.duration >= 600
+    fits = not problem and not weak
+    if problem:
+        note = problem
+    elif weak:
+        note = "doesn't line up with this movie's audio (another release?)"
+    try:
+        meta.write_text(json.dumps({"note": note, "fits": fits, "offset": res.offset, "ratio": res.ratio,
+                                    "confidence": round(res.confidence, 1)}), encoding="utf-8")
+    except OSError:
+        pass
+    return (dst if dst.exists() else raw), note, fits
+
+
+def fetch_best(settings: dict, lang3: str, imdb_id, title: str, year, path: str, log=None,
+               video: Video | None = None):
+    """Find, download and sync the best match for one language. Returns (file path, Result) or None;
+    ``Result.note`` says what the sync did. When the download looks made for another cut (or doesn't
+    line up with the audio), the next best match is tried once."""
+    results = search(settings, lang3, imdb_id, title, year, path, video)
     if not results:
         return None
-    best = results[0]
-    return download(settings, best, cache_dir(Path(path).stem), log), best
+    tried = []
+    folder = cache_dir(Path(path).stem)
+    for res in results[:MAX_TRIES]:
+        raw = download(settings, res, folder, log)
+        fpath, res.note, fits = synced(settings, raw, video, log)
+        tried.append((fpath, res, fits))
+        if fits or res.hash_match:
+            break
+        if log:
+            log(f"OpenSubtitles: {res.release or res.file_name}: {res.note}")
+    fpath, res, _fits = next((t for t in tried if t[2]), tried[0])
+    return fpath, res

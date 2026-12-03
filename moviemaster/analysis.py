@@ -355,6 +355,20 @@ def analyze_file(path: str, settings: dict, title: str, year, imdb=None, preset_
     return a
 
 
+def subtitle_video(a: Optional[Analysis], path: str, settings: dict):
+    """What OpenSubtitles needs to know about the movie file to rank matches and sync downloads."""
+    from . import opensubs
+    v = opensubs.Video(path=path, ffmpeg=ff.find_tool("ffmpeg", settings.get("ffmpeg_path", "")) or "")
+    if a is not None:
+        v.duration = float(a.duration or 0)
+        try:
+            v.fps = float(a.source.avg_fps or a.source.fps or 0)
+        except (TypeError, ValueError, ZeroDivisionError):
+            v.fps = 0.0
+        v.audio_index = a.source.a_index
+    return v
+
+
 def auto_download_subtitles(a: Analysis, path: str, settings: dict, log=None) -> None:
     """No usable subtitles in or next to the file: fetch the best match from OpenSubtitles for each
     language in Settings → OpenSubtitles (already downloaded files are reused)."""
@@ -375,10 +389,11 @@ def auto_download_subtitles(a: Analysis, path: str, settings: dict, log=None) ->
     langs =[ff.norm_lang(x) for x in re.split(r"[,;\s]+", settings.get("opensubtitles_languages") or "eng")
              if x.strip()]
     got, missing, errors = [], [], []
+    video = subtitle_video(a, path, settings)
     for lang in dict.fromkeys(langs):
         try:
             r = opensubs.fetch_best(settings, lang, meta.get("imdb_id"), meta.get("title") or "",
-                                    meta.get("year"), path, log)
+                                    meta.get("year"), path, log, video)
         except Exception as e:
             errors.append(str(e))
             break
@@ -389,7 +404,8 @@ def auto_download_subtitles(a: Analysis, path: str, settings: dict, log=None) ->
         st = file_sub_stream(str(fpath), res.language, "OpenSubtitles", res.hearing_impaired,
                              res.foreign_parts_only, (res.release or "")[:48])
         a.auto_subs.append(st)
-        got.append(f"{ff.LANG_NAMES.get(lang, lang)} ({res.release or res.file_name})")
+        got.append(f"{ff.LANG_NAMES.get(lang, lang)} ({res.release or res.file_name}"
+                   + (f"; {res.note}" if res.note else "") + ")")
     notes = []
     if got:
         notes.append("Downloaded from OpenSubtitles: " + ", ".join(got))

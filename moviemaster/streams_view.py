@@ -448,7 +448,7 @@ class StreamsController:
         langs = [x.strip() for x in (s.get("opensubtitles_languages") or "eng").split(",") if x.strip()]
         have = {ff.norm_lang(st.get("language")) for st in an.resolve_sub_streams(job.analysis, job.sub_streams)}
         lang = next((x for x in langs if ff.norm_lang(x) not in have), langs[0] if langs else "eng")
-        dlg = OpenSubsDialog(parent.window(), s, job.path, meta, lang)
+        dlg = OpenSubsDialog(parent.window(), s, job.path, meta, lang, an.subtitle_video(job.analysis, job.path, s))
         if dlg.exec() and dlg.picked and self.job is job:
             path, res = dlg.picked
             self._add_sub(an.file_sub_stream(str(path), res.language, "OpenSubtitles", res.hearing_impaired,

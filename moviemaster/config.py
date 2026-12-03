@@ -138,6 +138,7 @@ DEFAULT_SETTINGS = {
     "opensubtitles_username": "",
     "opensubtitles_password": "",
     "opensubtitles_auto": True,          # no subtitles in/next to the movie: download automatically
+    "opensubtitles_sync": True,          # line downloaded subtitles up with the movie's audio
     "opensubtitles_languages": "eng",    # languages to fetch automatically, comma separated
     # subtitles
     "extract_subtitles": True,

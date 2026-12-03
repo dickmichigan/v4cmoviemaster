@@ -2487,7 +2487,8 @@ class MainWindow(QMainWindow):
         langs = [x.strip() for x in (self.settings.get("opensubtitles_languages") or "eng").split(",") if x.strip()]
         have = {ff.norm_lang(st.get("language")) for st in an.resolve_sub_streams(job.analysis, job.sub_streams)}
         lang = next((x for x in langs if ff.norm_lang(x) not in have), langs[0] if langs else "eng")
-        dlg = OpenSubsDialog(self, self.settings, job.path, meta, lang)
+        dlg = OpenSubsDialog(self, self.settings, job.path, meta, lang,
+                             an.subtitle_video(job.analysis, job.path, self.settings))
         if dlg.exec() and dlg.picked and job in self.jobs:
             path, res = dlg.picked
             self._sub_add(job, an.file_sub_stream(str(path), res.language, "OpenSubtitles", res.hearing_impaired,

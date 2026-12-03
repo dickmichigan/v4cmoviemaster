@@ -1192,6 +1192,9 @@ class SettingsPage(QWidget):
         self.os_auto = QCheckBox("When a movie has no subtitles, download the best match automatically")
         self.os_auto.setChecked(self.s.get("opensubtitles_auto", True))
         f.addRow("", self.os_auto)
+        self.os_sync = QCheckBox("Sync downloaded subtitles to the movie's audio")
+        self.os_sync.setChecked(self.s.get("opensubtitles_sync", True))
+        f.addRow("", _hinted(self.os_sync, "Downloads are often timed for another release of the movie: a second or two early or late, or drifting (made for 25 fps). The movie's audio is compared with the subtitle and the timing is shifted to match. A subtitle that doesn't clearly match is left as it was."))
         self.os_langs = QLineEdit(self.s.get("opensubtitles_languages", "eng"))
         self.os_langs.setPlaceholderText("eng")
         f.addRow("Languages:", _hinted(self.os_langs, "Languages to fetch automatically, comma separated, e.g. eng or eng, spa. British, Canadian and American English all count as English. In the preview, + Add subtitle stream → OpenSubtitles lets you pick from a shortlist in any language."))
@@ -1358,6 +1361,7 @@ class SettingsPage(QWidget):
             "omdb_api_key": self.omdb_key.text().strip(),
             **self._os_values(),
             "opensubtitles_auto": self.os_auto.isChecked(),
+            "opensubtitles_sync": self.os_sync.isChecked(),
             "opensubtitles_languages": self.os_langs.text().strip() or "eng",
             "bunny_storage_zone": self.zone.text().strip(),
             "bunny_storage_password": self.zone_pw.text().strip(),

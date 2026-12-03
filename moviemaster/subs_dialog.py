@@ -26,11 +26,11 @@ class OpenSubsDialog(QDialog):
     """Lists the best matches for a language; Download adds the chosen one. ``self.stream`` is the
     finished file_sub_stream-style result (path, Result) once accepted."""
 
-    def __init__(self, parent, settings: dict, movie_path: str, meta: dict, language: str = "eng"):
+    def __init__(self, parent, settings: dict, movie_path: str, meta: dict, language: str = "eng", video=None):
         super().__init__(parent)
         self.setWindowTitle("Subtitles from OpenSubtitles")
         self.resize(720, 520)
-        self.settings, self.path, self.meta = dict(settings), movie_path, meta or {}
+        self.settings, self.path, self.meta, self.video = dict(settings), movie_path, meta or {}, video
         self.picked: tuple[Path, opensubs.Result] | None = None
         self._req = 0
         self.sig = _Sig()
@@ -95,11 +95,11 @@ class OpenSubsDialog(QDialog):
         self.status.setText(f"Searching OpenSubtitles for {ff.LANG_NAMES.get(lang, lang)} subtitles…")
         self.spin.start()
         self._update()
-        m, s, p = self.meta, self.settings, self.path
+        m, s, p, v = self.meta, self.settings, self.path, self.video
 
         def work():
             try:
-                res = opensubs.search(s, lang, m.get("imdb_id"), m.get("title") or Path(p).stem, m.get("year"), p)
+                res = opensubs.search(s, lang, m.get("imdb_id"), m.get("title") or Path(p).stem, m.get("year"), p, v)
                 self.sig.found.emit(req, res, None)
             except Exception as e:
                 self.sig.found.emit(req, None, str(e))
@@ -117,6 +117,10 @@ class OpenSubsDialog(QDialog):
             tags = [f"{r.downloads:,} downloads"]
             if r.hash_match:
                 tags.insert(0, "✔ exact match for this file")
+            elif self.video is not None and r.release_fit >= 1.5:
+                tags.insert(0, "same kind of release")
+            if self.video is not None and not r.same_cut:
+                tags.append("another cut?")
             if r.hearing_impaired:
                 tags.append("SDH")
             if r.foreign_parts_only:
@@ -126,7 +130,7 @@ class OpenSubsDialog(QDialog):
             if r.trusted:
                 tags.append("trusted uploader")
             if r.fps:
-                tags.append(f"{r.fps:g} fps")
+                tags.append(f"{r.fps:g} fps" + (" (this movie: other)" if r.fps_fit == 0 else ""))
             if r.uploaded:
                 tags.append(r.uploaded)
             it = QListWidgetItem(f"{r.release or r.file_name}\n" + "  ·  ".join(tags))
@@ -135,7 +139,8 @@ class OpenSubsDialog(QDialog):
         if self._results:
             self.list.setCurrentRow(0)
             self.status.setText(f"{len(res)} found. The best match is first: exact file matches, then complete "
-                                f"human-made subtitles, then the most downloaded.")
+                                f"human-made subtitles for the same cut and frame rate, then similar releases "
+                                f"and the most downloaded. Downloads are synced to the movie's audio.")
         else:
             self.status.setText("Nothing found for this movie in that language.")
         self._update()
@@ -149,11 +154,12 @@ class OpenSubsDialog(QDialog):
         self._update()
         self.spin.start()
         self.status.setText(f"Downloading {res.release or res.file_name}…")
-        s, p = self.settings, self.path
+        s, p, v = self.settings, self.path, self.video
 
         def work():
             try:
                 path = opensubs.download(s, res, opensubs.cache_dir(Path(p).stem))
+                path, res.note, _fits = opensubs.synced(s, path, v)
                 self.sig.fetched.emit(path, res, None)
             except Exception as e:
                 self.sig.fetched.emit(None, res, str(e))
