@@ -1457,7 +1457,7 @@ class EditableTitle(ElideLabel):
         self._box = None               # the hover box (a sibling under the label), made on first hover
         super().__init__(text, name)
 
-    MIN_CHARS = 32                     # the box / editor are at least this many characters wide
+    MIN_CHARS = 12                     # the box / editor are at least this many characters wide
 
     def _box_rect(self, text: str | None = None) -> QRect:
         """The hover box / editor: from just left of the title, out to the right past the pencil (or the
@@ -1527,8 +1527,15 @@ class EditableTitle(ElideLabel):
         if not self.editable or self._ed is not None:
             return QRect()
         n = self._pen_size()
-        x = self.contentsRect().left() + self.fontMetrics().horizontalAdvance(QLabel.text(self)) + max(7, n // 2)
-        return QRect(x, (self.height() - n) // 2, n, n)
+        fm = self.fontMetrics()
+        x = self.contentsRect().left() + fm.horizontalAdvance(QLabel.text(self)) + max(7, n // 2) + 3
+        # centred on the letters themselves (between the middle of the capitals and of the lower-case
+        # ones), not on the line box, whose room for descenders and accents left it riding high
+        cr = self.contentsRect()
+        mf = QFontMetricsF(self.font())
+        baseline = cr.top() + (cr.height() - mf.height()) / 2 + mf.ascent()
+        mid = baseline - (mf.capHeight() + mf.xHeight()) / 4
+        return QRect(x, round(mid - n / 2), n, n)
 
     def paintEvent(self, e):
         if self._ed is not None:           # while editing the editor sits on top: don't show through
@@ -1949,6 +1956,24 @@ def redo_icon(color: str | None = None, size: int = 36):
     return QIcon(px)
 
 
+def download_icon(color: str | None = None, size: int = 36):
+    """A down arrow in a circle (download), the size of the trash icon."""
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(size, size)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    c = color or MUTED
+    _circle(p, c, size)
+    s = size / 36
+    p.setPen(QPen(QColor(c), 2.4 * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawLine(QPointF(18 * s, 10.5 * s), QPointF(18 * s, 24.5 * s))                     # shaft
+    p.drawPolyline(QPolygonF([QPointF(12.5 * s, 19 * s), QPointF(18 * s, 24.5 * s),       # head
+                              QPointF(23.5 * s, 19 * s)]))
+    p.end()
+    return QIcon(px)
+
+
 class CardIconButton(QPushButton):
     """A small round icon button on a movie card (trash, redo): muted, coloured on hover."""
     SIZE = 18
@@ -1963,14 +1988,16 @@ class CardIconButton(QPushButton):
         self.setToolTip(tooltip)
         self._build(kind)
 
-    _MAKERS = {"trash": "trash_icon", "redo": "redo_icon", "cancel": "cancel_icon"}
+    OFF_FADE = 0.55                # how far a disabled icon fades from FAINT into the card
+
+    _MAKERS = {"trash": "trash_icon", "redo": "redo_icon", "cancel": "cancel_icon", "download": "download_icon"}
 
     def _build(self, kind: str):
         make = globals()[self._MAKERS[kind]]
         self._normal = make(MUTED)
-        self._hot = make(ACCENT_HI if kind == "redo" else DANGER_TEXT)
-        self._off = make(FAINT)
-        self.setIcon(self._normal)
+        self._hot = make(ACCENT_HI if kind in ("redo", "download") else DANGER_TEXT)
+        self._off = make(mix(FAINT, full_palette(CURRENT)["card"], self.OFF_FADE))   # unusable: very faint
+        self.setIcon(self._normal if self.isEnabled() else self._off)
 
     def set_kind(self, kind: str, tooltip: str | None = None):
         """Switch the icon in place (e.g. trash <-> cancel while a job runs)."""
@@ -1997,6 +2024,10 @@ class CardIconButton(QPushButton):
 
 def TrashButton(tooltip: str, parent: QWidget | None = None) -> CardIconButton:
     return CardIconButton("trash", tooltip, parent)
+
+
+def DownloadButton(tooltip: str, parent: QWidget | None = None) -> CardIconButton:
+    return CardIconButton("download", tooltip, parent)
 
 
 def RedoButton(tooltip: str, parent: QWidget | None = None) -> CardIconButton:
@@ -2987,56 +3018,80 @@ class _DropLine(QWidget):
         p.end()
 
 
-class _DropPop(QWidget):
-    """A dropped card's drag preview, left where it was let go: it swells to about 110 % and then
-    shrinks back as it fades out (a little "placed" bounce), then removes itself."""
+class _DragFloat(QWidget):
+    """A dragged card's see-through preview, drawn over the window and following the mouse: it
+    swells to about 110 % when the card is picked up, stays that size while it's dragged, and
+    shrinks back as it fades out when it's let go (dropped or cancelled), then removes itself.
+    (The drag's own preview image can't be animated, so the drag carries a blank one.)"""
     PEAK = 1.10
-    MS = 300
+    GROW_MS = 150
+    SHRINK_MS = 220
 
-    def __init__(self, host: QWidget, pixmap, top_left):
+    def __init__(self, host: QWidget, pixmap, hot):
         super().__init__(host)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self._pm = pixmap
+        self._pm, self._hot = pixmap, QPointF(hot)
         w = pixmap.width() / pixmap.devicePixelRatio()
         h = pixmap.height() / pixmap.devicePixelRatio()
         self._size = (w, h)
-        m = (self.PEAK - 1) / 2                     # room to grow on every side
-        self.setGeometry(round(top_left.x() - w * m), round(top_left.y() - h * m),
-                         round(w * self.PEAK) + 2, round(h * self.PEAK) + 2)
-        self._t = 0.0
+        self.resize(round(w * self.PEAK) + 2, round(h * self.PEAK) + 2)
+        self._scale, self._alpha, self._leaving = 1.0, 1.0, False
+        self._follow = QTimer(self)
+        self._follow.setInterval(16)
+        self._follow.timeout.connect(self._move)
+        self._follow.start()
+        self._move()
+        self._anim = self._animate(self.GROW_MS, self._grow)
+        self.raise_()
+        self.show()
+
+    def _animate(self, ms, step):
         a = QVariantAnimation(self)
         a.setStartValue(0.0)
         a.setEndValue(1.0)
-        a.setDuration(self.MS)
-        a.valueChanged.connect(self._step)
+        a.setDuration(ms)
+        a.valueChanged.connect(lambda v: (step(float(v)), self.update()))
+        a.start()
+        return a
+
+    def _grow(self, u):                            # ease out to the peak
+        import math
+        self._scale = 1 + (self.PEAK - 1) * math.sin(u * math.pi / 2)
+
+    def _move(self):
+        from PySide6.QtGui import QCursor
+        host = self.parentWidget()
+        if host is None:
+            return
+        c = QPointF(host.mapFromGlobal(QCursor.pos())) - self._hot      # the card's top-left
+        w, h = self._size
+        self.move(round(c.x() + w / 2 - self.width() / 2), round(c.y() + h / 2 - self.height() / 2))
+
+    def release(self):
+        """Let go: shrink and fade where it is, then go."""
+        if self._leaving:
+            return
+        self._leaving = True
+        self._follow.stop()
+        self._anim.stop()
+        start = self._scale
+        span = start - 0.96
+
+        def step(u):
+            self._scale = start - span * (1 - (1 - u) ** 2)
+            self._alpha = 1 - u * u
+        a = self._animate(self.SHRINK_MS, step)
         a.finished.connect(self.deleteLater)
         self._anim = a
-        self.raise_()
-        self.show()
-        a.start()
-
-    def _step(self, v):
-        self._t = float(v)
-        self.update()
 
     def paintEvent(self, e):
-        import math
-        t = self._t
-        if t < 0.35:                               # quick swell (ease out) ...
-            u = t / 0.35
-            scale = 1 + (self.PEAK - 1) * math.sin(u * math.pi / 2)
-            alpha = 1.0
-        else:                                      # ... then back down, fading away
-            u = (t - 0.35) / 0.65
-            scale = self.PEAK - (self.PEAK - 0.96) * (1 - (1 - u) ** 2)
-            alpha = 1 - u * u
         w, h = self._size
+        s = self._scale
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setOpacity(alpha)
+        p.setOpacity(self._alpha)
         cx, cy = self.width() / 2, self.height() / 2
-        p.drawPixmap(QRectF(cx - w * scale / 2, cy - h * scale / 2, w * scale, h * scale), self._pm,
-                     QRectF(self._pm.rect()))
+        p.drawPixmap(QRectF(cx - w * s / 2, cy - h * s / 2, w * s, h * s), self._pm, QRectF(self._pm.rect()))
         p.end()
 
 
@@ -3092,21 +3147,27 @@ class ReorderList(QListWidget):
         p.end()
         drag = QDrag(self)
         drag.setMimeData(mime)
-        drag.setPixmap(ghost)
         hot = self.viewport().mapFromGlobal(QCursor.pos()) - rect.topLeft()
         hot.setX(max(0, min(hot.x(), rect.width() - 1)))
         hot.setY(max(0, min(hot.y(), rect.height() - 1)))
-        drag.setHotSpot(hot)
-        # a card (not the queue line) gets a little bounce where it's dropped (see dropEvent)
-        self._drag_ghost = (ghost, hot) if isinstance(widget, CardRow) else None
+        floater = None
+        if isinstance(widget, CardRow):    # a card: its own preview, which swells on pickup (see _DragFloat)
+            blank = QPixmap(1, 1)
+            blank.fill(Qt.GlobalColor.transparent)
+            drag.setPixmap(blank)
+            floater = _DragFloat(self.window(), ghost, hot)
+        else:                              # the queue line: the plain drag preview
+            drag.setPixmap(ghost)
+            drag.setHotSpot(hot)
         self._drag_src = rows[0]
         ReorderList.active_drag = self
         try:
             drag.exec(Qt.DropAction.MoveAction)
         finally:
+            if floater is not None:
+                floater.release()          # dropped (or cancelled): shrinks back and fades out
             ReorderList.active_drag = None
             self._drag_src = None
-            self._drag_ghost = None
             self._stop_scroll()
             self._set_drop(None)
 
@@ -3258,11 +3319,6 @@ class ReorderList(QListWidget):
             self.last_moved = self.item(src)          # which row was dragged (e.g. the queue line)
             self.model().moveRows(QModelIndex(), src, 1, QModelIndex(), dest)
             self.reordered.emit()
-            ghost = getattr(self, "_drag_ghost", None)
-            if ghost is not None:
-                host = self.window()
-                top_left = host.mapFromGlobal(self.viewport().mapToGlobal(e.position().toPoint()) - ghost[1])
-                _DropPop(host, ghost[0], top_left)
         e.setDropAction(Qt.DropAction.IgnoreAction)   # the move is done: don't let Qt remove the row
         e.accept()
 

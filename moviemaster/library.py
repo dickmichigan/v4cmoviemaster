@@ -539,6 +539,140 @@ class ServerEntry:
         return max((f.get("LastChanged") or "" for f in self.files), default="")
 
 
+def download_media(entry: ServerEntry) -> list[dict]:
+    """The files a download of ``entry`` brings to this PC: its videos, subtitles and manifest."""
+    from urllib.parse import unquote
+    mname = unquote(entry.manifest_url.rsplit("/", 1)[-1]) if entry.manifest_url else ""
+    return [f for f in entry.files if str(f.get("ObjectName", "")).lower().endswith((".mp4", ".vtt"))
+            or str(f.get("ObjectName", "")) == mname]
+
+
+def _utc(stamp: str) -> str:
+    """Bunny's LastChanged times are UTC without a zone: mark them so they show in local time."""
+    return stamp + "Z" if stamp and not re.search(r"(Z|[+-]\d\d:?\d\d)$", stamp) else stamp
+
+
+def _split_title(title: str, year) -> tuple[str, object]:
+    m = re.fullmatch(r"(.*\S)\s*\((\d{4})\)\s*", title or "")
+    if m:
+        return m.group(1), year or int(m.group(2))
+    return title, year
+
+
+def download_package(entry: ServerEntry, settings: dict, log: Callable[[str], None],
+                     on_progress: Callable[[float], None], cancel: threading.Event,
+                     ffprobe: str | None = None) -> Package:
+    """Download a server movie's files into a new package folder in the output folder, and write a
+    package.json that records it as uploaded to that folder: the local card and the server card are
+    linked again. package.json is written last, so a cancelled download never shows as a package
+    (and its folder is removed)."""
+    out = Path(settings.get("output_dir") or "")
+    if not str(out) or not out.is_dir():
+        raise FileNotFoundError("Set an output folder first (Settings → General)")
+    folder = out / entry.folder
+    if folder.exists():
+        raise FileExistsError(f"A folder named '{entry.folder}' is already in the output folder")
+    files = download_media(entry)
+    total = sum(int(f.get("Length") or 0) for f in files) or 1
+    free = shutil.disk_usage(out).free
+    if free < total + 200 * 2**20:
+        raise OSError(f"Not enough free space: needs {total / 2**30:.1f} GB, {free / 2**30:.1f} GB free")
+    bunny = BunnyStorage(settings)
+    folder.mkdir(parents=True)
+    done = 0
+    try:
+        for f in files:
+            name = str(f["ObjectName"])
+            size = int(f.get("Length") or 0)
+            if cancel.is_set():
+                raise ff.Cancelled()
+            start = done
+
+            def prog(p, start=start, size=size):
+                on_progress(0.99 * (start + p * size) / total)
+            bunny.download_file(f"{entry.remote}/{name}", str(folder / name), prog, cancel, size)
+            done += size
+            log(f"  {name} ({size / 2**20:.1f} MiB)")
+        data = _package_from_server(entry, folder, settings, ffprobe)
+        write_package(folder, data)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    on_progress(1.0)
+    return Package(folder, data)
+
+
+def _package_from_server(entry: ServerEntry, folder: Path, settings: dict, ffprobe: str | None) -> dict:
+    """package.json for a downloaded movie, from its manifest and the files themselves."""
+    from urllib.parse import unquote
+    m = entry.manifest or {}
+    title, year = _split_title(entry.title, entry.year)
+    names = None
+    for compress in (False, True):          # the names that give this folder (plain or shrunk)
+        n = make_names(title, year, compress)
+        if (fmt_names(settings.get("folder_template") or "{slug}", n) or "") == entry.folder:
+            names = n
+            break
+    if names is None:
+        names = {**make_names(title, year), "slug": entry.folder}
+
+    def url_name(u) -> str:
+        return unquote(str(u)).rsplit("/", 1)[-1] if u else ""
+    quality = {url_name(x.get("url")): x.get("quality") for x in m.get("sources") or [] if isinstance(x, dict)}
+    track_names = {url_name(x.get("url")): x.get("name") for x in m.get("textTracks") or [] if isinstance(x, dict)}
+    duration = 0.0
+    try:
+        duration = float(m.get("duration") or m.get("runtime_seconds") or 0)
+    except (TypeError, ValueError):
+        pass
+    videos, subtitles, urls = [], [], {}
+    cdn = BunnyStorage(settings)
+    for f in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
+        urls[f.name] = cdn.public_url(f"{entry.remote}/{f.name}")
+        if f.suffix.lower() == ".mp4":
+            v = {"filename": f.name, "size_bytes": f.stat().st_size}
+            if ffprobe:
+                try:
+                    info = ff.probe(ffprobe, str(f))
+                    vs = next(s for s in info.get("streams", []) if s.get("codec_type") == "video")
+                    v.update(width=vs.get("width"), height=vs.get("height"))
+                    secs = ff.runtime_seconds(info)
+                    duration = duration or secs
+                    if secs:
+                        v["bitrate_kbps"] = round(v["size_bytes"] * 8 / secs / 1000)
+                except Exception:
+                    pass
+            q = quality.get(f.name)
+            h = v.get("height")
+            tag = re.search(r"[-_.](\d{3,4}p)$", f.stem, re.I)      # "..._720p": the label it was saved under
+            v["label"] = tag.group(1).lower() if tag else f"{q}p" if str(q or "").isdigit() else (
+                f"{h}p" if h else f"video {len(videos) + 1}")
+            videos.append(v)
+        elif f.suffix.lower() == ".vtt":
+            stem = f.stem.lower()
+            lang = re.search(r"[._]([a-z]{2,3})(?:_forced|_sdh|_\d+)*$", stem)
+            subtitles.append({"language": lang.group(1) if lang else "und", "label": track_names.get(f.name) or "",
+                              "filename": f.name, "default": not subtitles, "forced": "_forced" in stem,
+                              "sdh": "_sdh" in stem, "origin": "webvtt"})
+    videos.sort(key=lambda v: -(v.get("height") or int(re.sub(r"\D", "", v["label"]) or 0)))
+    mname = url_name(entry.manifest_url)
+    meta = {"title": title, "year": year}
+    for k in ("original_title", "imdb_id", "tmdb_id", "overview", "tagline", "genres"):
+        if isinstance(m.get(k), (str, int)) and str(m.get(k)).strip():
+            meta[k] = m[k]
+    return new_package_data(
+        folder=folder.name, slug=names.get("slug", folder.name), names=names, metadata=meta,
+        runtime_seconds=round(duration, 3), runtime_hms=ff.format_hms(duration),
+        source={"filename": "", "summary": f"Downloaded from the server (/{entry.remote})"},
+        videos=videos, subtitles=subtitles,
+        downloaded_from={"remote_folder": entry.remote, "downloaded_at": _now()},
+        upload={"uploaded_at": _utc(entry.last_changed) or _now(), "remote_folder": entry.remote,
+                "manifest_url": entry.manifest_url, "manifest_file": mname,
+                "urls": {k: u for k, u in urls.items() if k != mname},
+                "cdn_hostname": settings.get("bunny_cdn_hostname", ""),
+                "storage_zone": settings.get("bunny_storage_zone", "")})
+
+
 @dataclass
 class RemovalPlan:
     """What "Remove from server" may delete in one movie folder."""

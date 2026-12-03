@@ -131,7 +131,7 @@ class _Row(CardRow):
         bar_box = QHBoxLayout()
         bar_box.setContentsMargins(0, 7, 2, 0)   # as much room above the icons as between the other rows
         bar_box.setSpacing(6)
-        self.icons = QHBoxLayout()              # bottom-left: trash (and redo) buttons
+        self.icons = QHBoxLayout()              # bottom-left: the trash can (and download) buttons
         self.icons.setSpacing(6)
         bar_box.addLayout(self.icons)
         bar_box.addSpacing(4)
@@ -178,7 +178,6 @@ def package_has_opensubs(p) -> bool:
 class PackageRow(_Row):
     compress_upload = True          # the Library tab's "Shrink Filename" box (set by LibraryPage)
     on_trash = None                 # set by LibraryPage: called with the package (Delete…)
-    on_redo = None                  # set by LibraryPage: called with the package (▶ Upload)
     on_cancel = None                # set by LibraryPage: cancel this package's running upload
     queue_busy = False              # an upload queue is running: no single uploads
     uploading_name = None           # the package being uploaded right now (its trash becomes an X)
@@ -189,10 +188,7 @@ class PackageRow(_Row):
         self.title.renamed.connect(lambda t: PackageRow.on_rename and PackageRow.on_rename(self.pkg, t))
         self.trash = theme.TrashButton("Delete this package from this PC (the server isn't touched)")
         self.trash.clicked.connect(self._trash_clicked)
-        self.redo = theme.RedoButton("Upload this movie (again), like ▶ Upload")
-        self.redo.clicked.connect(lambda: PackageRow.on_redo and PackageRow.on_redo(self.pkg))
         self.icons.addWidget(self.trash)
-        self.icons.addWidget(self.redo)
         self.pkg = pkg
         self.upload_progress: float | None = None
         self.refresh(None)
@@ -235,8 +231,6 @@ class PackageRow(_Row):
         else:
             self.trash.set_kind("trash", "Delete this package from this PC (the server isn't touched)")
             self.trash.setEnabled(not busy)
-        self.redo.setEnabled(not PackageRow.queue_busy and not p.missing_files()
-                             and not p.data.get("local_files_removed"))
         if self.upload_progress is not None:
             self.set_linked(False)
         if self.upload_progress == 0.0:          # waiting for its turn in the upload queue
@@ -289,6 +283,8 @@ class PackageRow(_Row):
 class ServerRow(_Row):
     on_trash = None                 # set by LibraryPage: called with the entry (Remove from server…)
     on_rename = None                # set by LibraryPage: called with (entry, new title)
+    on_download = None              # set by LibraryPage: called with the entry (download it)
+    on_cancel_download = None       # set by LibraryPage: cancel the entry's running download
 
     def __init__(self, entry: lib.ServerEntry, in_library: bool, opensubs: bool = False):
         super().__init__()
@@ -297,6 +293,10 @@ class ServerRow(_Row):
         self.trash = theme.TrashButton("Remove this movie from the server")
         self.trash.clicked.connect(lambda: ServerRow.on_trash and ServerRow.on_trash(self.entry))
         self.icons.addWidget(self.trash)
+        self.down = theme.DownloadButton("Download this movie to this PC")
+        self.down.clicked.connect(self._down_clicked)
+        self.icons.addWidget(self.down)
+        self.downloading = False
         e = entry
         self.title.setText(f"{e.title} ({e.year})" if e.year else e.title)
         bare = re.sub(r"\s*\(\d{4}\)\s*$", "", e.title) or e.title
@@ -329,6 +329,12 @@ class ServerRow(_Row):
             self.copy_btn = cp
             self._place_copy()
         missing = self._missing_files(e)
+        healthy = not (e.error or e.is_empty or e.manifest is None or not mp4 or missing)
+        self.down.setEnabled(healthy and not in_library)
+        self.down.setToolTip("Download this movie to this PC (into the output folder), linking it with this "
+                             "server copy" if healthy and not in_library else
+                             "Already on this PC: its card on the left has a plug" if in_library else
+                             "Only a complete movie (manifest, videos, all its files) can be downloaded")
         if e.error:
             self.set_state("Error", "error", e.error)
         elif e.is_empty:
@@ -347,6 +353,24 @@ class ServerRow(_Row):
             self.set_linked(True, "This movie's package is on this PC: its card on the left has a plug too")
         else:
             self.set_state("Live", "copy", e.manifest_url)
+
+    def _down_clicked(self):
+        if self.downloading:
+            ServerRow.on_cancel_download and ServerRow.on_cancel_download(self.entry)
+        else:
+            ServerRow.on_download and ServerRow.on_download(self.entry)
+
+    def set_downloading(self, frac: float):
+        """Being downloaded to this PC: the in-progress colour with a percentage; the arrow becomes an X."""
+        self.downloading = True
+        self.set_state(f"Downloading · {frac * 100:.0f}%", "running", "Downloading this movie to this PC")
+        self.set_linked(False)
+        self.spinner._fixed = None
+        self.spinner.start()
+        self.down.set_kind("cancel", "Cancel the download (nothing is kept)")
+        self.down.setEnabled(True)
+        self.trash.setEnabled(False)
+        self.title.set_editable(False, why_not="Being downloaded")
 
     def set_uploading(self):
         """This folder is being uploaded right now (its manifest comes last): not "No manifest"."""
@@ -641,6 +665,8 @@ class _Signals(QObject):
     server_listed = Signal(object, object)   # entries | None, error | None
     removed = Signal(object, object)         # removed remote paths, errors
     renamed = Signal(str, str, str)          # remote folder, new manifest URL ("" on failure), error
+    download_progress = Signal(str, float)   # remote folder, 0..1
+    downloaded = Signal(str, str)            # remote folder, error ("" when done, "cancelled")
 
 
 class LibraryPage(QWidget):
@@ -655,6 +681,7 @@ class LibraryPage(QWidget):
         self.server: list[lib.ServerEntry] | None = None     # None = never checked
         self.server_checked_at: datetime | None = None
         self._rows: dict[str, tuple[QListWidgetItem, PackageRow]] = {}
+        self._downloads: dict[str, dict] = {}       # remote folder -> {"cancel": Event, "progress": 0..1}
         self._upload_queue: list[lib.Package] = []
         self._run = {"total": 0, "done": 0, "errors": 0}
         self._upload_thread: threading.Thread | None = None
@@ -686,6 +713,8 @@ class LibraryPage(QWidget):
         self.sig.server_listed.connect(self._on_server_listed)
         self.sig.removed.connect(self._on_removed)
         self.sig.renamed.connect(self._on_server_renamed)
+        self.sig.download_progress.connect(self._on_download_progress)
+        self.sig.downloaded.connect(self._on_downloaded)
         self.server_base = ""                 # base path of the last listing
 
         outer = QVBoxLayout(self)
@@ -751,10 +780,11 @@ class LibraryPage(QWidget):
         self.compress_box.setChecked(bool(self._settings().get("shrink_filename_upload", True)))
         PackageRow.compress_upload = self.compress_box.isChecked()
         PackageRow.on_trash = lambda p: self.delete_packages([p])
-        PackageRow.on_redo = self.upload_one
         PackageRow.on_cancel = lambda p: self.cancel_current_upload()
         ServerRow.on_trash = self._trash_server
         ServerRow.on_rename = self.rename_server_movie
+        ServerRow.on_download = self.download_server_movie
+        ServerRow.on_cancel_download = lambda e: (self._downloads.get(e.remote) or {}).get("cancel", threading.Event()).set()
         PackageRow.on_rename = self.rename_package
         self.compress_box.toggled.connect(self._compress_toggled)
         lb.addWidget(self.compress_box)
@@ -1484,6 +1514,7 @@ class LibraryPage(QWidget):
         self.server_list._sync_cards()
         self._mark_deleting()                       # still being removed: keep them red
         self._mark_renaming()                       # still being renamed: keep them yellow
+        self._mark_downloading()
         self._mark_uploading()
         self.server_list.verticalScrollBar().setValue(keep)
         n = len(self.server)
@@ -1625,6 +1656,65 @@ class LibraryPage(QWidget):
             self.log(f"✔ Renamed /{remote}. New JSON link: {url}")
         self.reload_local()
         self.refresh_server()
+
+    def download_server_movie(self, entry):
+        """A server card's download arrow: after a short bandwidth warning, download the movie into the
+        output folder as a package that is linked with this server copy."""
+        from html import escape
+        if entry.remote in self._downloads:
+            return
+        settings = dict(self._settings())
+        size = sum(int(f.get("Length") or 0) for f in lib.download_media(entry))
+        box = QMessageBox(QMessageBox.Icon.Question, "Download from server",
+                          f"<b>Download {escape(entry.title)}?</b><br><br>This downloads <b>{_size(size)}</b> "
+                          f"from the server and uses its bandwidth.", parent=self)
+        box.setTextFormat(Qt.TextFormat.RichText)
+        go = box.addButton("Download", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not go:
+            return
+        cancel = threading.Event()
+        self._downloads[entry.remote] = {"cancel": cancel, "progress": 0.0}
+        self._mark_downloading()
+        self.log(f"Downloading /{entry.remote} ({_size(size)})…")
+        ffprobe = ff.find_tool("ffprobe", settings.get("ffprobe_path", ""))
+        remote = entry.remote
+
+        def work():
+            try:
+                lib.download_package(entry, settings, self.sig.log.emit,
+                                     lambda p: self.sig.download_progress.emit(remote, p), cancel, ffprobe)
+                self.sig.downloaded.emit(remote, "")
+            except ff.Cancelled:
+                self.sig.downloaded.emit(remote, "cancelled")
+            except Exception as e:
+                self.sig.downloaded.emit(remote, str(e) or type(e).__name__)
+        threading.Thread(target=work, daemon=True, name="server-download").start()
+
+    def _on_download_progress(self, remote: str, frac: float):
+        d = self._downloads.get(remote)
+        if d is not None and int(frac * 100) != int(d["progress"] * 100):
+            d["progress"] = frac
+            self._mark_downloading()
+
+    def _mark_downloading(self):
+        for i in range(self.server_list.count()):
+            row = self.server_list.itemWidget(self.server_list.item(i))
+            if isinstance(row, ServerRow) and row.entry.remote in self._downloads:
+                row.set_downloading(self._downloads[row.entry.remote]["progress"])
+
+    def _on_downloaded(self, remote: str, error: str):
+        self._downloads.pop(remote, None)
+        if error == "cancelled":
+            self.log(f"Download of /{remote} cancelled (nothing kept)")
+        elif error:
+            self.log(f"✘ Couldn't download /{remote}: {error}")
+            QMessageBox.warning(self, "Download from server", f"The movie couldn't be downloaded.\n\n{error}")
+        else:
+            self.log(f"✔ Downloaded /{remote}: it's in the library, linked with the server copy")
+        self.reload_local()
+        self._render_server()
 
     def _trash_server(self, entry):
         """A card's trash can: that movie, or every selected one when the card is part of the selection."""

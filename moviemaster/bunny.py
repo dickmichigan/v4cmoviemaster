@@ -141,6 +141,38 @@ class BunnyStorage:
         data = r.raw.read(max_bytes + 1, decode_content=True)
         return data[:max_bytes]
 
+    def download_file(self, remote_path: str, local: str,
+                      on_progress: Callable[[float], None] | None = None,
+                      cancel: threading.Event | None = None, size: int = 0) -> None:
+        """Download a file from the storage zone to ``local`` (via a .part file, so a broken download
+        never looks finished)."""
+        part = local + ".part"
+        try:
+            r = requests.get(self.storage_url(remote_path), headers={"AccessKey": self.password},
+                             timeout=(30, 600), stream=True)
+        except requests.RequestException as e:
+            raise BunnyError(f"Download of {os.path.basename(local)} failed: {e}") from e
+        try:
+            if r.status_code != 200:
+                raise BunnyError(f"Download of {os.path.basename(local)} failed: HTTP {r.status_code}")
+            total = size or int(r.headers.get("Content-Length") or 0)
+            got = 0
+            with open(part, "wb") as f:
+                for chunk in r.iter_content(1 << 20):
+                    if cancel is not None and cancel.is_set():
+                        raise Cancelled()
+                    f.write(chunk)
+                    got += len(chunk)
+                    if on_progress and total:
+                        on_progress(min(1.0, got / total))
+            os.replace(part, local)
+        except requests.RequestException as e:
+            raise BunnyError(f"Download of {os.path.basename(local)} failed: {e}") from e
+        finally:
+            r.close()
+            if os.path.exists(part):
+                os.remove(part)
+
     # -- deleting: guarded ------------------------------------------------------------------
     # The app only ever deletes single movie files (videos, subtitles, its manifest) that sit
     # exactly one folder below the base folder, and a movie folder once it is empty. Anything else
