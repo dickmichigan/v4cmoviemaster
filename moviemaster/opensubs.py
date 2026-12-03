@@ -208,7 +208,12 @@ def download(settings: dict, res: Result, folder: Path, log=None) -> Path:
         raise SubsError(d.get("message") or "OpenSubtitles gave no download link.")
     f = requests.get(link, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT)
     f.raise_for_status()
-    dst.write_bytes(f.content)
+    from .ffmpeg_tools import subtitle_bytes_to_text
+    text = subtitle_bytes_to_text(f.content, res.language).lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    if "-->" not in text:                    # an error page or an unexpected format, not an SRT
+        head = " ".join(text.split())[:80]
+        raise SubsError(f"OpenSubtitles sent something that isn't a subtitle file ({head or 'empty'}).")
+    dst.write_text(text, encoding="utf-8", newline="\n")    # clean UTF-8: what ffmpeg expects
     if log and d.get("remaining") is not None:
         log(f"OpenSubtitles: {d.get('remaining')} downloads left today.")
     return dst

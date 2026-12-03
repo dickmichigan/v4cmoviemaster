@@ -283,9 +283,17 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
                 continue
             dst = sub_name(s["language"], s["forced"], s["sdh"])
             try:
-                ff.convert_subtitle_file_vtt(ffmpeg, s["path"], str(dst), cancel)
+                n_src, n_out = ff.convert_subtitle_file_vtt(ffmpeg, s["path"], str(dst), cancel,
+                                                              s.get("language", ""))
+                if n_out == 0:
+                    rep.log(f"WARNING: {what} ({s['label']}) has no readable subtitle lines, so it was left "
+                            f"out. Is it really a subtitle file?")
+                    dst.unlink(missing_ok=True)
+                    used_names.discard(dst.stem.lower())
+                    continue
                 subs.append({**s, "path": dst})
-                rep.log(f"{what} -> {dst.name}")
+                lost = f" (of {n_src}: {n_src - n_out} unreadable)" if n_src > n_out else ""
+                rep.log(f"{what} -> {dst.name}: {n_out} lines{lost}")
             except ff.FFmpegError as e:
                 rep.log(f"WARNING: subtitle file {s['path']} failed: {e}")
 

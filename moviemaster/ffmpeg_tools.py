@@ -266,8 +266,83 @@ def extract_subtitle_vtt(ffmpeg: str, src: str, stream_index: int, dst: str,
     run_ffmpeg(cmd + ["-c:s", "webvtt", dst], duration, None, cancel)
 
 
-def convert_subtitle_file_vtt(ffmpeg: str, src: str, dst: str, cancel=None) -> None:
-    run_ffmpeg([ffmpeg, "-i", src, "-c:s", "webvtt", dst], 0, None, cancel)
+TEXT_SUB_EXTS = {".srt", ".vtt", ".ass", ".ssa", ".sub", ".txt"}
+
+
+# the usual pre-UTF-8 Windows encoding for a subtitle language (when its bytes aren't UTF-8)
+_LEGACY_CODEPAGE = {**dict.fromkeys(("pol", "cze", "ces", "slo", "slk", "hun", "slv", "hrv", "rum", "ron",
+                                     "bos", "alb", "sqi"), "cp1250"),
+                    **dict.fromkeys(("rus", "ukr", "bul", "bel", "mac", "mkd", "srp"), "cp1251"),
+                    "gre": "cp1253", "ell": "cp1253", "tur": "cp1254", "heb": "cp1255", "ara": "cp1256",
+                    "per": "cp1256", "fas": "cp1256", **dict.fromkeys(("est", "lav", "lit"), "cp1257"),
+                    "vie": "cp1258"}
+
+
+def subtitle_bytes_to_text(raw: bytes, language: str = "") -> str:
+    """A text subtitle file's bytes as text, whatever it was saved as. Downloaded subtitles are often
+    Windows-1252 / Latin-1 / UTF-16 rather than UTF-8; ffmpeg reads them as UTF-8 and silently drops
+    every line that isn't, which can leave a track with few or no cues."""
+    import gzip
+    import io
+    import zipfile
+    if raw[:2] == b"\x1f\x8b":                              # gzipped
+        raw = gzip.decompress(raw)
+    elif raw[:4] == b"PK\x03\x04":                          # a zip: its first subtitle file
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            names = [n for n in z.namelist() if Path(n).suffix.lower() in TEXT_SUB_EXTS] or z.namelist()
+            raw = z.read(names[0])
+    for bom, enc in ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16")):
+        if raw.startswith(bom):
+            return raw.decode(enc, errors="replace")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    lang = norm_lang(language) if language else ""
+    if lang and lang != "und":                               # the language says which code page
+        try:
+            return raw.decode(_LEGACY_CODEPAGE.get(lang, "cp1252"))
+        except UnicodeDecodeError:
+            pass
+    try:                                                     # guess (ships with requests)
+        from charset_normalizer import from_bytes
+        best = from_bytes(raw).best()
+        if best is not None:
+            return str(best)
+    except Exception:
+        pass
+    return raw.decode("cp1252", errors="replace")
+
+
+def count_cues(path: str) -> int:
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace").count("-->")
+    except OSError:
+        return 0
+
+
+def convert_subtitle_file_vtt(ffmpeg: str, src: str, dst: str, cancel=None, language: str = "") -> tuple[int, int]:
+    """Convert a subtitle file to WebVTT. Text files are first re-saved as clean UTF-8 (see
+    subtitle_bytes_to_text). Returns (cues in the source, cues written)."""
+    import tempfile
+    tmp = None
+    source_cues = 0
+    if Path(src).suffix.lower() in TEXT_SUB_EXTS:
+        text = subtitle_bytes_to_text(Path(src).read_bytes(), language).replace("\r\n", "\n").replace("\r", "\n")
+        text = text.lstrip("\ufeff")
+        source_cues = text.count("-->")
+        fd, tmp = tempfile.mkstemp(suffix=Path(src).suffix.lower())
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    try:
+        run_ffmpeg([ffmpeg, "-y", "-i", tmp or src, "-c:s", "webvtt", dst], 0, None, cancel)
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    return source_cues, count_cues(dst)
 
 
 SUBS_DIRS = {"subs", "sub", "subtitles", "subtitle"}     # release folders: Subs/English.srt, Subs/<movie>/2_English.srt
