@@ -210,7 +210,7 @@ def analyze(ffprobe: str, path: str, info: dict, duration: float, preferred_lang
         src.v_first = first_frame_time(ffprobe, path, src.v_index)
         src.a_first = first_frame_time(ffprobe, path, src.a_index)
         gap = audio_start_gap(src)
-        if gap is not None and abs(gap) >= 0.005:
+        if gap is not None and abs(gap) >= 0.05:     # (smaller: the usual AAC lead-in)
             src.notes.append(f"the sound starts {abs(gap) * 1000:.0f} ms {'after' if gap > 0 else 'before'} "
                              "the picture (kept as is in the encode)")
     return src

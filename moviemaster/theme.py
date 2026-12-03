@@ -879,6 +879,8 @@ class SyncPill(Pill):
         if text != self.text():
             self._set_padding(text)
         super().setText(text)
+        self.adjustSize()             # shrink back after a longer text ("Checking 40%")
+        self.updateGeometry()
 
     def paintEvent(self, e):
         super().paintEvent(e)

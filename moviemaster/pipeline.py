@@ -154,7 +154,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
             f"{str(versions[0]['drc']) + ':1' if versions[0]['drc'] > 1 else 'off'}")
 
     gap = enc.audio_start_gap(srcinfo)
-    if gap is not None and abs(gap) >= 0.005:
+    if gap is not None and abs(gap) >= 0.05:     # (smaller: the usual AAC lead-in)
         rep.log(f"Sound starts {abs(gap) * 1000:.0f} ms {'after' if gap > 0 else 'before'} the picture in the "
                 "source: kept exactly in the encode")
     delay = float(getattr(job, "audio_delay_ms", 0) or 0)
