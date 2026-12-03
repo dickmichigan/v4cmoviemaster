@@ -510,7 +510,9 @@ class ScanPlan:
 QUICK = ScanPlan()
 DEEP = ScanPlan(probes=160, spacing=12.0, max_scenes=24, scene_seconds=10.0, probe_face=0.11, track_face=0.09,
                 min_track=2.0, stop_early=False)
-POOLED_CONF = 1.5                   # deep scan: the pooled curve's dip must stand out this much
+POOLED_CONF = 0.6                   # deep scan: the pooled curve's dip must stand out at least this much...
+POOLED_CHANCE = 0.005               # ...and that many scenes agreeing must be less likely than this by luck
+EDGE = 2                            # a best match within this many frames of ±VSHIFT means "no match"
 
 
 def deep_estimate(quick: SyncResult) -> float:
@@ -701,7 +703,11 @@ def measure(ffmpeg: str, path: str, duration: float, a_index=None, log: Callable
             frac, conf, n_near = pooled
             log(f"  all {len(curves)} scenes together: sound {_describe(frac * 1000 / FPS)} "
                 f"(confidence {conf:.1f}, {n_near} scenes point the same way)")
-            if conf >= POOLED_CONF and n_near >= MIN_SCENES and n_near >= 0.4 * len(curves):
+            usable = sum(1 for c, _n in curves if EDGE <= int(np.argmin(c)) <= 2 * VSHIFT - EDGE)
+            chance = _chance(n_near, usable)
+            log(f"  (odds of that many scenes agreeing by luck: {chance:.4f})")
+            if (abs(frac) <= VSHIFT - EDGE and conf >= POOLED_CONF and n_near >= MIN_SCENES
+                    and chance < POOLED_CHANCE):
                 res.delay_ms = round(frac * 1000 / FPS / 5) * 5
                 res.agreeing = n_near
                 return res
@@ -725,8 +731,19 @@ def _pooled(curves: list):
     frac = VSHIFT - _refine(rel, k)
     spread = np.median(np.abs(rel - np.median(rel))) * 1.4826 + 1e-9
     conf = float((np.median(rel) - rel[k]) / spread) / 4          # ≈ the per-scene scale
-    near = sum(1 for c, _n in curves if abs(int(np.argmin(c)) - k) <= 1)
+    near = sum(1 for c, _n in curves if abs(int(np.argmin(c)) - k) <= 1
+               and EDGE <= int(np.argmin(c)) <= 2 * VSHIFT - EDGE)
     return frac, conf, near
+
+
+def _chance(k: int, n: int) -> float:
+    """How likely k or more of n scenes land within a frame of one offset by luck (each scene's best
+    match falling anywhere in the non-edge range)."""
+    from math import comb
+    if n <= 0 or k <= 0:
+        return 1.0
+    p = 3 / (2 * VSHIFT + 1 - 2 * EDGE)
+    return sum(comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(k, n + 1))
 
 
 def _agree(good: list) -> tuple[int, float]:
