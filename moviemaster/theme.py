@@ -1148,9 +1148,43 @@ class EditableTitle(ElideLabel):
         if self._box is not None:
             self._box.setGeometry(self._box_rect())
 
+    def _pen_size(self) -> int:
+        return max(10, round(self.fontMetrics().height() * 0.62))
+
+    def _pen_rect(self) -> QRect:
+        """The pencil, right after the shown text (an empty rect when it can't be renamed)."""
+        if not self.editable or self._ed is not None:
+            return QRect()
+        n = self._pen_size()
+        x = self.contentsRect().left() + self.fontMetrics().horizontalAdvance(QLabel.text(self)) + max(7, n // 2)
+        return QRect(x, (self.height() - n) // 2, n, n)
+
     def paintEvent(self, e):
-        if self._ed is None:               # while editing the editor sits on top: don't show through
-            super().paintEvent(e)
+        if self._ed is not None:           # while editing the editor sits on top: don't show through
+            return
+        super().paintEvent(e)
+        r = self._pen_rect()
+        if r.isEmpty():
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        col = QColor(MUTED)
+        pen = QPen(col, max(1.3, r.width() / 9))
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        f = QRectF(r).adjusted(1, 1, -1, -1)
+        w = f.width()
+        body = QPainterPath()                  # a pencil at 45 degrees, point at the bottom-left
+        body.moveTo(f.left() + w * 0.72, f.top())
+        body.lineTo(f.right(), f.top() + w * 0.28)
+        body.lineTo(f.left() + w * 0.30, f.bottom() - w * 0.02)
+        body.lineTo(f.left(), f.bottom())
+        body.lineTo(f.left() + w * 0.02, f.bottom() - w * 0.30)
+        body.closeSubpath()
+        p.drawPath(body)
+        p.drawLine(QPointF(f.left() + w * 0.58, f.top() + w * 0.14), QPointF(f.right() - w * 0.14, f.top() + w * 0.42))
+        p.end()
 
     def mousePressEvent(self, e):
         if not self.editable or e.button() != Qt.MouseButton.LeftButton:
@@ -1177,7 +1211,15 @@ class EditableTitle(ElideLabel):
             self._fade_box(False)
 
     def _apply(self):
-        self._apply_tip(super()._apply)
+        if not self.editable:
+            return self._apply_tip(super()._apply)
+
+        def elide_with_room():                 # leave room for the pencil after the text
+            room = max(10, self.width() - self._pen_size() * 2)
+            shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, room)
+            QLabel.setText(self, shown)
+            self.setToolTip(self._full if shown != self._full else "")
+        self._apply_tip(elide_with_room)
 
     def _apply_tip(self, apply):
         apply()
@@ -1605,7 +1647,7 @@ def copy_icon(color: str = MUTED, scale: int = 2):
 
 def menu_icon(color: str = MUTED, scale: int = 2, expanded: bool | None = None):
     """Three rounded bars (a "hamburger"): show / hide a side panel. With ``expanded`` set, a small
-    separate chevron sits up and to the left of the bars: pointing right while the panel is open
+    separate chevron sits to the left of the bars, as tall as them: pointing right while the panel is open
     (click to tuck it away to the right), left while it's hidden."""
     from PySide6.QtGui import QIcon, QPixmap
     w = 30 if expanded is not None else 20
@@ -1621,9 +1663,9 @@ def menu_icon(color: str = MUTED, scale: int = 2, expanded: bool | None = None):
     if expanded is not None:              # the chevron: its own little mark, well apart from the bars
         p.setPen(QPen(QColor(color), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         if expanded:
-            pts = [QPointF(3.0, 2.5), QPointF(6.5, 6.0), QPointF(3.0, 9.5)]      # >
+            pts = [QPointF(3.0, 5.0), QPointF(7.0, 10.0), QPointF(3.0, 15.0)]    # >
         else:
-            pts = [QPointF(6.5, 2.5), QPointF(3.0, 6.0), QPointF(6.5, 9.5)]      # <
+            pts = [QPointF(7.0, 5.0), QPointF(3.0, 10.0), QPointF(7.0, 15.0)]    # <
         p.drawPolyline(QPolygonF(pts))
     p.end()
     return QIcon(px)
