@@ -1072,6 +1072,71 @@ class ElideLabel(QLabel):
         self.setToolTip(self._full if shown != self._full else "")
 
 
+class EditableTitle(ElideLabel):
+    """A card's title that can be renamed in place: double-click it (when ``editable``) to edit,
+    Enter or clicking away saves, Esc cancels. ``renamed`` carries the new text (only when it
+    changed). Double-clicks on a title that can't be edited go to the card as usual."""
+    renamed = Signal(str)
+
+    def __init__(self, text: str = "", name: str = ""):
+        self.editable = False
+        self.edit_text = ""            # what the editor starts with (e.g. the title without its year)
+        self.why_not = ""              # tooltip when it can't be renamed right now
+        self._ed = None
+        super().__init__(text, name)
+
+    def set_editable(self, on: bool, edit_text: str = "", why_not: str = ""):
+        self.editable, self.edit_text, self.why_not = bool(on), edit_text, why_not
+        self._apply()
+
+    def _apply(self):
+        super()._apply()
+        hint = "Double-click to rename" if self.editable else self.why_not
+        full = self.toolTip()
+        self.setToolTip("\n".join(t for t in (full, hint) if t))
+
+    def mouseDoubleClickEvent(self, e):
+        if not self.editable:
+            e.ignore()                 # the card / list handles it (open folder, open manifest...)
+            return
+        e.accept()
+        self.start_edit()
+
+    def start_edit(self):
+        if self._ed is not None or self.parentWidget() is None:
+            return
+        ed = QLineEdit(self.parentWidget())
+        ed.setObjectName("TitleEdit")
+        ed.setFont(self.font())
+        ed.setText(self.edit_text or self.text())
+        ed.setGeometry(self.geometry().adjusted(-6, -3, 6, 3))
+        ed.selectAll()
+        ed.installEventFilter(self)
+        ed.returnPressed.connect(lambda: self._finish(True))
+        ed.editingFinished.connect(lambda: self._finish(True))
+        self._ed = ed
+        ed.show()
+        ed.raise_()
+        ed.setFocus()
+
+    def eventFilter(self, obj, ev):
+        if obj is self._ed and ev.type() == QEvent.Type.KeyPress and ev.key() == Qt.Key.Key_Escape:
+            self._finish(False)
+            return True
+        return False
+
+    def _finish(self, commit: bool):
+        ed, self._ed = self._ed, None
+        if ed is None:
+            return
+        text = " ".join(ed.text().split())
+        ed.removeEventFilter(self)
+        ed.hide()
+        ed.deleteLater()
+        if commit and text and text != (self.edit_text or self.text()):
+            self.renamed.emit(text)
+
+
 class ProgressBubble(QWidget):
     """SegmentedProgress plus a small bubble on its right with the overall percentage."""
 

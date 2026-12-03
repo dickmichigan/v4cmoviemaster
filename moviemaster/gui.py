@@ -131,6 +131,7 @@ class JobItem(CardRow):
     remove_clicked = Signal(object)        # job: the card's trash can
     cancel_clicked = Signal(object)        # job: the card's X (cancel the running encode)
     redo_clicked = Signal(object)          # job: the card's circling arrows (encode it again)
+    title_renamed = Signal(object, str)    # job, new title (double-click the title to rename)
     queue_busy = False                     # set by the window: no single encode while a queue runs
 
     def __init__(self, job: Job):
@@ -141,8 +142,9 @@ class JobItem(CardRow):
         lay.setSpacing(5)
         top = QHBoxLayout()
         top.setSpacing(8)
-        self.title = theme.ElideLabel(name="H2")
+        self.title = theme.EditableTitle(name="H2")
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.title.renamed.connect(lambda t: self.title_renamed.emit(self.job, t))
         top.addWidget(self.title, 1)
         self.spinner = Spinner(14)
         top.addWidget(self.spinner)
@@ -186,6 +188,9 @@ class JobItem(CardRow):
         if j.state == RUNNING:                       # the trash can becomes an X: cancel this encode
             self.trash.set_kind("cancel", "Cancel this encode (the queue moves on to the next movie)")
             self.trash.setEnabled(True)
+        elif j.state == DONE:                        # finished: an X clears the card; the files stay
+            self.trash.set_kind("cancel", "Clear from the list (the encoded movie is kept in the Upload tab)")
+            self.trash.setEnabled(True)
         else:
             self.trash.set_kind("trash", "Remove from the queue")
             self.trash.setEnabled(True)
@@ -201,6 +206,13 @@ class JobItem(CardRow):
         name = f"{meta['title']} ({meta['year']})" if meta and meta.get("year") else (
             meta["title"] if meta else j.search_title or Path(j.path).stem)
         self.title.setText(name)
+        title_only = meta["title"] if meta else (j.search_title or Path(j.path).stem)
+        if j.state == RUNNING:
+            self.title.set_editable(False, why_not="Can't rename while it's encoding")
+        elif j.state == DONE:
+            self.title.set_editable(False, why_not="Encoded: rename it in the Upload tab")
+        else:
+            self.title.set_editable(True, title_only)
         self.file.setText(Path(j.path).name)
         self.setToolTip(j.path)
         _clear_layout(self.state_slot)
@@ -1472,6 +1484,7 @@ class MainWindow(QMainWindow):
             w.remove_clicked.connect(lambda j: self._remove([j]))
             w.cancel_clicked.connect(self.cancel_job)
             w.redo_clicked.connect(self.redo_job)
+            w.title_renamed.connect(self._rename_job)
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, id(job))
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
@@ -1508,6 +1521,8 @@ class MainWindow(QMainWindow):
         if job not in self.jobs:
             return
         job.analysis, job.analysis_error = a, err
+        if a is not None and a.meta is not None and getattr(job, "title_override", None):
+            a.meta["title"] = job.title_override        # renamed on its card while it was analysing
         if a is not None and a.auto_subs and job.sub_streams is None:
             job.sub_streams = an.default_sub_streams(a) + [dict(st) for st in a.auto_subs]
             self.log_job(job, a.subs_note)
@@ -1531,6 +1546,7 @@ class MainWindow(QMainWindow):
 
     def _lookup(self, job: Job, title: str, year):
         job.search_title, job.search_year, job.imdb_hint = title, year, None
+        job.title_override = None                      # Look up: OMDb's title again
         settings = dict(self.settings)
 
         def work():
@@ -1545,6 +1561,22 @@ class MainWindow(QMainWindow):
         if job.analysis is not None:
             self._note_meta(job, job.analysis.meta, job.analysis.meta_error)
         self._refresh_job(job)
+
+    def _rename_job(self, job: Job, title: str):
+        """A queue card's title was renamed: it's the movie's title from now on (file names, the
+        manifest), also after the analysis or a metadata lookup finishes. Look up in the preview
+        replaces it with OMDb's title again."""
+        if job not in self.jobs or job.state in (RUNNING, DONE):
+            return
+        job.title_override = title
+        job.search_title = title
+        if job.analysis is not None and job.analysis.meta is not None:
+            job.analysis.meta["title"] = title
+            job.analysis.meta_query = (title, job.search_year)   # no fresh lookup for the new name
+        self.log_job(job, f"Renamed to \"{title}\"")
+        self._refresh_job(job)
+        if self.preview.job is job:
+            self.preview.q_title.setText(title)
 
     def _on_meta_early(self, job: Job, meta, error):
         """The metadata lookup done first thing after adding a movie (the rest is still analysing)."""

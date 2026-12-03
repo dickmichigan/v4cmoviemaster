@@ -16,6 +16,7 @@ and is never offered for upload.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import threading
@@ -515,12 +516,12 @@ class ServerEntry:
     def title(self) -> str:
         """The movie's real title: its package's metadata, else the manifest's, else the folder name
         (which may be a shrunk, vowel-less one)."""
-        if self.local_title:
-            return self.local_title
-        m = self.manifest or {}
+        m = self.manifest or {}                  # what's live on the server comes first
         for k in MANIFEST_TITLE_KEYS:
             if isinstance(m.get(k), str) and m[k].strip():
                 return m[k].strip()
+        if self.local_title:
+            return self.local_title
         return self.folder
 
     @property
@@ -668,6 +669,86 @@ def _library_match(entry: ServerEntry, settings: dict, local: list[Package], pre
 
 
 MANIFEST_TITLE_KEYS = ("title", "display_title", "name")     # where a manifest's title may be
+
+
+def next_manifest_name(name: str, taken: set[str]) -> str:
+    """``chrd_1963.json`` -> ``chrd_1963_2.json``, ``chrd_1963_2.json`` -> ``chrd_1963_3.json``
+    (skipping names already in ``taken``): a renamed movie's manifest gets a new file name, so the
+    CDN never serves a cached copy of the old one under the same address."""
+    stem = name[:-5] if name.lower().endswith(".json") else name
+    m = re.fullmatch(r"(.*?)_(\d+)", stem)
+    base, n = (m.group(1), int(m.group(2))) if m and int(m.group(2)) < 100 else (stem, 1)
+    while True:
+        n += 1
+        cand = f"{base}_{n}.json"
+        if cand not in taken:
+            return cand
+
+
+def retitle_manifest(manifest: dict, new_title: str, old_url: str = "", new_url: str = "") -> dict:
+    """A copy of ``manifest`` with its title fields set to ``new_title`` (a "Title (Year)" field keeps
+    its year) and any link to the manifest itself pointing at ``new_url``."""
+    import copy as _copy
+    out = _copy.deepcopy(manifest)
+    for k in MANIFEST_TITLE_KEYS:
+        v = out.get(k)
+        if isinstance(v, str) and v.strip():
+            m = re.fullmatch(r".*\s\((\d{4})\)\s*", v)
+            out[k] = f"{new_title} ({m.group(1)})" if m else new_title
+
+    def swap(v):
+        if isinstance(v, dict):
+            return {k: swap(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [swap(x) for x in v]
+        return new_url if old_url and isinstance(v, str) and v == old_url else v
+    return swap(out) if old_url and new_url else out
+
+
+def rename_on_server(entry: "ServerEntry", new_title: str, settings: dict,
+                     local: list[Package] | None = None, log=lambda m: None) -> str:
+    """Rename a movie on the server: its manifest is rewritten with the new title and uploaded under a
+    new numbered file name, the old manifest is deleted (and purged from the CDN cache when the
+    account API key is set), and this PC's upload record follows. Videos and subtitles are untouched.
+    Returns the new manifest URL. Raises on failure (the old manifest stays until the new one is up)."""
+    import tempfile
+    from urllib.parse import unquote
+    if not entry.manifest or not entry.manifest_url:
+        raise RuntimeError("This folder has no manifest to rename.")
+    bunny = BunnyStorage(settings)
+    base = settings.get("bunny_base_path", "").strip("/")
+    old_name = unquote(entry.manifest_url.rsplit("/", 1)[-1])
+    taken = {str(f.get("ObjectName", "")) for f in entry.files}
+    new_name = next_manifest_name(old_name, taken)
+    new_url = bunny.public_url(f"{entry.remote}/{new_name}")
+    data = retitle_manifest(entry.manifest, new_title, entry.manifest_url, new_url)
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+        json.dump(data, tf, indent=2, ensure_ascii=False)
+        tmp = tf.name
+    try:
+        log(f"Uploading {new_name}…")
+        bunny.upload_file(tmp, f"{entry.remote}/{new_name}", content_type="application/json")
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    if not bunny.get_bytes(f"{entry.remote}/{new_name}"):
+        raise RuntimeError("The new manifest didn't arrive on the server; the old one was kept.")
+    bunny.delete_movie_file(f"{entry.remote}/{old_name}", base)
+    log(f"Deleted the old manifest {old_name}")
+    if bunny.can_purge:
+        try:
+            bunny.purge(f"{entry.remote}/{old_name}")
+        except Exception as e:
+            log(f"Couldn't clear {old_name} from the CDN cache: {e}")
+    for p in local or []:
+        up = p.data.get("upload") or {}
+        if up.get("remote_folder") == entry.remote:
+            up["manifest_file"], up["manifest_url"] = new_name, new_url
+            p.data.setdefault("metadata", {})["title"] = new_title
+            p.save()
+    return new_url
 
 
 def _looks_like_app_manifest(name: str, manifest) -> bool:

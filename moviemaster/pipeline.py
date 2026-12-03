@@ -28,6 +28,7 @@ class Job:
         self.search_title: str = guess["title"]
         self.search_year = guess["year"]
         self.imdb_hint = guess["imdb_id"]
+        self.title_override: str | None = None    # renamed on its queue card (wins over metadata)
         self.status = "Queued"
         self.state = "ready"
         self.progress = 0.0
@@ -126,6 +127,8 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         a.meta, a.meta_error = lookup_metadata(settings, title, year, job.imdb_hint)
         a.meta_query = (title, year)
     meta = a.meta
+    if getattr(job, "title_override", None):         # renamed on its queue card: that title wins
+        meta["title"] = job.title_override
     if a.meta_error:
         rep.log(f"WARNING: metadata lookup failed, using filename: {a.meta_error}")
     else:

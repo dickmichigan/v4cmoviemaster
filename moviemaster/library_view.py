@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from datetime import datetime
 from html import escape
@@ -99,7 +100,7 @@ class _Row(CardRow):
         lay.setSpacing(5)
         top = QHBoxLayout()
         top.setSpacing(8)
-        self.title = theme.ElideLabel(name="H2")
+        self.title = theme.EditableTitle(name="H2")     # double-click to rename (see set_editable)
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.title, 1)
         self.spinner = Spinner(14)
@@ -152,9 +153,11 @@ class PackageRow(_Row):
     on_cancel = None                # set by LibraryPage: cancel this package's running upload
     queue_busy = False              # an upload queue is running: no single uploads
     uploading_name = None           # the package being uploaded right now (its trash becomes an X)
+    on_rename = None                # set by LibraryPage: called with (package, new title)
 
     def __init__(self, pkg: lib.Package):
         super().__init__()
+        self.title.renamed.connect(lambda t: PackageRow.on_rename and PackageRow.on_rename(self.pkg, t))
         self.trash = theme.TrashButton("Delete this package from this PC (the server isn't touched)")
         self.trash.clicked.connect(self._trash_clicked)
         self.redo = theme.RedoButton("Upload this movie (again), like ▶ Upload")
@@ -178,6 +181,10 @@ class PackageRow(_Row):
     def refresh(self, server: "ServerState | None"):
         p = self.pkg
         self.title.setText(p.display)
+        if self._active():
+            self.title.set_editable(False, why_not="Can't rename while it's uploading")
+        else:
+            self.title.set_editable(True, p.title)
         self.sub.setText(f"{p.name}  ·  encoded {_date(p.data.get('encoded_at', ''))}")
         if getattr(self, "compress_upload", False) and not p.upload and not lib.names_compressed(p):
             self.sub.setText(self.sub.text() + f"  ·  uploads as {lib.base_name(lib.upload_names(p, True))}")
@@ -244,15 +251,22 @@ class PackageRow(_Row):
 
 class ServerRow(_Row):
     on_trash = None                 # set by LibraryPage: called with the entry (Remove from server…)
+    on_rename = None                # set by LibraryPage: called with (entry, new title)
 
     def __init__(self, entry: lib.ServerEntry, in_library: bool):
         super().__init__()
         self.entry = entry
+        self.title.renamed.connect(lambda t: ServerRow.on_rename and ServerRow.on_rename(self.entry, t))
         self.trash = theme.TrashButton("Remove this movie from the server")
         self.trash.clicked.connect(lambda: ServerRow.on_trash and ServerRow.on_trash(self.entry))
         self.icons.addWidget(self.trash)
         e = entry
         self.title.setText(f"{e.title} ({e.year})" if e.year else e.title)
+        bare = re.sub(r"\s*\(\d{4}\)\s*$", "", e.title) or e.title
+        if e.manifest and e.manifest_url:
+            self.title.set_editable(True, bare)
+        else:
+            self.title.set_editable(False, why_not="No manifest here, so there's no title to change")
         self.sub.setText(f"{e.remote}/" + (f"  ·  changed {_date(e.last_changed)}" if e.last_changed else ""))
         self.setToolTip(e.manifest_url or e.remote)
         pills = [("neutral", f"{len(e.files)} files"), ("neutral", _size(e.size_bytes))]
@@ -309,6 +323,7 @@ class ServerRow(_Row):
         self.spinner._fixed = theme.PILLS["error"][0]
         self.spinner.start()
         self.trash.setEnabled(False)
+        self.title.set_editable(False, why_not="Being removed from the server")
 
     @staticmethod
     def _missing_files(e: lib.ServerEntry) -> list[str]:
@@ -575,6 +590,7 @@ class _Signals(QObject):
     uploads_finished = Signal()
     server_listed = Signal(object, object)   # entries | None, error | None
     removed = Signal(object, object)         # removed remote paths, errors
+    renamed = Signal(str, str, str)          # remote folder, new manifest URL ("" on failure), error
 
 
 class LibraryPage(QWidget):
@@ -618,6 +634,7 @@ class LibraryPage(QWidget):
         self.sig.uploads_finished.connect(self._on_uploads_finished)
         self.sig.server_listed.connect(self._on_server_listed)
         self.sig.removed.connect(self._on_removed)
+        self.sig.renamed.connect(self._on_server_renamed)
         self.server_base = ""                 # base path of the last listing
 
         outer = QVBoxLayout(self)
@@ -686,6 +703,8 @@ class LibraryPage(QWidget):
         PackageRow.on_redo = self.upload_one
         PackageRow.on_cancel = lambda p: self.cancel_current_upload()
         ServerRow.on_trash = self._trash_server
+        ServerRow.on_rename = self.rename_server_movie
+        PackageRow.on_rename = self.rename_package
         self.compress_box.toggled.connect(self._compress_toggled)
         lb.addWidget(self.compress_box)
         lb.addStretch(1)
@@ -1470,6 +1489,62 @@ class LibraryPage(QWidget):
             save_settings(self.win.settings)
             self.log(f"Server folder is now /{dlg.chosen}")
             self._folder_changed()
+
+    # ------------------------------------------------------------------ renaming (double-click a title)
+    def rename_package(self, pkg: lib.Package, title: str):
+        """A package card's title was renamed: its metadata title changes (and with it the next
+        manifest it uploads); the files on this PC keep their names."""
+        if pkg.name == PackageRow.uploading_name and self._uploading():
+            return
+        pkg.data.setdefault("metadata", {})["title"] = title
+        pkg.save()
+        self.log(f"Renamed {pkg.name} to \"{title}\"" + (
+            ". It's on the server too: rename its server card to change the live manifest, or upload it "
+            "again." if pkg.upload else ""))
+        self.reload_local()
+
+    def rename_server_movie(self, entry, title: str):
+        """A server card's title was renamed: rewrite its manifest under a new numbered file name (so
+        Bunny's cache never serves the old one at that address) and remove the old one."""
+        from html import escape
+        settings = dict(self._settings())
+        old = entry.manifest_url.rsplit("/", 1)[-1]
+        taken = {str(f.get("ObjectName", "")) for f in entry.files}
+        from urllib.parse import unquote
+        new_name = lib.next_manifest_name(unquote(old), taken)
+        box = QMessageBox(QMessageBox.Icon.Question, "Rename on the server",
+                          f"<b>Rename to \"{escape(title)}\" on the server?</b><br><br>"
+                          f"The manifest is rewritten with the new title as <b>{escape(new_name)}</b>, and the "
+                          f"old <b>{escape(unquote(old))}</b> is removed. Videos and subtitles stay as they are."
+                          f"<br><br><span style='color:{theme.PILLS['warn'][0]}'>⚠ The JSON link changes: "
+                          f"players using the old link need the new one (the copy button gives it).</span>",
+                          parent=self)
+        box.setTextFormat(Qt.TextFormat.RichText)
+        go = box.addButton("Rename", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not go:
+            self.refresh_server()           # puts the old title back on the card
+            return
+        self.log(f"Renaming /{entry.remote} to \"{title}\"…")
+        local = list(self.packages)
+
+        def work():
+            try:
+                url = lib.rename_on_server(entry, title, settings, local, log=self.sig.log.emit)
+                self.sig.renamed.emit(entry.remote, url, "")
+            except Exception as e:
+                self.sig.renamed.emit(entry.remote, "", str(e))
+        threading.Thread(target=work, daemon=True, name="server-rename").start()
+
+    def _on_server_renamed(self, remote: str, url: str, error: str):
+        if error:
+            self.log(f"✘ Couldn't rename /{remote}: {error}")
+            QMessageBox.warning(self, "Rename on the server", f"The movie couldn't be renamed.\n\n{error}")
+        else:
+            self.log(f"✔ Renamed /{remote}. New JSON link: {url}")
+        self.reload_local()
+        self.refresh_server()
 
     def _trash_server(self, entry):
         """A card's trash can: that movie, or every selected one when the card is part of the selection."""
