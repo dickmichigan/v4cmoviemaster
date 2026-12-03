@@ -98,7 +98,7 @@ PILLS = {
 RADIUS = 4       # buttons, inputs, small surfaces
 RADIUS_CARD = 5  # cards and list rows
 READY_SOFT = 0.12      # how far the resting metadata / subs green eases towards the card
-CARD_HI_LUM = 1.10     # a hovered or selected card's fill: the resting fill with 10 % more luminance
+CARD_HI_LUM = 1.15     # a hovered or selected card's fill: the resting fill with 15 % more luminance
 CARD_EDGE_SHADE = 0.22  # a selected card's outline: this much lighter at the top, darker at the bottom
 RADIUS_PANEL = 7  # the big panels
 
@@ -1480,7 +1480,7 @@ class CardRow(QWidget):
         else:
             base = LIST_CARD
             border, bw = (LIST_BORDER_HI, 1) if self._hover else (LIST_BORDER, 1)
-        # the fill: one solid colour; hovered or selected only 10 % more luminance than at rest
+        # the fill: one solid colour; hovered or selected only a little (CARD_HI_LUM) more luminance than at rest
         bg = lift_luminance(base, CARD_HI_LUM) if (self.selected or self._hover) else base
         rect = QRectF(self.rect()).adjusted(bw / 2, bw / 2, -bw / 2, -bw / 2)
         if self.selected:                        # the outline: lighter at the top, darker below

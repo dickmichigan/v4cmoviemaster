@@ -7,11 +7,14 @@ Public:  https://{pull-zone-hostname}/{path}   (pull zone linked to the storage 
 from __future__ import annotations
 
 import os
+import socket
 import threading
+import time
 from typing import Callable, Optional
 from urllib.parse import quote
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from .config import BUNNY_REGIONS
 from .ffmpeg_tools import Cancelled, PauseGate
@@ -26,7 +29,11 @@ class BunnyError(RuntimeError):
 
 
 class _ProgressFile:
-    """File wrapper that reports read progress and supports cancellation."""
+    """An upload body: the file in 1 MiB pieces, with progress, pause and cancel between pieces.
+
+    It deliberately has no ``read()``: given a file-like object, the HTTP library reads it 8–16 KiB
+    at a time (tens of thousands of tiny socket writes, and as many progress updates, for one movie).
+    As an iterable with a length it sends these 1 MiB pieces as they are, with a Content-Length."""
 
     def __init__(self, path: str, on_progress, cancel):
         self._f = open(path, "rb")
@@ -34,29 +41,68 @@ class _ProgressFile:
         self._done = 0
         self._on_progress = on_progress
         self._cancel = cancel
+        self._last = 0.0
 
     def __len__(self):
         return self._size
 
-    def read(self, n=-1):
+    def _next(self) -> bytes:
         UPLOAD_PAUSE.wait(self._cancel)            # paused: hold the stream here
         if self._cancel is not None and self._cancel.is_set():
             raise Cancelled()
-        data = self._f.read(CHUNK if n is None or n < 0 else min(n, CHUNK))
+        data = self._f.read(CHUNK)
         self._done += len(data)
-        if self._on_progress and self._size:
+        now = time.monotonic()
+        # progress at most ~10 times a second (each one is a repaint on the Upload tab)
+        if self._on_progress and self._size and (now - self._last >= 0.1 or self._done >= self._size):
+            self._last = now
             self._on_progress(self._done / self._size)
         return data
 
     def __iter__(self):
         while True:
-            chunk = self.read(CHUNK)
+            chunk = self._next()
             if not chunk:
                 break
             yield chunk
 
     def close(self):
         self._f.close()
+
+
+SEND_BUFFER = 8 * 1024 * 1024
+
+
+class _UploadAdapter(HTTPAdapter):
+    """Connections with a large socket send buffer. Windows gives a plain socket a small one (64 KiB),
+    and an upload can't have more than that in flight: across the ocean to a storage region, that caps
+    one upload at a few MB/s however fast the line is. Browsers use far bigger buffers."""
+
+    def _opts(self, kw):
+        from urllib3.connection import HTTPConnection
+        kw["socket_options"] = list(HTTPConnection.default_socket_options) + [
+            (socket.SOL_SOCKET, socket.SO_SNDBUF, SEND_BUFFER)]
+        return kw
+
+    def init_poolmanager(self, *args, **kw):
+        super().init_poolmanager(*args, **self._opts(kw))
+
+    def proxy_manager_for(self, proxy, **kw):
+        return super().proxy_manager_for(proxy, **self._opts(kw))
+
+
+_local = threading.local()
+
+
+def _session() -> requests.Session:
+    """One kept-alive session per thread (no new TLS handshake for every file of a movie)."""
+    s = getattr(_local, "session", None)
+    if s is None:
+        s = requests.Session()
+        s.mount("https://", _UploadAdapter())
+        s.mount("http://", _UploadAdapter())
+        _local.session = s
+    return s
 
 
 def _encode_path(path: str) -> str:
@@ -94,7 +140,7 @@ class BunnyStorage:
                     content_type: str = "application/octet-stream") -> str:
         body = _ProgressFile(local, on_progress, cancel)
         try:
-            r = requests.put(
+            r = _session().put(
                 self.storage_url(remote_path),
                 data=body,
                 headers={"AccessKey": self.password, "Content-Type": content_type,
