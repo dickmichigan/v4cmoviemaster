@@ -367,7 +367,12 @@ def auto_download_subtitles(a: Analysis, path: str, settings: dict, log=None) ->
     if not settings.get("opensubtitles_auto", True):
         return
     meta = a.meta or {}
-    langs = [ff.norm_lang(x) for x in re.split(r"[,;\s]+", settings.get("opensubtitles_languages") or "eng")
+    if not meta or meta.get("source") == "filename":
+        # No metadata match: the search would go on the file name alone and could fetch the wrong
+        # movie's subtitles. They can still be fetched by hand (+ → Download from OpenSubtitles).
+        a.subs_note = "No metadata match, so OpenSubtitles wasn't searched (use + to download subtitles)"
+        return
+    langs =[ff.norm_lang(x) for x in re.split(r"[,;\s]+", settings.get("opensubtitles_languages") or "eng")
              if x.strip()]
     got, missing, errors = [], [], []
     for lang in dict.fromkeys(langs):

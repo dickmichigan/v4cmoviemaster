@@ -1456,6 +1456,31 @@ class ElideLabel(QLabel):
         self.setToolTip(self._full if shown != self._full else "")
 
 
+class _HoverBox(QWidget):
+    """The title's hover box: a rounded field outline that fades in and out. Its fade is painted (no
+    QGraphicsEffect), so grabbing the card for a drag preview mid-fade is safe."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.opacity = 0.0
+
+    def set_opacity(self, v: float):
+        self.opacity = v
+        self.update()
+
+    def paintEvent(self, _e):
+        if self.opacity <= 0.01:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setOpacity(self.opacity)
+        p.setPen(QPen(QColor(BORDER_HI), 1))
+        p.setBrush(QColor(INPUT))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), RADIUS, RADIUS)
+        p.end()
+
+
 class EditableTitle(ElideLabel):
     """A card's title that can be renamed in place. When ``editable``, hovering it fades in an edit
     box around it and one click starts editing (the card is selected too); Enter or clicking away
@@ -1491,19 +1516,12 @@ class EditableTitle(ElideLabel):
         if self._box is None:
             if not show or self.parentWidget() is None:
                 return
-            from PySide6.QtWidgets import QFrame, QGraphicsOpacityEffect
-            from PySide6.QtCore import QPropertyAnimation
-            box = QFrame(self.parentWidget())
-            box.setObjectName("TitleHover")
-            box.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            box.setStyleSheet(f"QFrame#TitleHover {{ background: {INPUT}; border: 1px solid {BORDER_HI}; "
-                              f"border-radius: {RADIUS}px; }}")
-            eff = QGraphicsOpacityEffect(box)
-            eff.setOpacity(0.0)
-            box.setGraphicsEffect(eff)
-            self._box_anim = QPropertyAnimation(eff, b"opacity", box)
-            self._box_anim.setDuration(140)
-            self._box_anim.finished.connect(lambda: box.setVisible(eff.opacity() > 0.01))
+            box = _HoverBox(self.parentWidget())
+            anim = QVariantAnimation(box)
+            anim.setDuration(140)
+            anim.valueChanged.connect(lambda v: box.set_opacity(float(v)))
+            anim.finished.connect(lambda: box.setVisible(box.opacity > 0.01))
+            self._box_anim = anim
             self._box = box
         self._box.setGeometry(self._box_rect())
         self._box.stackUnder(self)
@@ -1511,7 +1529,7 @@ class EditableTitle(ElideLabel):
             self._box.show()
         a = self._box_anim
         a.stop()
-        a.setStartValue(self._box.graphicsEffect().opacity())
+        a.setStartValue(self._box.opacity)
         a.setEndValue(1.0 if show else 0.0)
         a.start()
 
@@ -1636,7 +1654,7 @@ class EditableTitle(ElideLabel):
             return
         if self._box is not None:          # the editor takes the hover box's place
             self._box_anim.stop()
-            self._box.graphicsEffect().setOpacity(0.0)
+            self._box.set_opacity(0.0)
             self._box.hide()
         ed = QLineEdit(self.parentWidget())
         ed.setObjectName("TitleEdit")

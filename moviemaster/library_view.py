@@ -171,8 +171,45 @@ class _Row(CardRow):
 
 
 def package_has_opensubs(p) -> bool:
-    """Any of the package's subtitles downloaded from OpenSubtitles (recorded since this version)."""
-    return any(st.get("source") == "OpenSubtitles" for st in (p.data.get("subtitles") or []))
+    """Any of the package's subtitles downloaded from OpenSubtitles. Newer packages record it; for older
+    ones it's worked out once from the OpenSubtitles download cache and written into package.json."""
+    subs = p.data.get("subtitles") or []
+    if any(st.get("source") == "OpenSubtitles" for st in subs):
+        return True
+    if not subs or p.data.get("opensubs_checked") or getattr(p, "_os_checked", False):
+        return False
+    p._os_checked = True
+    try:
+        _backfill_opensubs(p, subs)
+    except Exception:
+        pass
+    return any(st.get("source") == "OpenSubtitles" for st in subs)
+
+
+def _backfill_opensubs(p, subs: list) -> None:
+    """Older packages didn't record where their subtitles came from: if the source movie's OpenSubtitles
+    download folder holds a subtitle in the same language, mark that track and save package.json."""
+    from .config import app_data_dir
+    stem = Path((p.data.get("source") or {}).get("filename") or "").stem
+    if not stem:
+        return
+    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .") or "movie"
+    folder = app_data_dir() / "downloaded_subtitles" / safe
+    if not folder.is_dir():
+        return
+    langs = set()
+    for f in folder.glob("os*.srt"):
+        parts = f.name.split(".")
+        if len(parts) >= 3 and f.stat().st_size > 0:
+            langs.add(ff.norm_lang(parts[1]))
+    for st in subs:
+        if "source" not in st and ff.norm_lang(st.get("language", "")) in langs:
+            st["source"] = "OpenSubtitles"
+    p.data["opensubs_checked"] = True
+    try:
+        p.save()
+    except OSError:
+        pass
 
 
 class PackageRow(_Row):

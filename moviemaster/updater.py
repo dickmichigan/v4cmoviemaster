@@ -318,6 +318,12 @@ def download_installer(info: UpdateInfo, log=lambda m: None) -> Path:
         raise UpdateError("Unexpected installer name.")
     folder = Path(tempfile.gettempdir()) / "V4CMovieMaster-update"
     folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.iterdir():          # installers from earlier updates: no need to keep them
+        if old.name != name and SETUP_RE.match(old.name):
+            try:
+                old.unlink()
+            except OSError:
+                pass
     dest = folder / name
     log(f"Downloading {name}…")
     h = hashlib.sha256()

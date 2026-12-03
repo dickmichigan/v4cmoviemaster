@@ -1465,6 +1465,8 @@ class MainWindow(QMainWindow):
         msg = self._redact(msg)
         line = f"[{datetime.now():%H:%M:%S}] {msg}"
         self.app_log.append(line)
+        if len(self.app_log) > 6000:              # a long session: keep the recent part
+            del self.app_log[:1000]
         if self.preview.job is None:
             self.log_view.appendPlainText(line)
 
@@ -1473,6 +1475,8 @@ class MainWindow(QMainWindow):
         ts = datetime.now().strftime("%H:%M:%S")
         lines = [f"[{ts}] {ln}" for ln in (msg.splitlines() or [""])]
         job.log.extend(lines)
+        if len(job.log) > 25000:                  # (the view keeps 20000 lines anyway)
+            del job.log[:5000]
         if self.preview.job is job:
             for ln in lines:
                 self.log_view.appendPlainText(ln)
@@ -3358,7 +3362,10 @@ def main():
         import faulthandler                # (code locations only: no settings or secrets)
         from .config import app_data_dir
         global _CRASH_LOG
-        _CRASH_LOG = open(app_data_dir() / "crash.log", "a", encoding="utf-8")
+        crash = app_data_dir() / "crash.log"
+        if crash.is_file() and crash.stat().st_size > 512 * 1024:   # keep it small: only recent crashes
+            crash.unlink()
+        _CRASH_LOG = open(crash, "a", encoding="utf-8")
         faulthandler.enable(_CRASH_LOG, all_threads=True)
     except Exception:
         pass
