@@ -148,8 +148,9 @@ class _Row(CardRow):
 
     def set_pills(self, pills):
         _clear(self.pills)
-        for kind, text in pills:
-            self.pills.addWidget(Pill(text, kind, small=True))
+        for kind, text in pills:                # faint: information only, nothing to click
+            faint = kind if kind.endswith("_faint") else kind + "_faint"
+            self.pills.addWidget(Pill(text, faint if faint in theme.PILLS else kind, small=True))
         self.pills.addStretch(1)
 
 

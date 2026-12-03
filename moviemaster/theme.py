@@ -182,11 +182,14 @@ def set_palette(pal: dict | None = None) -> dict:
     # what gets encoded (1080p 3200k, H.264 x264 2-pass, ...): Settings → Theme → Encode pills, a
     # near-neutral grey with a hint of the accent
     PILLS["encode"] = encode_pill_colours(p)
-    # "ready" green eased towards the card: the metadata pill's resting look, also the card's subs pill
-    fg, (r, g, b) = PILLS["copy"]
+    # every pill kind eased towards the card ("<kind>_faint"): information that isn't clickable, e.g. the
+    # Upload tab's cards. "ready_faint" (= faint "copy" green) is also the metadata pill's resting look.
     cr, cg, cb = _rgb(p["card"])
-    PILLS["ready_faint"] = (mix(fg, p["card"], 0.4),
-                            (round(r + (cr - r) * 0.45), round(g + (cg - g) * 0.45), round(b + (cb - b) * 0.45)))
+    for k in [k for k in PILLS if not k.endswith("_faint")]:
+        fg, (r, g, b) = PILLS[k]
+        PILLS[k + "_faint"] = (mix(fg, p["card"], 0.4),
+                               (round(r + (cr - r) * 0.45), round(g + (cg - g) * 0.45), round(b + (cb - b) * 0.45)))
+    PILLS["ready_faint"] = PILLS["copy_faint"]
     GO.update(go_colors(p))
     return p
 
