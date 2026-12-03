@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import json
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontDatabase, QPainter
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
@@ -311,6 +311,9 @@ class SettingsPage(QWidget):
                 b.add_badge(self._update_badge)
             else:
                 b = QPushButton(name)
+            if name == "Credentials":            # the familiar key, left of its name
+                b.setIcon(theme.key_icon(theme.MUTED))
+                b.setIconSize(QSize(15, 15))
             b.setObjectName("SectionTab")
             b.setProperty("group", "app" if i < len(left) else "tool")
             b.setCheckable(True)
@@ -322,6 +325,7 @@ class SettingsPage(QWidget):
         self._section_group = group
         tabs.currentChanged.connect(lambda i: self._section_btns[i].setChecked(True) if 0 <= i < len(
             self._section_btns) else None)
+        tabs.currentChanged.connect(lambda _i: self._remind_import())
         self._section_btns[0].setChecked(True)
         self._section_names = [name for _w, name in left + right]
 
@@ -408,6 +412,8 @@ class SettingsPage(QWidget):
             btns.addWidget(b)
             if text.startswith("Install"):
                 self.cred_install_btn = b
+            elif text.startswith("Import"):
+                self.cred_import_btn = b
         btns.addStretch(1)
         v.addLayout(btns)
         self.cred_rows = {}
@@ -436,8 +442,22 @@ class SettingsPage(QWidget):
         v.addStretch(1)
         return w
 
+    CRED_KEYS = ("Bunny.net", "OMDb", "OpenSubtitles")   # the logins a key file holds
+
+    def _remind_import(self):
+        """On the Credentials section with logins missing or failing: pulse Import Key a few times.
+        (Bunny.net counts as set once its storage login works; its optional account API key, the
+        shield, doesn't matter here.)"""
+        btn = getattr(self, "cred_import_btn", None)
+        if btn is None or not self.isVisible() or not getattr(self, "_creds_missing", False):
+            return
+        if self._section_names[self.tabs.currentIndex()] != "Credentials":
+            return
+        QTimer.singleShot(120, lambda: btn.isVisible() and theme.pulse(btn))
+
     def set_credentials_status(self, status: dict):
         """``status``: name -> (state "ok" / "missing" / "error", text), from the main window."""
+        self._creds_missing = any(status.get(n, ("missing",))[0] != "ok" for n in self.CRED_KEYS)
         for name, (dot, txt, go) in getattr(self, "cred_rows", {}).items():
             state, text = status.get(name, ("missing", ""))
             dot.setStyleSheet(f"color: {self.DOT.get(state, self.DOT['missing'])}; font-size: 13pt;")
@@ -579,6 +599,7 @@ class SettingsPage(QWidget):
     def showEvent(self, e):
         super().showEvent(e)
         self._watch.start()
+        self._remind_import()                  # opened straight onto Credentials
 
     def hideEvent(self, e):
         self._watch.stop()
