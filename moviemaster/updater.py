@@ -136,11 +136,13 @@ def build_info() -> dict:
 
 
 def version_label() -> str:
-    """The version as the GUI shows it: "1.1.4", or "1.1.4-dev · 5990181" for a dev build."""
+    """The version as the GUI shows it: "1.2.0-Punished Robert" (with the release's name), or
+    "1.2.0-dev · 5990181" for a dev build."""
     b = build_info()
     if b.get("dev"):
         return f"{__version__}-dev" + (f" · {b['commit']}" if b.get("commit") else "")
-    return __version__
+    from . import RELEASE_NAME
+    return f"{__version__}-{RELEASE_NAME}" if RELEASE_NAME else __version__
 
 
 def build_tooltip() -> str:

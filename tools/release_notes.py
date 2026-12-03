@@ -14,6 +14,11 @@ from moviemaster import __version__ as v, updater  # noqa: E402
 
 
 def main(out: str = "release_notes.md") -> int:
+    page = Path(__file__).resolve().parent.parent / "docs" / "releases" / f"{v}.md"
+    if page.is_file():                 # an illustrated release page: use it as it is
+        Path(out).write_text(page.read_text(encoding="utf-8"), encoding="utf-8")
+        print(f"wrote {out} (from docs/releases/{v}.md)")
+        return 0
     rel = [r for r in updater.parse_changelog(updater.local_changelog()) if r.version == v]
     items = rel[0].items if rel else ["See the changelog in Settings → Updates."]
     text = (f"## What's new in {v}\n\n" + "\n".join(f"- {i}" for i in items) + "\n\n"

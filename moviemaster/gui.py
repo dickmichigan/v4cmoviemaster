@@ -927,7 +927,7 @@ class MainWindow(QMainWindow):
         theme.ATTENTION_HOOK = self.request_attention          # popups flash the taskbar button too
         QApplication.instance().applicationStateChanged.connect(self._app_state_changed)
         from . import updater as _upd
-        self.setWindowTitle(f"{APP_NAME} {_upd.version_label()}")   # dev builds: "1.1.4-dev · <commit>"
+        self.setWindowTitle(f"{APP_NAME} {_upd.version_label()}")   # "1.2.0-Punished Robert"; dev builds: "1.2.0-dev · <commit>"
         from . import titlebar
         self.titlebar = titlebar.install(self)       # borderless, with a themed Windows 10 style title bar
         self.setMinimumSize(1100, 560)

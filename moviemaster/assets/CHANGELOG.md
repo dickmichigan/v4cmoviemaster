@@ -2,6 +2,39 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.2.0 (Punished Robert · 2026-12-03)
+
+- **Pause and resume** the encode and upload queues. While paused, the button turns process yellow
+  and reads "Paused", throbbers turn into pause signs, and uploads show 0.0 speed.
+- **Status dot and help bubble** replace the row of status pills: one glowing dot (green, yellow or
+  red) in the top bar. Click it for a short bubble that says what's missing, with buttons to fix it;
+  when everything is connected it lists each connection.
+- **Key files**: export all your logins and API keys to one encrypted file, and import them again on
+  another PC (Settings → Credentials, or drag the file onto the window). Settings → General can
+  clear all local data.
+- **Edit movies right on their cards**: rename a title with one click, change a stream's bitrate
+  from its video pill, set audio channels and volume boost, and pick subtitle tracks inline.
+  Right-click an edited pill to put it back to its default.
+- **Rename movies** from their cards in the queue, the Upload list and the server list (the live
+  manifest is renamed too).
+- **Download a server movie** back to this PC to re-link it with a local copy.
+- **Smarter metadata**: looser OMDb matching (typos, missing words, the year off by one, spelling
+  and plural variants), checked as soon as a movie is added, with a metadata pill on each card.
+  Renaming a card without metadata searches again.
+- **Subtitles**: found in Subs folders and loose files, any text encoding is cleaned up, at most
+  three are added automatically, and a red "no subs" pill shows when no track is chosen.
+  OpenSubtitles is only searched automatically when the movie has a metadata match, and tracks
+  downloaded from it show a small cloud.
+- **Encode speed** box (Slow / Fast / Turbo) replaces the Fast Encoding toggle.
+- Presets keep their own subtitle and one-stream setup, and every launch starts on the default
+  preset.
+- Upload tab cards show a plug when the same movie is on the server.
+- The Encode tab's preview is narrower, can be resized, and can be hidden.
+- UI scale now works cleanly with Windows' display scale.
+- More stable: fixed several crashes (adding videos, dragging cards, the subtitle pill), and a
+  crash log is kept for hard crashes (code locations only, never settings or keys).
+- UI adjustments.
+
 ## 1.1.4 (2026-12-02)
 
 - Fixed issue where Robert would reach through the screen and grab users. Grab strength has been

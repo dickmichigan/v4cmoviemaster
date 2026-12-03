@@ -22,7 +22,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/encode.png" width="900" alt="The Encode page: a queue of movies on the left (one encoding, two ready, one finished below the queue line), the selected movie's preview on the right">
+  <img src="docs/screenshots/encode.png" width="900" alt="The Encode page: a queue of movies on the left (one encoding, one ready, two finished), the selected movie's preview on the right">
+</p>
+
+<p align="center">
+  <b>New in 1.2.0 "Punished Robert":</b> pause and resume, edit movies right on their cards, one status
+  dot for every connection, all-in-one key files, smarter metadata.
+  <a href="docs/releases/1.2.0.md">See what's new →</a>
 </p>
 
 ## What it does
@@ -36,12 +42,15 @@ You drag movie files onto the window. For each one, V4C Movie Master:
   OCR), and **downloads subtitles from OpenSubtitles** when a movie has none,
 * ☁️ **uploads everything to Bunny.net** with a **JSON manifest** listing every link, so your
   player only needs one URL,
+* ✏️ **lets you change things where you see them**: rename a movie, pick its subtitle tracks, or
+  change a stream's bitrate, volume or channels right on its card,
+* ⏸️ **pauses and resumes** encodes and uploads whenever you need your PC or your connection back,
 * 🎨 **looks the way you like**: six built-in colour themes, every colour editable, and a UI
   scale for big or high-resolution screens,
 * 🔄 **keeps itself up to date**: it installs like any Windows app and updates itself as it starts.
 
-Nothing is uploaded until you say so: movies are encoded into a local **Library** first, and you
-upload them from there when you're ready.
+Nothing is uploaded until you say so: movies are encoded onto this PC first, and you upload them
+from the **Upload** tab when you're ready.
 
 ```
 https://yourzone.b-cdn.net/movies/chrd-1963/
@@ -66,6 +75,14 @@ above it is done.
     <td align="center"><sub>Drag cards, or the queue line itself, into any order</sub></td>
     <td align="center"><sub>Encode Queue: caramel while working, green when done</sub></td>
   </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/pause.gif" width="360" alt="Pausing an encode: the throbber turns into a pause sign, the progress bar stops shimmering and the button reads Paused; resuming carries on"></td>
+    <td align="center"><img src="docs/screenshots/rename.gif" width="360" alt="Renaming a movie: hovering its title shows an edit box, one click starts editing"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Pause and resume a queue at any time</sub></td>
+    <td align="center"><sub>Rename a movie right on its card</sub></td>
+  </tr>
 </table>
 
 ---
@@ -87,16 +104,29 @@ starts, then opens (*Settings → Updates → Update on launch*; see [Updates](#
 
 ### 2. Add your accounts
 
-Open the **Settings** tab, next to *Encode* and *Library*, or click any of the status pills along
-the top: each one jumps straight to its section. Green pills are ready; orange ones are optional and
-not set up yet, red ones are needed and missing. The sections come in two groups: the app's own
-(*General*, *Encoding presets*, *Theme*, *Updates*) on the left, and the tools and services
-(*FFmpeg*, *Subtitle OCR*, *OpenSubtitles*, *OMDb*, *Bunny.net*, in the same order as the pills) on
-the right, outlined in their pill's colour. **Save settings** and **Discard changes** sit at the
-bottom; switch away or close the app with unsaved changes and you're asked whether to keep them.
+The **status dot** at the top right of the window shows how the app is set up: **green** when
+every account and tool is ready, **yellow** when something is missing, **red** when Bunny.net can't
+connect. Click it for a short note on what's missing, with buttons that take you straight to the
+fix; when it's green, it lists every connection.
 
 <p align="center">
-  <img src="docs/screenshots/settings_bunny.png" width="900" alt="The Settings tab, Bunny.net section: saved logins, CDN hostname, region, storage zone, password, base folder and account API key, with Save settings at the bottom">
+  <img src="docs/screenshots/bubble_missing.png" width="540" alt="The help bubble by the yellow status dot: Missing logins: OpenSubtitles, with Import Key and Settings buttons">
+  &nbsp;
+  <img src="docs/screenshots/bubble_ok.png" width="300" alt="The green bubble: Bunny.net, OMDb, OpenSubtitles, FFmpeg and Subtitle OCR, each with a green dot">
+</p>
+
+Already set up on another PC? Export a **key file** there (*Settings → Credentials → Export key
+file…*) and import it here, or simply drag the file onto the window: every login and API key comes
+across in one go, encrypted.
+
+Otherwise, open the **Settings** tab. **Credentials** lists every account and tool with its state;
+the sections next to it (*FFmpeg*, *Subtitle OCR*, *OpenSubtitles*, *OMDb*, *Bunny.net*) hold their
+settings, and the app's own (*General*, *Encoding presets*, *Theme*, *Updates*) are on the left.
+**Save settings** and **Discard changes** sit at the bottom; switch away or close the app with
+unsaved changes and you're asked whether to keep them.
+
+<p align="center">
+  <img src="docs/screenshots/credentials.png" width="900" alt="Settings, Credentials: Import Key, Export key file and Install packages, then every account and package with a green dot">
 </p>
 
 | Tab | What you need | Required? |
@@ -113,8 +143,17 @@ between them.
 Drag movie files, or whole folders, anywhere onto the window. Each one is analysed in a few
 seconds; select it to see exactly what's going to happen before anything runs.
 
-Every output stream gets its own card. **Click any pill to change that setting for just that
-stream**: edited pills get a thicker outline, and *Reset to default* undoes it.
+Most changes can be made **right on the movie's card** in the queue: click the title to rename it,
+a video pill ("1080p 3200k") to pick that stream's bitrate, the subtitle pill to choose, reorder or
+add subtitle tracks, and the volume and channel pills to change the sound. Right-click an edited
+pill to put it back to its default. A **Metadata ✓** pill shows the movie was found on OMDb.
+
+<p align="center">
+  <img src="docs/screenshots/card_subs.png" width="560" alt="A queue card with its subtitle tracks open: English (main track), Spanish (forced) and French, with Add subtitle and Done">
+</p>
+
+In the preview, every output stream gets its own card too. **Click any pill to change that setting
+for just that stream**: edited pills get a thicker outline, and *Reset to default* undoes it.
 
 <p align="center">
   <img src="docs/screenshots/streams.png" width="740" alt="Stream cards in the preview, with the video bitrate editor open on the 720p stream">
@@ -131,7 +170,7 @@ the movie's card shows a **warning** pill. Click it to jump straight to the expl
   <img src="docs/screenshots/warnings.png" width="740" alt="The preview scrolled to the warnings card">
 </p>
 
-Under the title, **Saved as** shows the name every file of the movie will get. With **Shrink
+Under the title, **Saved as** shows the name every file of the movie will get. With **Encrypt
 Filename** ticked (next to the queue buttons; on by default) the vowels are dropped from the file
 names, which are all lowercase with underscores, e.g. `nght_f_th_lvng_dd_1968_1080p.mp4`. Only file
 names change: the title in the metadata and the manifest stays complete.
@@ -148,10 +187,18 @@ movie, *Encode Queue* at the bottom. Movies between the one encoding and the lin
 cards (or the line itself) to change what's included, even while it runs. Each movie gets a progress
 bar split into its steps (one segment per video, one for subtitles). The movie being encoded is
 caramel, finished ones turn green and move below the line, and failed ones turn red (uploads in the
-Library use the same colours).
+Upload tab use the same colours).
 
 <p align="center">
   <img src="docs/screenshots/queue.png" width="460" alt="The queue: one movie encoding at 27% (caramel), two ready, the queue line, and a finished movie (green) below it">
+</p>
+
+Need your PC (or your connection) back for a while? **Pause** freezes the movie that's encoding
+right where it is, and the button turns yellow and reads *Paused*; click it again to carry on. The
+Upload tab has the same button for uploads.
+
+<p align="center">
+  <img src="docs/screenshots/paused_queue.png" width="460" alt="A paused queue: the encoding card shows a pause sign and a still progress bar, and the Paused button is yellow with a play icon">
 </p>
 
 If a movie has been encoded before, you're asked what to do: leave it out, overwrite it, or keep
@@ -169,20 +216,22 @@ button on the Windows taskbar fills up too, and flashes when everything is done 
 waiting.
 
 <p align="center">
-  <img src="docs/screenshots/topbar.png" width="900" alt="The top bar: the bronze title, a progress badge on the Encode tab, a green check on the Library tab, and the status pills">
+  <img src="docs/screenshots/topbar.png" width="900" alt="The top bar: the bronze title and version, a progress badge on the Encode tab, a green check on the Upload tab, and the status dot">
 </p>
 
-### 5. Upload from the Library
+### 5. Upload
 
-Open the **Library** tab. On the left is everything you've encoded; on the right, what's already on
+Open the **Upload** tab. On the left is everything you've encoded; on the right, what's already on
 your Bunny.net storage zone. Select a movie and press **▶ Upload**, or **☰ Upload Queue** for every
 movie that isn't uploaded yet; the same kind of queue line as on the Encode tab marks where it stops.
 While a movie uploads, its card shows the upload speed (in Mbps, or MB/s with *Settings → General*).
 When a movie is live, its card turns green, and the copy button in the server card's corner copies
-its JSON link. If an upload is cancelled or fails, what it had sent is removed again.
+its JSON link. If an upload is cancelled or fails, what it had sent is removed again. A **plug**
+on a card means the same movie is both on this PC and on the server; a server movie you don't have
+here can be **downloaded** back with the arrow on its card.
 
 <p align="center">
-  <img src="docs/screenshots/library.png" width="900" alt="The Library: encoded movies on the left (two uploaded, green), the two live movies on the server on the right, and the upload log below">
+  <img src="docs/screenshots/upload.png" width="900" alt="The Upload tab: encoded movies on the left (one uploaded, green, with a plug), the live movie on the server on the right, and the upload log below">
 </p>
 
 That's it. Point your player at the JSON link and enjoy the movie. 🍿
@@ -190,7 +239,8 @@ That's it. Point your player at the JSON link and enjoy the movie. 🍿
 ### Bonus: subtitles from OpenSubtitles
 
 With an OpenSubtitles key set, a movie that has no subtitles gets the best English match downloaded
-automatically. To pick one yourself, or another language, use **＋ Add subtitle stream →
+automatically, as long as it was found on OMDb (so the right movie is searched). Tracks from
+OpenSubtitles show a small ☁ on their pill. To pick one yourself, or another language, use **＋ Add subtitle stream →
 Download from OpenSubtitles…**:
 
 <p align="center">
@@ -372,6 +422,7 @@ files. They're stored in `%APPDATA%\V4CMovieMaster\profiles\` (one folder per ta
 
 | Tab | What to fill in |
 |---|---|
+| **Credentials** | Every account and tool with its state; **Import Key…** / **Export key file…** move all logins and API keys between PCs in one encrypted `.v4ckey` file (or drop the file onto the window); **Install packages** installs a missing FFmpeg or Tesseract. |
 | **General** | Local output folder, auto-start, deleting local files after upload, upload speed in Mbps or MB/s, the update badge (the same setting as in Updates), what to do when a movie is already encoded / already on the server (*Ask each time*, *Skip*, *Overwrite* or *Make a copy*; the **Always** box under a button in that question sets it too; with a rule set, the question still appears and you have 30 seconds to choose before the rule is applied to the rest of that batch), which subtitles to convert, preferred audio language |
 | **FFmpeg** | ffmpeg/ffprobe paths (blank = auto-detect), *Check tools*, *Download / update ffmpeg* |
 | **Subtitle OCR** | OCR on/off for picture subtitles, Tesseract path, *Install / update Tesseract*, *Add OCR languages…* |
@@ -388,7 +439,7 @@ Settings are stored in `%APPDATA%\V4CMovieMaster\settings.json`, and the manifes
 ## Output rules
 
 Every video file is **.mp4 + H.264 (8-bit 4:2:0, High profile, square pixels) at a constant frame rate +
-AAC**. Video and audio are **always re-encoded**, even when the source is already H.264/AAC. x264 uses the **slower** preset (as in HandBrake) while *Slow Encoding (Higher Quality)* is ticked on the Encode tab (the default), or **medium**, about twice as fast, when it isn't, and every MP4 is **web optimized**
+AAC**. Video and audio are **always re-encoded**, even when the source is already H.264/AAC. x264 uses the **slower** preset (as in HandBrake) with the Encode tab's speed box on *Slow* (the default), **medium** (about twice as fast) on *Fast*, and **medium** with one pass per stream on *Turbo* (quickest; busy scenes look worse). Every MP4 is **web optimized**
 (`+faststart`: the index sits at the front, so playback starts before the whole file has downloaded).
 Neither is a setting.
 
@@ -423,8 +474,8 @@ Blu-ray **PGS** and DVD **VobSub** tracks are decoded from the file (MKV, M2TS, 
 batch, which takes about 30–60 seconds for a typical movie. The OCR language comes from the track's
 language tag. A language that isn't installed yet is **downloaded automatically** (about 1-4 MB, from
 the official tessdata_fast set) when a track needs it. You can also add languages up front with
-*Settings → Subtitle OCR → Add OCR languages…*. The top bar's **Subtitle OCR** indicator is green when
-Tesseract is ready and orange when it's missing. Text subtitles (SRT/ASS) never need it. Subtitles positioned at the top of the screen keep that position in the VTT.
+*Settings → Subtitle OCR → Add OCR languages…*. The status dot turns yellow while Tesseract is missing
+(*Settings → Credentials → Install packages* installs it). Text subtitles (SRT/ASS) never need it. Subtitles positioned at the top of the screen keep that position in the VTT.
 
 OCR isn't perfect. Expect about 99% character accuracy on Blu-ray subtitles and a little less on
 low-resolution DVD subtitles, so spot-check the `.vtt` for important titles. DVB subtitles (TV
@@ -434,8 +485,12 @@ recordings) aren't supported.
 
 The window has its own title bar in the theme's colours (Windows 10 layout: minimize, maximize and close on the right). Drag it to move the window (snapping to the screen edges works as usual), double-click it to maximize, and drag any edge or corner to resize.
 
-Switch between the pages with **Encode**, **Library** and **Settings** in the top bar. The status pills next to them (FFmpeg, Subtitle OCR, OpenSubtitles, OMDb, Bunny.net) open the matching Settings section when clicked. A small shield on the Bunny.net pill (and its Settings tab) means the storage *and* the account API key are both connected, so removed movies are cleared from the CDN cache straight away. The Library button shows
-how many encoded movies are waiting to be uploaded.
+Switch between the pages with **Encode**, **Upload** and **Settings** in the top bar. The **status
+dot** on the right is green when every account and tool is ready, yellow when something is missing
+and red when Bunny.net can't connect; click it to show or hide a short note on what's missing (with
+*Import Key* / *Install* and *Settings* buttons), or, when all is well, every connection with its
+own dot. A small shield on the Bunny.net Settings tab means the storage *and* the account API key
+are both connected, so removed movies are cleared from the CDN cache straight away.
 
 ### Encode
 
@@ -461,7 +516,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   language to pick from. Regional codes count as their base language, so British (`en-GB`), Canadian
   (`en-CA`) and American English subtitles are all English (`eng`). Downloads are kept in
   `%APPDATA%\V4CMovieMaster\downloaded_subtitles\` and reused, so they don't use up your daily allowance twice.
-* **Tab badges.** While a queue is encoding or uploading, a circle inside the *Encode* / *Library* tab
+* **Tab badges.** While a queue is encoding or uploading, a circle inside the *Encode* / *Upload* tab
   shows how many files are left and fills up with the overall progress, with a throbber around it. When
   the queue finishes it turns into a green ✔ (plus a red ! to its left if anything failed). They clear
   when you open that tab, or after a few seconds if you're already on it.
@@ -504,10 +559,18 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   also be saved as, gets a question: **Cancel** (leave it out; its card's circling arrows put it back),
   **Overwrite**, or **Make a copy**, which saves it as `Title Year (2)` in `title-year-2/`. Tick
   *Do the same for the other duplicates* to answer once for the whole batch.
-* **Slow Encoding (Higher Quality)** (a tick box next to *Shrink Filename*, Encode tab only, on by
-  default) uses x264's *slower* preset: a better picture at the same file size, for about twice the
-  encode time. Untick it for *medium*. It applies to each movie as it starts encoding.
-* **Shrink Filename** (a tick box next to the queue buttons, on by default) saves new encodes under
+* **Encode speed** (the box next to *Encrypt Filename*, Encode tab only): **Slow (High Quality)**,
+  the default, uses x264's *slower* preset, two passes: the best picture for the file size. **Fast**
+  uses *medium*, about twice as fast for a slightly softer picture. **Turbo** is Fast with one pass
+  per stream: quickest, but busy scenes get worse. It applies to each movie as it starts encoding.
+* **Pause** (next to *Stop*) freezes the running encode, and the queue with it, until you click
+  *Paused* again; the card's throbber turns into a pause sign. *Stop* while paused cancels as usual.
+* **Edit on the card.** Click a card's title to rename it (Enter saves, Esc cancels); a video pill
+  to pick that stream's bitrate; the subtitle pill to open its subtitle tracks (language, forced,
+  main track, add or remove tracks); the volume and channel pills for the sound. Right-click an
+  edited pill to reset it. The **Metadata** pill shows whether OMDb found the movie; renaming a card
+  without a match searches again.
+* **Encrypt Filename** (a tick box next to the queue buttons, on by default) saves new encodes under
   vowel-less file names: the vowels (accented ones too) are removed from the title part, the year
   and any copy number stay, and everything is lowercase with underscores instead of spaces, e.g.
   `nght-f-th-lvng-dd-1968/` holding `nght_f_th_lvng_dd_1968_1080p.mp4`,
@@ -517,16 +580,17 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   of vowels keeps its letters. Packages shrunk by older versions (`Nght f th Lvng Dd 1968_1080p.mp4`)
   keep their names.
 
-* **Delete selection.** Select several cards (Ctrl/Shift-click) and a red *Delete selection* button appears next to *Add files…* (Encode: removes them from the queue) or *Rescan* (Library: deletes those packages from this PC, never from the server); on the server list it appears next to *Refresh* and removes those movies from the server (same confirmation and safeguards as a server card's trash can).
+* **Delete selection.** Select several cards (Ctrl/Shift-click) and a red *Delete selection* button appears next to *Add files…* (Encode: removes them from the queue) or *Rescan* (Upload tab: deletes those packages from this PC, never from the server); on the server list it appears next to *Refresh* and removes those movies from the server (same confirmation and safeguards as a server card's trash can).
 * **Card buttons.** In the bottom-left corner of every movie card:
-  * the **trash can** removes just that movie: from the queue (not while it's encoding; the Delete
-    key does the same for the selected cards), from this PC on a Library card (after a
+  * on a queue card, the **⊗** cancels that movie's encode, or clears the card from the list (the
+    Delete key does the same for the selected cards), and the **trash can** deletes its encoded
+    files from this PC once it's finished;
+  * the **trash can** on an Upload card removes that movie from this PC (after a
     confirmation; the server isn't touched), or from the server on a server card (with the same
     confirmation and safeguards described under the server list below; if that card is part of a
     multi-selection, the whole selection is removed);
-  * the **circling arrows** do that movie again, exactly like *▶ Encode* (or *▶ Upload* in the
-    Library): the queue line moves under it. Use them to retry a failed movie or re-encode or
-    re-upload a finished one. They're off while a queue is running.
+  * the **down arrow** on a server card downloads that movie back to this PC (with a short
+    warning about the data it uses), to re-link it with a local copy.
 * **▶ Encode** encodes the selected movie; **☰ Encode Queue** encodes every *Ready* movie from the top.
   The **queue line** (a divider with the queue icon in its middle) marks where the queue stops:
   *Encode* moves it right under the chosen movie, *Encode Queue* to the bottom. Movies below the one
@@ -540,9 +604,9 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   While a queue runs, a small throbber spins in the corner of the line's icon.
 * The **Log** tab shows the full log for the selected movie. Double-click a finished movie to open its
   output folder.
-* Finished movies go to the **Library**. Nothing is uploaded at this stage.
+* Finished movies go to the **Upload** tab. Nothing is uploaded at this stage.
 
-### Library
+### Upload
 
 * **Encoded on this PC** (left) lists every package in the output folder: title, runtime, each
   version's size and the subtitle count, plus a status: *Ready to upload*, *Uploaded \<date\>*
@@ -557,7 +621,9 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   (including your own earlier upload of it), you're asked: **Cancel** (leave it out),
   **Overwrite**, or **Make a copy**, which uploads it as `title-year-2/` with `Title Year (2)`
   file names.
-* **Shrink Filename** (a tick box in the Library, on by default) uploads movies under vowel-less file
+* **Pause** (next to *Stop*) holds the upload where it is (the card shows 0.0 Mbps) until you click
+  *Paused* again.
+* **Encrypt Filename** (a tick box on the Upload tab, on by default) uploads movies under vowel-less file
   names, unless their files already have them. Only the uploaded file names change: the files on
   this PC keep theirs, the manifest's links point at the shrunk names, and its title stays complete.
   A card shows *uploads as …* while that applies.
@@ -573,7 +639,7 @@ The **queue** is on the left and the **preview** of the selected movie is on the
   file and video/subtitle counts, size, and last change. A movie that's complete on the server
   (its manifest is there and every file it links to exists) is **green**, like an uploaded card on
   the left; one with a problem (no manifest, no videos, or files the manifest links to are
-  missing) says so instead. The list is checked when you open the Library tab (switch this off in
+  missing) says so instead. The list is checked when you open the Upload tab (switch this off in
   *Settings → Bunny.net*), when you press **Refresh**, and after each package finishes uploading. The copy icon on each movie card copies its JSON link in
   one click; double-click a card to open its manifest. The upload activity log sits under the
   server list. Removing movies from the server (a card's **trash can**, *Delete selection*, or the
@@ -680,7 +746,7 @@ contain `{{token}}` placeholders:
 
 File names are fixed and share one base name: `Title Year_1080p.mp4`, `Title Year_eng.vtt` (forced/SDH
 tracks get `_forced` / `_sdh`) and `Title Year.json`. A second copy of a movie gets `Title Year (2)` and
-`title-year-2`, and file names can be shrunk (see *Shrink Filename* above). A missing year is tidied up, e.g.
+`title-year-2`, and file names can be shrunk (see *Encrypt Filename* above). A missing year is tidied up, e.g.
 `Uncle Buck_1080p.mp4`. Each movie's folder is named after its slug, e.g. `uncle-buck-1989`. None of these names are settings.
 
 ## Notes and limitations
@@ -693,7 +759,7 @@ tracks get `_forced` / `_sdh`) and `Title Year.json`. A second copy of a movie g
 * If a movie has several audio tracks, the app uses the track matching *Preferred audio language*
   (Settings → General), otherwise the file's default track.
 * Local copies are kept in the output folder unless *Delete local encoded files after upload* is ticked.
-  In that case `package.json` and the manifest stay, so the movie still appears in the Library.
+  In that case `package.json` and the manifest stay, so the movie still appears in the Upload tab.
 
 ## Project layout
 
@@ -704,7 +770,7 @@ moviemaster/settings_dialog.py
 moviemaster/pipeline.py     probe → metadata → encode ×2 → subtitles → package folder
 moviemaster/encoding.py     output rules: source analysis, encode planning, ffmpeg commands
 moviemaster/library.py      packages (package.json), upload + manifest, server listing
-moviemaster/library_view.py Library tab and server folder browser
+moviemaster/library_view.py Upload tab and server folder browser
 moviemaster/profiles.py     saved Bunny.net / OMDb / OpenSubtitles login presets
 moviemaster/bitmap_subs.py  PGS / VobSub decoding + Tesseract OCR → VTT
 moviemaster/ffmpeg_tools.py ffmpeg/ffprobe wrappers (progress, cancel, subtitles)
