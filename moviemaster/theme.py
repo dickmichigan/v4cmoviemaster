@@ -8,11 +8,11 @@ import time
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer,
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
                            QPolygonF, QRegion)
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QGraphicsEffect, QGraphicsOpacityEffect, QListWidget, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QGraphicsEffect, QListWidget, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
                                QSizePolicy, QWidget)
 
 # ---------------------------------------------------------------- palette
@@ -307,6 +307,9 @@ QPushButton#DeleteSel {{ color: {DANGER}; background: rgba({fr},{fg},{fb},0.14);
 QPushButton#DeleteSel:hover {{ background: rgba({fr},{fg},{fb},0.26); border-color: rgba({fr},{fg},{fb},0.85); }}
 QPushButton#DeleteSel:pressed {{ background: rgba({fr},{fg},{fb},0.34); }}
 QPushButton#Danger {{ color: {DANGER}; }}
+QPushButton#Pause[paused="true"] {{ color: {LOAD_FG}; border: 2px solid rgba({lr},{lg},{lb},0.9);
+                                   background: rgba({lr},{lg},{lb},0.12); padding: 5px 13px; }}
+QPushButton#Pause[paused="true"]:hover {{ background: rgba({lr},{lg},{lb},0.2); }}
 QPushButton#Danger:disabled {{ color: {FAINT}; }}
 QPushButton#Nav {{ background: transparent; border: 1px solid transparent; color: {MUTED};
                    padding: 6px 16px; font-weight: 600; border-radius: {RADIUS}px; }}
@@ -969,43 +972,52 @@ class MetaPill(Pill):
 
 class LoadingPill(Pill):
     """A stand-in for a pill that isn't known yet (the movie is still being analysed): blank but for
-    "..." in the middle, fading softly in and out."""
+    three dots in the middle, fading softly in and out. The fade is painted here (an opacity
+    animation on a plain value): no QGraphicsEffect, which inside list cards that are grabbed,
+    re-laid out and deleted while they animate is a known source of hard crashes."""
     LOW, HIGH, MS = 0.35, 0.8, 1100
+    DOT, GAP = 2.4, 4.6          # dot diameter and the space between dots (px)
 
     def __init__(self, width: int):
-        super().__init__("", "neutral", small=True)       # the dots are painted: centred, spaced out
+        super().__init__("", "neutral", small=True)
         self.setFixedWidth(width)
         self.setToolTip("Analysing…")
-        fx = QGraphicsOpacityEffect(self)
-        fx.setOpacity(self.LOW)
-        self.setGraphicsEffect(fx)
-        a = QPropertyAnimation(fx, b"opacity", self)
+        self._op = self.LOW
+        a = QVariantAnimation(self)
         a.setDuration(self.MS)
         a.setKeyValueAt(0.0, self.LOW)
         a.setKeyValueAt(0.5, self.HIGH)
         a.setKeyValueAt(1.0, self.LOW)
         a.setEasingCurve(QEasingCurve.Type.InOutSine)
         a.setLoopCount(-1)
+        a.valueChanged.connect(self._fade)
         a.start()
         self._anim = a
 
-    DOT, GAP = 2.4, 4.6          # dot diameter and the space between dots (px)
+    def _fade(self, v):
+        self._op = float(v)
+        self.update()
 
     def text(self) -> str:       # what the pill stands for, to code that reads pills
         return "..."
 
     def paintEvent(self, e):
-        super().paintEvent(e)
+        r, g, b = self._rgb
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        fg = QColor(PILLS["neutral"][0])
+        p.setOpacity(self._op)
+        half = self._bw / 2
+        rect = QRectF(self.rect()).adjusted(half, half, -half, -half)
+        rad = rect.height() / 2
+        p.setPen(QPen(QColor(r, g, b, round(0.42 * 255)), self._bw))
+        p.setBrush(QColor(r, g, b, round(0.15 * 255)))
+        p.drawRoundedRect(rect, rad, rad)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(fg)
+        p.setBrush(QColor(PILLS["neutral"][0]))
         step = self.DOT + self.GAP
-        x0 = self.width() / 2 - step
-        cy = self.height() / 2
-        for i in range(3):
-            p.drawEllipse(QPointF(x0 + i * step, cy), self.DOT / 2, self.DOT / 2)
+        x0, cy = self.width() / 2 - step, self.height() / 2
+        for k in range(3):
+            p.drawEllipse(QPointF(x0 + k * step, cy), self.DOT / 2, self.DOT / 2)
         p.end()
 
 
@@ -2208,6 +2220,78 @@ def gear_icon(color: str = TEXT, scale: int = 2):
     p.drawEllipse(c, 2.1, 2.1)
     p.end()
     return QIcon(px)
+
+
+def stop_icon(color: str | None = None, scale: int = 2):
+    """A stop sign: an octagon with a bar across it."""
+    color = color or DANGER_TEXT
+    import math
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(22 * scale, 22 * scale)
+    px.fill(Qt.GlobalColor.transparent)
+    px.setDevicePixelRatio(scale)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    r = 8.6
+    pts = [QPointF(11 + r * math.cos(math.radians(22.5 + 45 * i)), 11 + r * math.sin(math.radians(22.5 + 45 * i)))
+           for i in range(8)]
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(color))
+    p.drawPolygon(QPolygonF(pts))
+    p.setBrush(QColor(BG))                       # the white bar of a stop sign, here cut out
+    p.drawRoundedRect(QRectF(6.2, 9.9, 9.6, 2.2), 1.0, 1.0)
+    p.end()
+    return QIcon(px)
+
+
+def pause_icon(color: str = TEXT, scale: int = 2):
+    """Two upright bars."""
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(22 * scale, 22 * scale)
+    px.fill(Qt.GlobalColor.transparent)
+    px.setDevicePixelRatio(scale)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(color))
+    p.drawRoundedRect(QRectF(5.5, 4.5, 4.0, 13.0), 1.0, 1.0)
+    p.drawRoundedRect(QRectF(12.5, 4.5, 4.0, 13.0), 1.0, 1.0)
+    p.end()
+    return QIcon(px)
+
+
+class PauseButton(QPushButton):
+    """Pause / resume a queue. While paused it's process yellow with a thicker outline and reads
+    "Paused" (click again to resume). ``toggled_pause(bool)`` fires with the new state."""
+    toggled_pause = Signal(bool)
+
+    def __init__(self, what: str = "the queue", parent: QWidget | None = None):
+        super().__init__("Pause", parent)
+        self.setObjectName("Pause")
+        self._what = what
+        self.paused = False
+        self.setMinimumHeight(34)
+        self.setIconSize(QSize(15, 15))
+        self.clicked.connect(lambda: self.set_paused(not self.paused, emit=True))
+        self._restyle()
+
+    def set_paused(self, on: bool, emit: bool = False):
+        on = bool(on)
+        changed = on != self.paused
+        self.paused = on
+        self._restyle()
+        if changed and emit:
+            self.toggled_pause.emit(on)
+
+    def _restyle(self):
+        fg = PILLS["running"][0] if self.paused else TEXT
+        self.setText("Paused" if self.paused else "Pause")
+        self.setIcon(pause_icon(fg))
+        self.setToolTip(f"Paused: click to resume {self._what}" if self.paused else
+                        f"Pause {self._what} (click again to resume)")
+        self.setProperty("paused", self.paused)
+        self.style().unpolish(self)
+        self.style().polish(self)
 
 
 class StatusDot(QWidget):

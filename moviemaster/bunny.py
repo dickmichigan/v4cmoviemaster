@@ -14,7 +14,9 @@ from urllib.parse import quote
 import requests
 
 from .config import BUNNY_REGIONS
-from .ffmpeg_tools import Cancelled
+from .ffmpeg_tools import Cancelled, PauseGate
+
+UPLOAD_PAUSE = PauseGate()          # the Upload tab's Pause button: uploads hold between chunks
 
 CHUNK = 1024 * 1024
 
@@ -37,6 +39,7 @@ class _ProgressFile:
         return self._size
 
     def read(self, n=-1):
+        UPLOAD_PAUSE.wait(self._cancel)            # paused: hold the stream here
         if self._cancel is not None and self._cancel.is_set():
             raise Cancelled()
         data = self._f.read(CHUNK if n is None or n < 0 else min(n, CHUNK))

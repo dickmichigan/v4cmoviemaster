@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from . import ffmpeg_tools as ff
 from . import library as lib
 from . import profiles
-from .bunny import BunnyStorage
+from .bunny import UPLOAD_PAUSE, BunnyStorage
 from .config import save_settings
 from . import theme
 from .theme import CardRow, Pill, Spinner
@@ -793,7 +793,13 @@ class LibraryPage(QWidget):
         ub = QHBoxLayout()
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setObjectName("Danger")
+        self.stop_btn.setIcon(theme.stop_icon())
+        self.stop_btn.setIconSize(QSize(15, 15))
+        self.stop_btn.setMinimumHeight(34)
         self.stop_btn.clicked.connect(self.stop_uploads)
+        self.pause_btn = theme.PauseButton("uploading")
+        self.pause_btn.toggled_pause.connect(self._pause_uploads)
+        self.pause_btn.setEnabled(False)
         self.upload_btn = QPushButton("Upload")
         self.upload_btn.setObjectName("GoSoft")
         theme.go_icons(self.upload_btn, theme.play_icon, soft=True)
@@ -811,8 +817,10 @@ class LibraryPage(QWidget):
                                        "moves to the bottom.")
         self.upload_new_btn.clicked.connect(self.upload_new)
         ub.addWidget(self.stop_btn)
+        ub.addWidget(self.pause_btn)
         ub.addWidget(self.upload_btn)
-        ub.addWidget(self.upload_new_btn, 1)
+        ub.addWidget(self.upload_new_btn, 1)               # takes what's left
+        self.upload_btn.setMinimumWidth(self.upload_btn.sizeHint().width() + 16)   # a little wider
         ll.addLayout(ub)
         split.addWidget(left)
 
@@ -963,6 +971,10 @@ class LibraryPage(QWidget):
         self.upload_new_btn.setText("Uploading…" if busy else (f"Upload Queue ({new})" if new else "Upload Queue"))
 
         self.stop_btn.setEnabled(busy)
+        self.pause_btn.setEnabled(busy)
+        if not busy and self.pause_btn.paused:         # the run ended: nothing left paused
+            self.pause_btn.set_paused(False)
+            UPLOAD_PAUSE.resume()
         self.refresh_btn.setEnabled(not self._listing)
         self.browse_btn.setEnabled(self._configured())
 
@@ -1322,8 +1334,19 @@ class LibraryPage(QWidget):
             self._cancel.set()                # _up_stopped stays False, so the queue continues
             self.log(f"Cancelling the upload of {PackageRow.uploading_name}; moving on to the next…")
 
+    def _pause_uploads(self, on: bool):
+        if on:
+            UPLOAD_PAUSE.pause()
+            self.log("Uploading paused.")
+        else:
+            UPLOAD_PAUSE.resume()
+            self.log("Uploading resumed.")
+
     def stop_uploads(self):
         self._up_stopped = True
+        if self.pause_btn.paused:                      # stopping ends the pause too
+            self.pause_btn.set_paused(False)
+            UPLOAD_PAUSE.resume()
         if self._uploading():
             self._cancel.set()
             self.log("Stopping upload…")

@@ -68,6 +68,84 @@ class Cancelled(Exception):
     pass
 
 
+def _suspend(proc, on: bool) -> None:
+    """Freeze (``on``) or thaw a running process: SIGSTOP / SIGCONT, or NtSuspendProcess /
+    NtResumeProcess on Windows."""
+    try:
+        if proc.poll() is not None:
+            return
+        if sys.platform == "win32":
+            import ctypes
+            k32, nt = ctypes.windll.kernel32, ctypes.windll.ntdll
+            h = k32.OpenProcess(0x0800, False, proc.pid)          # PROCESS_SUSPEND_RESUME
+            if h:
+                try:
+                    (nt.NtSuspendProcess if on else nt.NtResumeProcess)(h)
+                finally:
+                    k32.CloseHandle(h)
+        else:
+            import signal
+            os.kill(proc.pid, signal.SIGSTOP if on else signal.SIGCONT)
+    except Exception:
+        pass
+
+
+class PauseGate:
+    """Pause / resume for a queue (encoding, uploading). Work waits at ``wait()`` while paused, and
+    processes registered with ``track()`` (ffmpeg) are frozen in place and thawed on resume."""
+
+    def __init__(self):
+        self._open = threading.Event()
+        self._open.set()
+        self._procs: set = set()
+        self._lock = threading.Lock()
+
+    @property
+    def paused(self) -> bool:
+        return not self._open.is_set()
+
+    def pause(self) -> None:
+        with self._lock:
+            self._open.clear()
+            for p in list(self._procs):
+                _suspend(p, True)
+
+    def resume(self) -> None:
+        with self._lock:
+            self._open.set()
+            for p in list(self._procs):
+                _suspend(p, False)
+
+    def wait(self, cancel: threading.Event | None = None) -> None:
+        """Block while paused (returns early once ``cancel`` is set)."""
+        while not self._open.wait(0.2):
+            if cancel is not None and cancel.is_set():
+                return
+
+    def track(self, proc) -> None:
+        with self._lock:
+            self._procs.add(proc)
+            if self.paused:
+                _suspend(proc, True)
+
+    def untrack(self, proc) -> None:
+        with self._lock:
+            self._procs.discard(proc)
+
+    def kill_tracked(self) -> None:
+        """Cancel while paused: end the frozen processes (their reader then sees the cancel)."""
+        with self._lock:
+            for p in list(self._procs):
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+
+
+ENCODE_PAUSE = PauseGate()          # the Encode tab's Pause button
+
+
+
 def _app_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).parent
@@ -177,10 +255,14 @@ def run_ffmpeg(
 ) -> None:
     """Run ffmpeg, reporting progress 0..1 from ``-progress pipe:1`` output."""
     full = [cmd[0], "-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats"] + cmd[1:]
+    ENCODE_PAUSE.wait(cancel)                  # paused between steps: don't start the next one
+    if cancel is not None and cancel.is_set():
+        raise Cancelled()
     proc = subprocess.Popen(
         full, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", errors="replace", creationflags=_NO_WINDOW,
     )
+    ENCODE_PAUSE.track(proc)                   # frozen in place while the queue is paused
     tail: collections.deque[str] = collections.deque(maxlen=25)
 
     def drain_stderr():
@@ -206,7 +288,9 @@ def run_ffmpeg(
                 on_progress(1.0)
         proc.wait()
     finally:
+        ENCODE_PAUSE.untrack(proc)
         if proc.poll() is None:
+            _suspend(proc, False)
             proc.kill()
             proc.wait()
     t.join(timeout=2)

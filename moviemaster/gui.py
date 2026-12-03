@@ -1133,8 +1133,14 @@ class MainWindow(QMainWindow):
         run = QHBoxLayout()
         self.cancel_btn = QPushButton("Stop")
         self.cancel_btn.setObjectName("Danger")
+        self.cancel_btn.setIcon(theme.stop_icon())
+        self.cancel_btn.setIconSize(QSize(15, 15))
+        self.cancel_btn.setMinimumHeight(34)
         self.cancel_btn.clicked.connect(self.stop)
         self.cancel_btn.setEnabled(False)
+        self.pause_btn = theme.PauseButton("encoding")
+        self.pause_btn.toggled_pause.connect(self._pause_encoding)
+        self.pause_btn.setEnabled(False)
         self.encode_btn = QPushButton("Encode")
         self.encode_btn.setObjectName("GoSoft")
         theme.go_icons(self.encode_btn, theme.play_icon, soft=True)
@@ -1151,8 +1157,10 @@ class MainWindow(QMainWindow):
         self.start_btn.setToolTip("Encode every Ready movie from the top. The queue line moves to the bottom.")
         self.start_btn.clicked.connect(lambda: self.start())
         run.addWidget(self.cancel_btn)
+        run.addWidget(self.pause_btn)
         run.addWidget(self.encode_btn)
-        run.addWidget(self.start_btn, 1)
+        run.addWidget(self.start_btn, 1)                # takes what's left
+        self.encode_btn.setMinimumWidth(self.encode_btn.sizeHint().width() + 16)   # a little wider
         ll.addLayout(run)
         split.addWidget(left)
 
@@ -1856,6 +1864,10 @@ class MainWindow(QMainWindow):
         self.start_btn.setEnabled(not running and ready > 0)
         self.start_btn.setText("Encoding…" if running else (f"Encode Queue ({ready})" if ready else "Encode Queue"))
         self.cancel_btn.setEnabled(running)
+        self.pause_btn.setEnabled(running)
+        if not running and self.pause_btn.paused:      # the run ended: nothing left paused
+            self.pause_btn.set_paused(False)
+            ff.ENCODE_PAUSE.resume()
         if JobItem.queue_busy != running:
             JobItem.queue_busy = running
             for _item, w in self._items.values():
@@ -2640,8 +2652,19 @@ class MainWindow(QMainWindow):
         self.log_app("Queue started.")
         self._update_counts()
 
+    def _pause_encoding(self, on: bool):
+        if on:
+            ff.ENCODE_PAUSE.pause()
+            self.log_app("Encoding paused.")
+        else:
+            ff.ENCODE_PAUSE.resume()
+            self.log_app("Encoding resumed.")
+
     def stop(self):
         self._stopping = True
+        if self.pause_btn.paused:                      # stopping ends the pause too
+            self.pause_btn.set_paused(False)
+            ff.ENCODE_PAUSE.resume()
         if self.worker:
             self.worker.stop_after_current = True
             self.worker.cancel.set()
@@ -2651,6 +2674,8 @@ class MainWindow(QMainWindow):
         """The card's X: cancel this encode but let the queue carry on to the next movie."""
         if self.worker and job.state == RUNNING:
             self.worker.cancel.set()          # not stop_after_current: the loop picks the next job
+            if ff.ENCODE_PAUSE.paused:        # frozen ffmpeg: end it (the next movie waits, paused)
+                ff.ENCODE_PAUSE.kill_tracked()
             self.log_job(job, "Cancelling this movie; moving on to the next in the queue…")
 
     def _on_stage(self, job: Job, status: str, p: float):
