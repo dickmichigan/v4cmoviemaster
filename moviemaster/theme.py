@@ -3021,109 +3021,6 @@ class _DropLine(QWidget):
         p.end()
 
 
-class _DragFloat(QWidget):
-    """A dragged card's see-through preview, following the mouse: it swells a little when the card
-    is picked up, stays that size while it's dragged, and shrinks back as it fades out when it's let
-    go (dropped or cancelled), then removes itself. (The drag's own preview image can't be animated,
-    so the drag carries a blank one.)
-
-    It's a small window of its own (frameless, see-through, ignoring the mouse), not a child of the
-    app window: moving it costs nothing, where a child widget had the window repaint the cards under
-    it on every step. It follows the drag's own mouse moves, with a fast timer as a fallback."""
-    PEAK = 1.05
-    GROW_MS = 90
-    SHRINK_MS = 150
-    LIVE = []                                      # keeps top-level floats alive until they finish
-
-    def __init__(self, host: QWidget, pixmap, hot):
-        super().__init__(None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint
-                         | Qt.WindowType.WindowTransparentForInput | Qt.WindowType.WindowDoesNotAcceptFocus
-                         | Qt.WindowType.NoDropShadowWindowHint)
-        for a in (Qt.WidgetAttribute.WA_TranslucentBackground, Qt.WidgetAttribute.WA_TransparentForMouseEvents,
-                  Qt.WidgetAttribute.WA_ShowWithoutActivating, Qt.WidgetAttribute.WA_NoSystemBackground):
-            self.setAttribute(a)
-        self._pm, self._hot = pixmap, QPointF(hot)
-        w = pixmap.width() / pixmap.devicePixelRatio()
-        h = pixmap.height() / pixmap.devicePixelRatio()
-        self._size = (w, h)
-        self.resize(round(w * self.PEAK) + 2, round(h * self.PEAK) + 2)
-        self._scale, self._alpha, self._leaving = 1.0, 1.0, False
-        self._last = None
-        self._follow = QTimer(self)
-        self._follow.setTimerType(Qt.TimerType.PreciseTimer)
-        self._follow.setInterval(8)
-        self._follow.timeout.connect(self.follow)
-        self._follow.start()
-        self.follow()
-        _DragFloat.LIVE.append(self)
-        self._anim = self._animate(self.GROW_MS, self._grow)
-        self.show()
-
-    def _animate(self, ms, step):
-        a = QVariantAnimation(self)
-        a.setStartValue(0.0)
-        a.setEndValue(1.0)
-        a.setDuration(ms)
-        a.valueChanged.connect(lambda v: (step(float(v)), self.repaint()))
-        a.start()
-        return a
-
-    def _grow(self, u):                            # ease out to the peak
-        self._scale = 1 + (self.PEAK - 1) * (1 - (1 - u) ** 3)
-
-    def follow(self):
-        """Put it under the mouse (a no-op when the mouse hasn't moved)."""
-        from PySide6.QtGui import QCursor
-        if self._leaving:
-            return
-        g = QCursor.pos()
-        if g == self._last:
-            return
-        self._last = g
-        w, h = self._size
-        c = QPointF(g) - self._hot                  # the card's top-left
-        self.move(round(c.x() + w / 2 - self.width() / 2), round(c.y() + h / 2 - self.height() / 2))
-
-    def release(self):
-        """Let go: shrink and fade where it is, then go."""
-        if self._leaving:
-            return
-        self._leaving = True
-        self._follow.stop()
-        self._anim.stop()
-        start = self._scale
-        span = start - 0.97
-
-        def step(u):
-            self._scale = start - span * (1 - (1 - u) ** 2)
-            self._alpha = 1 - u * u
-        a = self._animate(self.SHRINK_MS, step)
-        a.finished.connect(self._done)
-        self._anim = a
-
-    def _done(self):
-        self.hide()
-        if self in _DragFloat.LIVE:
-            _DragFloat.LIVE.remove(self)
-        self.deleteLater()
-
-    def paintEvent(self, e):
-        w, h = self._size
-        s = self._scale
-        p = QPainter(self)
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-        p.fillRect(self.rect(), Qt.GlobalColor.transparent)
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-        p.setOpacity(self._alpha)
-        cx, cy = self.width() / 2, self.height() / 2
-        if abs(s - 1) < 1e-3:                      # unscaled: a plain (fast) copy
-            p.drawPixmap(QPointF(cx - w / 2, cy - h / 2), self._pm)
-        else:
-            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            p.drawPixmap(QRectF(cx - w * s / 2, cy - h * s / 2, w * s, h * s), self._pm, QRectF(self._pm.rect()))
-        p.end()
-
-
 class ReorderList(QListWidget):
     """A card list whose rows (cards and the queue line) can be dragged into a new order. Rows are
     moved through the model, so each row keeps its card widget. ``reordered`` fires after a move.
@@ -3176,26 +3073,16 @@ class ReorderList(QListWidget):
         p.end()
         drag = QDrag(self)
         drag.setMimeData(mime)
+        drag.setPixmap(ghost)
         hot = self.viewport().mapFromGlobal(QCursor.pos()) - rect.topLeft()
         hot.setX(max(0, min(hot.x(), rect.width() - 1)))
         hot.setY(max(0, min(hot.y(), rect.height() - 1)))
-        floater = None
-        if isinstance(widget, CardRow):    # a card: its own preview, which swells on pickup (see _DragFloat)
-            blank = QPixmap(1, 1)
-            blank.fill(Qt.GlobalColor.transparent)
-            drag.setPixmap(blank)
-            floater = self._floater = _DragFloat(self.window(), ghost, hot)
-        else:                              # the queue line: the plain drag preview
-            drag.setPixmap(ghost)
-            drag.setHotSpot(hot)
+        drag.setHotSpot(hot)
         self._drag_src = rows[0]
         ReorderList.active_drag = self
         try:
             drag.exec(Qt.DropAction.MoveAction)
         finally:
-            if floater is not None:
-                floater.release()          # dropped (or cancelled): shrinks back and fades out
-            self._floater = None
             ReorderList.active_drag = None
             self._drag_src = None
             self._stop_scroll()
@@ -3292,9 +3179,6 @@ class ReorderList(QListWidget):
                 ov.update()
 
     def dragMoveEvent(self, e):
-        f = getattr(self, "_floater", None)
-        if f is not None:
-            f.follow()                     # straight away, not on the next timer tick
         super().dragMoveEvent(e)
         if e.source() is not self:
             self._set_drop(None)
