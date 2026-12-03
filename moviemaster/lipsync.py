@@ -488,6 +488,10 @@ class SyncResult:
     probe_seconds: float = 0.0          # ...of which finding the scenes
     tried: int = 0                      # scenes actually compared
 
+    @property
+    def found(self) -> bool:
+        return self.delay_ms is not None
+
 
 @dataclass
 class ScanPlan:
@@ -514,10 +518,6 @@ def deep_estimate(quick: SyncResult) -> float:
     scene = (quick.seconds - quick.probe_seconds) / quick.tried if quick.tried else 9.0
     return (quick.probe_seconds * DEEP.probes / QUICK.probes
             + DEEP.max_scenes * scene * DEEP.scene_seconds / QUICK.scene_seconds)
-
-    @property
-    def found(self) -> bool:
-        return self.delay_ms is not None
 
 
 def _frames(ffmpeg: str, path: str, start: float, length: float, height: int, gray: bool, a_index=None,
