@@ -649,11 +649,7 @@ def _package_from_server(entry: ServerEntry, folder: Path, settings: dict, ffpro
                 f"{h}p" if h else f"video {len(videos) + 1}")
             videos.append(v)
         elif f.suffix.lower() == ".vtt":
-            stem = f.stem.lower()
-            lang = re.search(r"[._]([a-z]{2,3})(?:_forced|_sdh|_\d+)*$", stem)
-            subtitles.append({"language": lang.group(1) if lang else "und", "label": track_names.get(f.name) or "",
-                              "filename": f.name, "default": not subtitles, "forced": "_forced" in stem,
-                              "sdh": "_sdh" in stem, "origin": "webvtt"})
+            subtitles.append({**_vtt_track(f.name, track_names.get(f.name) or ""), "default": not subtitles})
     videos.sort(key=lambda v: -(v.get("height") or int(re.sub(r"\D", "", v["label"]) or 0)))
     mname = url_name(entry.manifest_url)
     meta = {"title": title, "year": year}
@@ -671,6 +667,106 @@ def _package_from_server(entry: ServerEntry, folder: Path, settings: dict, ffpro
                 "urls": {k: u for k, u in urls.items() if k != mname},
                 "cdn_hostname": settings.get("bunny_cdn_hostname", ""),
                 "storage_zone": settings.get("bunny_storage_zone", "")})
+
+
+def guess_title(entry: ServerEntry) -> tuple[str, object]:
+    """A first guess at a folder's movie title and year for a new manifest: the local package that
+    uploaded it, else the folder name ("night-of-the-living-dead-1968" -> "Night of the Living Dead",
+    1968). Shrunk (vowel-less) names can't be undone, so those need typing in."""
+    if entry.local_title:
+        return entry.local_title, entry.local_year
+    name = entry.folder
+    m = re.fullmatch(r"(.*?)[-_. ]+\(?((?:19|20)\d\d)\)?(?:[-_. ].*)?", name)
+    words, year = (m.group(1), int(m.group(2))) if m else (name, None)
+    small = {"a", "an", "and", "at", "by", "for", "in", "of", "on", "or", "the", "to", "vs"}
+    parts = [w for w in re.split(r"[-_. ]+", words) if w]
+    title = " ".join(w if i and w.lower() in small else w[:1].upper() + w[1:] for i, w in enumerate(parts))
+    return title or name, year
+
+
+def _vtt_track(name: str, label: str = "") -> dict:
+    """Language / forced / SDH of a subtitle file from its name ("…_eng_forced.vtt")."""
+    stem = Path(name).stem.lower()
+    lang = re.search(r"[._]([a-z]{2,3})(?:_forced|_sdh|_\d+)*$", stem)
+    return {"language": lang.group(1) if lang else "und", "label": label, "filename": name,
+            "forced": "_forced" in stem, "sdh": "_sdh" in stem, "origin": "webvtt"}
+
+
+def create_server_manifest(entry: ServerEntry, settings: dict, title: str, year=None,
+                           meta: dict | None = None, ffprobe: str | None = None,
+                           log: Callable[[str], None] = lambda m: None) -> str:
+    """Write a manifest for a server folder that has videos (and subtitles) but no JSON, e.g. files
+    uploaded by hand or copied from another storage zone. Its links point at the files already in the
+    folder, through this pull zone. The videos are probed over the CDN for their size and running time
+    when ffprobe is available. Returns the new manifest URL."""
+    import tempfile
+    if entry.manifest is not None:
+        raise RuntimeError("This folder already has a manifest.")
+    names_in = sorted((str(f.get("ObjectName", "")) for f in entry.files), key=str.lower)
+    mp4 = [n for n in names_in if n.lower().endswith(".mp4")]
+    vtt = [n for n in names_in if n.lower().endswith(".vtt")]
+    if not mp4:
+        raise RuntimeError("There are no .mp4 videos in this folder to link.")
+    bunny = BunnyStorage(settings)
+    sizes = {str(f.get("ObjectName", "")): int(f.get("Length") or 0) for f in entry.files}
+    duration, videos = 0.0, []
+    for n in mp4:
+        v = {"filename": n, "size_bytes": sizes.get(n)}
+        if ffprobe:
+            try:
+                info = ff.probe(ffprobe, bunny.public_url(f"{entry.remote}/{n}"))
+                vs = next(st for st in info.get("streams", []) if st.get("codec_type") == "video")
+                v.update(width=vs.get("width"), height=vs.get("height"))
+                secs = ff.runtime_seconds(info)
+                duration = duration or secs
+                if secs and v["size_bytes"]:
+                    v["bitrate_kbps"] = round(v["size_bytes"] * 8 / secs / 1000)
+            except Exception as e:
+                log(f"  couldn't read {n} over the CDN ({e}); its quality is taken from the file name")
+        tag = re.search(r"[-_.](\d{3,4}p)$", Path(n).stem, re.I)
+        h = v.get("height")
+        v["label"] = tag.group(1).lower() if tag else (f"{h}p" if h else f"video {len(videos) + 1}")
+        videos.append(v)
+    videos.sort(key=lambda v: -(v.get("height") or int(re.sub(r"\D", "", v["label"]) or 0)))
+    subtitles = [_vtt_track(n) for n in vtt]
+    if subtitles:
+        subtitles[0]["default"] = True
+    names = None
+    for compress in (False, True):           # the names that give this folder (plain or shrunk)
+        cand = make_names(title, year, compress)
+        if (fmt_names(settings.get("folder_template") or "{slug}", cand) or "") == entry.folder:
+            names = cand
+            break
+    if names is None:
+        names = {**make_names(title, year), "slug": entry.folder}
+    metadata = {k: v for k, v in (meta or {}).items() if v not in (None, "", [])}
+    metadata.update(title=title, year=year)
+    pkg = Package(Path(tempfile.gettempdir()) / entry.folder, new_package_data(
+        folder=entry.folder, slug=names.get("slug", entry.folder), names=names, metadata=metadata,
+        runtime_seconds=round(duration, 3), runtime_hms=ff.format_hms(duration),
+        source={"filename": ""}, videos=videos, subtitles=subtitles))
+    mname = manifest_name(settings, pkg, names)
+    if mname in sizes:
+        mname = next_manifest_name(mname, set(sizes))
+    values = manifest_values(pkg, bunny, entry.remote, mname, settings.get("preferred_audio_language") or "eng")
+    manifest = render_manifest(load_template_text(), values)
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+        json.dump(manifest, tf, indent=2, ensure_ascii=False)
+        tmp = tf.name
+    try:
+        log(f"Uploading {mname} to /{entry.remote}/ ({len(videos)} video(s), {len(subtitles)} subtitle(s))…")
+        bunny.upload_file(tmp, f"{entry.remote}/{mname}", content_type="application/json")
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    if bunny.can_purge:                      # a 404 for this address may be cached from before
+        try:
+            bunny.purge(f"{entry.remote}/{mname}")
+        except Exception:
+            pass
+    return values["manifest_url"]
 
 
 @dataclass

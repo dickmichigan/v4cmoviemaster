@@ -678,6 +678,59 @@ class Pill(QLabel):
             self.setStyleSheet(self.styleSheet().replace(m.group(0), f"padding: 0 {right}px", 1))
         self.update()
 
+    def set_paper(self, on: bool = True):
+        """A little sheet of paper after the text (a server card's "No JSON!": click to write one)."""
+        import re as _re
+        if on == bool(getattr(self, "_paper", False)):
+            return
+        self._paper = on
+        m = _re.search(r"padding: 0 (\d+)px", self.styleSheet())
+        if m:
+            right = int(m.group(1))
+            n = self._paper_size()[0]
+            right = right + n + 4 if on else max(7, right - n - 4)
+            self.setStyleSheet(self.styleSheet().replace(m.group(0), f"padding: 0 {right}px", 1))
+        self.update()
+
+    def _paper_size(self) -> tuple[float, float]:
+        h = max(9, round(self.fontMetrics().height() * 0.82))
+        return round(h * 0.78), h
+
+    def _paint_paper(self):
+        w, h = self._paper_size()
+        x = self.width() - self._bw - 7 - w
+        y = (self.height() - h) / 2
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fg = QColor(self.palette().color(self.foregroundRole()))
+        m = __import__("re").search(r"color: (#[0-9a-fA-F]{6})", self.styleSheet())
+        if m:
+            fg = QColor(m.group(1))
+        fold = w * 0.38
+        pen = QPen(fg, max(1.1, h / 9))
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        sheet = QPainterPath()                    # the page, its top-right corner folded down
+        sheet.moveTo(x, y)
+        sheet.lineTo(x + w - fold, y)
+        sheet.lineTo(x + w, y + fold)
+        sheet.lineTo(x + w, y + h)
+        sheet.lineTo(x, y + h)
+        sheet.closeSubpath()
+        p.drawPath(sheet)
+        corner = QPainterPath()
+        corner.moveTo(x + w - fold, y)
+        corner.lineTo(x + w - fold, y + fold)
+        corner.lineTo(x + w, y + fold)
+        p.drawPath(corner)
+        pen.setWidthF(max(1.0, h / 11))
+        p.setPen(pen)
+        for i, f in enumerate((0.52, 0.72)):      # two lines of "text"
+            p.drawLine(QPointF(x + w * 0.24, y + h * f), QPointF(x + w * (0.76 if i == 0 else 0.6), y + h * f))
+        p.end()
+
     def _cloud_size(self) -> int:
         return max(9, round(self.fontMetrics().height() * 0.8))
 
@@ -779,6 +832,8 @@ class Pill(QLabel):
         super().paintEvent(e)
         if getattr(self, "_cloud", False):
             self._paint_cloud()
+        if getattr(self, "_paper", False):
+            self._paint_paper()
 
     # Open editors on *release*: opening a popup during the press left Windows' implicit mouse grab
     # on this pill, and once the preview rebuilt, the window stopped receiving clicks.

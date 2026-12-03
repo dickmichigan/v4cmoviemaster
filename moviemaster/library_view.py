@@ -11,7 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPlainTextEdit, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout,
     QWidget,
 )
@@ -146,18 +146,28 @@ class _Row(CardRow):
             self.plug.setToolTip(tip)
         self.plug.setVisible(on)
 
-    def set_state(self, text: str, kind: str, tip: str = ""):
+    def set_state(self, text: str, kind: str, tip: str = "", on_click=None) -> Pill:
+        """The status pill on the right. With ``on_click`` it is clickable (and calls it)."""
         self.set_done(kind == "copy")          # "Uploaded" / "Live": finished, so the card turns green
         self.set_failed(kind == "error")       # "Upload failed" / "Files missing": red
         self.set_running(kind == "running")    # uploading: the in-progress colour
         cur = getattr(self, "_state_pill", None)
-        if cur is not None and getattr(self, "_state_key", None) == (kind, tip):
+        if cur is not None and getattr(self, "_state_key", None) == (kind, tip) and on_click is None:
             if cur.text() != text:             # same pill, new text (upload progress): no rebuild, no flicker
                 cur.setText(text)
-            return
+            return cur
         _clear(self.state)
-        self._state_pill, self._state_key = Pill(text, kind, tip, small=True), (kind, tip)
-        self.state.addWidget(self._state_pill)
+        pill = Pill(text, kind, small=True)
+        if on_click is not None:               # (a plain hover look and tip: not the stream-edit wording)
+            pill._clickable = True
+            pill.setAttribute(Qt.WidgetAttribute.WA_Hover)
+            pill.setCursor(Qt.CursorShape.PointingHandCursor)
+            pill.clicked.connect(on_click)
+        if tip:
+            pill.setToolTip(tip)
+        self._state_pill, self._state_key = pill, (kind, tip)
+        self.state.addWidget(pill)
+        return pill
 
     def set_pills(self, pills):
         _clear(self.pills)
@@ -324,6 +334,7 @@ class ServerRow(_Row):
     on_rename = None                # set by LibraryPage: called with (entry, new title)
     on_download = None              # set by LibraryPage: called with the entry (download it)
     on_cancel_download = None       # set by LibraryPage: cancel the entry's running download
+    on_make_json = None             # set by LibraryPage: write a manifest for a folder that has none
 
     def __init__(self, entry: lib.ServerEntry, in_library: bool, opensubs: bool = False):
         super().__init__()
@@ -379,8 +390,16 @@ class ServerRow(_Row):
         elif e.is_empty:
             self.set_state("Empty folder", "warn", "Nothing in this folder (e.g. a cancelled upload).\n"
                            "The trash can removes it.")
+        elif e.manifest is None and mp4:
+            # videos (and subtitles) but no manifest: one click writes it (handy after copying files
+            # in from another storage zone, or uploading them by hand)
+            self.set_state("No JSON!", "warn", "No JSON manifest in this folder.\nClick to create one that links "
+                           f"its {mp4} video{'s' if mp4 > 1 else ''}" + (f" and {vtt} subtitle{'s' if vtt > 1 else ''}"
+                                                                     if vtt else "") + " through your pull zone",
+                           on_click=lambda: ServerRow.on_make_json and ServerRow.on_make_json(self.entry)
+                           ).set_paper()
         elif e.manifest is None:
-            self.set_state("No manifest", "warn", "No JSON manifest found in this folder")
+            self.set_state("No JSON!", "warn", "No JSON manifest (and no .mp4 videos) in this folder").set_paper()
         elif not mp4:
             self.set_state("No videos", "warn", "The manifest is there, but the folder has no .mp4 files")
         elif missing:
@@ -426,6 +445,13 @@ class ServerRow(_Row):
         self.spinner.start()
         self.trash.setEnabled(False)
         self.title.set_editable(False, why_not="Being removed from the server")
+
+    def set_making_json(self):
+        """A manifest is being written for this folder: the in-progress colour, with a throbber."""
+        self.set_state("Writing JSON…", "running", "Creating this folder's manifest")
+        self.spinner._fixed = None
+        self.spinner.start()
+        self.trash.setEnabled(False)
 
     def set_renaming(self, title: str = ""):
         """Its manifest is being rewritten with a new title: the in-progress colour, with a throbber
@@ -488,7 +514,7 @@ def server_issue(e: lib.ServerEntry) -> str:
     if e.is_empty:
         return "empty folder"
     if e.manifest is None:
-        return "no manifest"
+        return "no JSON"
     if not any(str(f.get("ObjectName", "")).lower().endswith(".mp4") for f in e.files):
         return "no videos"
     if ServerRow._missing_files(e):
@@ -672,7 +698,7 @@ class ServerBrowser(QDialog):
         elif info["dirs"]:
             row.set_state(f"{info['dirs']} folder{'s' if info['dirs'] > 1 else ''}", "neutral")
         elif info["mp4"]:
-            row.set_state("Videos, no manifest", "warn")
+            row.set_state("Videos, No JSON!", "warn").set_paper()
         else:
             row.set_state("Empty" if not info["size"] else "Other files", "neutral")
         c = self._counts
@@ -695,6 +721,69 @@ class ServerBrowser(QDialog):
 
 
 # ============================================================================ worker bridge
+class MakeJsonDialog(QDialog):
+    """Title and year for a manifest written for a server folder that has none."""
+
+    def __init__(self, parent, entry: lib.ServerEntry, title: str, year):
+        super().__init__(parent)
+        self.setWindowTitle("Create JSON")
+        names = [str(f.get("ObjectName", "")) for f in entry.files]
+        mp4 = [n for n in names if n.lower().endswith(".mp4")]
+        vtt = [n for n in names if n.lower().endswith(".vtt")]
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+        head = QLabel(f"<b>Create a JSON manifest in /{escape(entry.remote)}/</b><br><br>It links the "
+                      f"{len(mp4)} video{'s' if len(mp4) != 1 else ''}"
+                      + (f" and {len(vtt)} subtitle{'s' if len(vtt) != 1 else ''}" if vtt else "")
+                      + " in this folder through your pull zone, using your manifest template. Nothing "
+                        "else in the folder changes.")
+        head.setWordWrap(True)
+        head.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(head)
+        files = QLabel("<br>".join(escape(n) for n in (mp4 + vtt)[:12]) + ("<br>…" if len(mp4 + vtt) > 12 else ""))
+        files.setObjectName("Muted")
+        files.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(files)
+        form = QFormLayout()
+        self.title = QLineEdit(title)
+        self.title.setPlaceholderText("Movie title")
+        self.year = QLineEdit(str(year or ""))
+        self.year.setPlaceholderText("e.g. 1968")
+        self.year.setMaxLength(4)
+        form.addRow("Title:", self.title)
+        form.addRow("Year:", self.year)
+        lay.addLayout(form)
+        hint = QLabel("The title and year go into the manifest (and OMDb fills in the rest when it finds the "
+                      "movie). Check them: a shrunk folder name can't be turned back into the full title.")
+        hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        self.go = QPushButton("Create JSON")
+        self.go.setObjectName("Primary")
+        self.go.setDefault(True)
+        self.go.clicked.connect(self.accept)
+        btns.addWidget(cancel)
+        btns.addWidget(self.go)
+        lay.addLayout(btns)
+        self.title.textChanged.connect(self._check)
+        self.year.textChanged.connect(self._check)
+        self._check()
+        self.resize(520, self.sizeHint().height())
+
+    def _check(self):
+        y = self.year.text().strip()
+        self.go.setEnabled(bool(self.title.text().strip()) and (not y or bool(re.fullmatch(r"(18|19|20)\d\d", y))))
+
+    def values(self) -> tuple[str, object]:
+        y = self.year.text().strip()
+        return self.title.text().strip(), int(y) if y else None
+
+
 class _Signals(QObject):
     log = Signal(str)
     progress = Signal(str, float)            # package folder name, 0..1
@@ -704,6 +793,7 @@ class _Signals(QObject):
     server_listed = Signal(object, object)   # entries | None, error | None
     removed = Signal(object, object)         # removed remote paths, errors
     renamed = Signal(str, str, str)          # remote folder, new manifest URL ("" on failure), error
+    made_json = Signal(str, str, str)        # remote folder, new manifest URL ("" on failure), error
     download_progress = Signal(str, float)   # remote folder, 0..1
     downloaded = Signal(str, str)            # remote folder, error ("" when done, "cancelled")
 
@@ -752,6 +842,7 @@ class LibraryPage(QWidget):
         self.sig.server_listed.connect(self._on_server_listed)
         self.sig.removed.connect(self._on_removed)
         self.sig.renamed.connect(self._on_server_renamed)
+        self.sig.made_json.connect(self._on_made_json)
         self.sig.download_progress.connect(self._on_download_progress)
         self.sig.downloaded.connect(self._on_downloaded)
         self.server_base = ""                 # base path of the last listing
@@ -823,6 +914,7 @@ class LibraryPage(QWidget):
         ServerRow.on_trash = self._trash_server
         ServerRow.on_rename = self.rename_server_movie
         ServerRow.on_download = self.download_server_movie
+        ServerRow.on_make_json = self.make_server_json
         ServerRow.on_cancel_download = lambda e: (self._downloads.get(e.remote) or {}).get("cancel", threading.Event()).set()
         PackageRow.on_rename = self.rename_package
         self.compress_box.toggled.connect(self._compress_toggled)
@@ -1585,6 +1677,7 @@ class LibraryPage(QWidget):
         self.server_list._sync_cards()
         self._mark_deleting()                       # still being removed: keep them red
         self._mark_renaming()                       # still being renamed: keep them yellow
+        self._mark_making_json()
         self._mark_downloading()
         self._mark_uploading()
         self.server_list.verticalScrollBar().setValue(keep)
@@ -1717,6 +1810,54 @@ class LibraryPage(QWidget):
             except Exception as e:
                 self.sig.renamed.emit(entry.remote, "", str(e))
         threading.Thread(target=work, daemon=True, name="server-rename").start()
+
+    def make_server_json(self, entry):
+        """A server card's "No JSON!": ask for the title and year, then write a manifest for the
+        videos and subtitles in that folder (linked through this pull zone) and upload it there."""
+        if entry.remote in getattr(self, "_making_json", {}):
+            return
+        settings = dict(self._settings())
+        title, year = lib.guess_title(entry)
+        dlg = MakeJsonDialog(self, entry, title, year)
+        if not dlg.exec():
+            return
+        title, year = dlg.values()
+        self.log(f"Writing a manifest for /{entry.remote} (\"{title}\"" + (f", {year}" if year else "") + ")…")
+        self._making_json = {**getattr(self, "_making_json", {}), entry.remote: title}
+        self._mark_making_json()
+        ffprobe = ff.find_tool("ffprobe", settings.get("ffprobe_path", "")) or None
+
+        def work():
+            meta = {}
+            if settings.get("omdb_api_key", "").strip():       # fill in the details when OMDb knows it
+                try:
+                    from .analysis import lookup_metadata
+                    found, _err = lookup_metadata(settings, title, year)
+                    if found and found.get("source") != "filename":
+                        meta = {k: v for k, v in found.items() if k not in ("title", "year", "source")}
+                except Exception:
+                    pass
+            try:
+                url = lib.create_server_manifest(entry, settings, title, year, meta, ffprobe, log=self.sig.log.emit)
+                self.sig.made_json.emit(entry.remote, url, "")
+            except Exception as e:
+                self.sig.made_json.emit(entry.remote, "", str(e))
+        threading.Thread(target=work, daemon=True, name="server-json").start()
+
+    def _mark_making_json(self):
+        for i in range(self.server_list.count()):
+            row = self.server_list.itemWidget(self.server_list.item(i))
+            if isinstance(row, ServerRow) and row.entry.remote in getattr(self, "_making_json", {}):
+                row.set_making_json()
+
+    def _on_made_json(self, remote: str, url: str, error: str):
+        getattr(self, "_making_json", {}).pop(remote, None)
+        if error:
+            self.log(f"✘ Couldn't write a manifest for /{remote}: {error}")
+            QMessageBox.warning(self, "Create JSON", f"The manifest couldn't be created.\n\n{error}")
+        else:
+            self.log(f"✔ Manifest created for /{remote}. JSON link: {url}")
+        self.refresh_server()
 
     def _on_server_renamed(self, remote: str, url: str, error: str):
         getattr(self, "_renaming", {}).pop(remote, None)
