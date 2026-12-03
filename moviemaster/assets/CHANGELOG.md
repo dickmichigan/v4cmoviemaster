@@ -2,6 +2,15 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.2.3 (Punished Robert · 2026-12-03)
+
+- **Browse folders in the server list**: folders that aren't movies show as folder cards. Double-click
+  one to open it, and use the new ↑ button next to Server Folder to go back up. The folder you open
+  becomes the server folder, as with Browse…, so uploads go there too.
+- **"No JSON!" only on real movie folders**: the warning now shows only on folders that have videos
+  or subtitles but no working manifest. Empty and other folders are no longer flagged.
+- UI adjustments.
+
 ## 1.2.2 (Punished Robert · 2026-12-03)
 
 - **Time left on cards**: encoding and uploading cards show about how long is left ("12m left"),
