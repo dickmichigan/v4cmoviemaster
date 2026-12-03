@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 
 import tempfile
@@ -19,9 +20,56 @@ from . import palette as _palette                        # the raw data, kept im
 COFFEE_PALETTE, PALETTE_GROUPS, PALETTE_KEYS = _palette.COFFEE_PALETTE, _palette.PALETTE_GROUPS, _palette.PALETTE_KEYS
 
 
-# "100 %" UI scale draws everything at 95 % of Qt's natural size; every other step is relative to
-# it (Settings → Theme → UI scale shows and saves the user-facing value).
-SCALE_BASE = 0.95
+# ---------------------------------------------------------------- UI scale
+# Text and 1 px lines only render evenly when the final scale (Windows' display scale × the app's
+# own) is a "clean" value: 100 %, 125 %, 150 %, 200 %... An odd total such as 0.95 (a 1080p screen at
+# 100 % shrunk by 5 %) or 1.9 (4K at 200 %) rounds letter positions and lines differently from one
+# pixel to the next, so text looks uneven. So "100 %" in Settings → Theme → UI scale is exactly what
+# Windows uses (the same sharpness as every other app), and any other choice is rounded so the total
+# lands on a multiple of SCALE_STEP.
+SCALE_STEP = 0.125
+
+
+def windows_scale() -> float | None:
+    """The primary monitor's display scale in Windows (1.0 = 100 %, 1.5 = 150 %...), read before Qt
+    starts; None elsewhere or if it can't be read. Asks per-monitor-aware for this thread only, so
+    Qt still sets up the process its own way."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32, shcore = ctypes.windll.user32, ctypes.windll.shcore
+        user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        user32.MonitorFromPoint.restype = ctypes.c_void_p
+        user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        shcore.GetDpiForMonitor.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint),
+                                            ctypes.POINTER(ctypes.c_uint)]
+        old = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))      # per-monitor aware v2
+        try:
+            mon = user32.MonitorFromPoint(wintypes.POINT(0, 0), 1)            # the primary monitor
+            x, y = ctypes.c_uint(), ctypes.c_uint()
+            if shcore.GetDpiForMonitor(mon, 0, ctypes.byref(x), ctypes.byref(y)) == 0 and x.value:
+                return x.value / 96.0                                         # 96 dpi = 100 %
+        finally:
+            if old:
+                user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(old))
+    except Exception:
+        pass
+    return None
+
+
+def qt_scale_factor(ui_scale: float, os_scale: float | None = None) -> float:
+    """QT_SCALE_FACTOR for the UI scale picked in Settings (1.0 = "100 %"): the total with Windows'
+    own scale rounded to a clean value, as a factor on top of Windows' scale. 1.0 = leave it alone."""
+    ui_scale = float(ui_scale or 1.0)
+    if abs(ui_scale - 1.0) < 0.001:
+        return 1.0                                       # exactly Windows' scale: always clean
+    if not os_scale:
+        return ui_scale
+    total = max(SCALE_STEP * 4, round(os_scale * ui_scale / SCALE_STEP) * SCALE_STEP)   # at least 50 %
+    return total / os_scale
 
 
 def _default_palette() -> dict:

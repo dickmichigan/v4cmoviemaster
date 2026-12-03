@@ -18,7 +18,7 @@ from . import profiles
 from . import theme
 from . import themes
 
-SCALES = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]    # as shown; applied × theme.SCALE_BASE
+SCALES = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]    # × Windows' scale, rounded (theme.qt_scale_factor)
 KIND = "theme"
 
 
