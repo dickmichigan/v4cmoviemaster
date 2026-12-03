@@ -1105,8 +1105,14 @@ class SegmentedProgress(QWidget):
                 self.setToolTip(f"{label} · {p * 100:.0f}% overall")
         self._update_timer()
 
+    pause_key = None          # this queue paused: no highlight sweep
+
     def _active(self) -> bool:
-        return 0.0 < self._p < 1.0 and not self._failed and self.isVisible()
+        return 0.0 < self._p < 1.0 and not self._failed and self.isVisible() and not queue_paused(self.pause_key)
+
+    def _pause_changed(self):
+        self._update_timer()
+        self.update()
 
     def _update_timer(self):
         if self._active():
@@ -1166,6 +1172,8 @@ class SegmentedProgress(QWidget):
                     p.setBrush(QColor(PILLS["error"][0]))
                 elif frac >= 1.0:
                     p.setBrush(QColor(GREEN))                   # finished task
+                elif queue_paused(self.pause_key):
+                    p.setBrush(QColor(RUNNING))                 # paused: still, no sweep
                 else:
                     # active task: caramel with a soft highlight sweeping across, gently pulsing
                     pulse = 0.5 + 0.5 * math.sin(self._phase * 2 * math.pi * 2)
@@ -1184,8 +1192,41 @@ class SegmentedProgress(QWidget):
         p.end()
 
 
+QUEUE_PAUSED = {"encode": False, "upload": False}   # set by the queues' Pause buttons
+
+
+def queue_paused(key) -> bool:
+    return bool(key) and QUEUE_PAUSED.get(key, False)
+
+
+def set_queue_paused(key: str, on: bool):
+    """A queue was paused / resumed: everything showing its work (throbbers, the queue line, the tab
+    badge, progress bars; each tagged with ``pause_key``) redraws paused / running."""
+    if QUEUE_PAUSED.get(key) == bool(on):
+        return
+    QUEUE_PAUSED[key] = bool(on)
+    app = QApplication.instance()
+    for w in (app.allWidgets() if app else []):
+        if getattr(w, "pause_key", None) == key:
+            hook = getattr(w, "_pause_changed", None)
+            hook() if hook else w.update()
+
+
+def paint_pause_bars(p: QPainter, rect: QRectF, color: str):
+    """Two upright bars filling ``rect`` (a paused throbber)."""
+    w, h = rect.width(), rect.height()
+    bw = w * 0.3
+    rr = bw * 0.3
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(color))
+    p.drawRoundedRect(QRectF(rect.left() + w * 0.12, rect.top() + h * 0.1, bw, h * 0.8), rr, rr)
+    p.drawRoundedRect(QRectF(rect.right() - w * 0.12 - bw, rect.top() + h * 0.1, bw, h * 0.8), rr, rr)
+
+
 class Spinner(QWidget):
-    """Small rotating arc ("throbber") for work without a measurable progress."""
+    """Small rotating arc ("throbber") for work without a measurable progress. With ``pause_key`` set
+    and that queue paused, it stands still as a pause icon."""
+    pause_key = None
 
     def __init__(self, size: int = 16, parent: QWidget | None = None, color: str | None = None):
         super().__init__(parent)
@@ -1219,6 +1260,8 @@ class Spinner(QWidget):
         self._timer.start()
 
     def _tick(self):
+        if queue_paused(self.pause_key):
+            return
         self._angle = (self._angle + 8) % 360
         self.update()
 
@@ -1226,6 +1269,10 @@ class Spinner(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         s = self.width()
+        if queue_paused(self.pause_key):
+            paint_pause_bars(p, QRectF(1, 1, s - 2, s - 2), self._fixed or RUNNING)
+            p.end()
+            return
         pw = max(2.0, s / 7)
         rect = QRectF(pw / 2 + 0.5, pw / 2 + 0.5, s - pw - 1, s - pw - 1)
         col = QColor(self._fixed or RUNNING)
@@ -2294,10 +2341,12 @@ class PauseButton(QPushButton):
     "Paused" (click again to resume). ``toggled_pause(bool)`` fires with the new state."""
     toggled_pause = Signal(bool)
 
-    def __init__(self, what: str = "the queue", parent: QWidget | None = None):
+    def __init__(self, what: str = "the queue", parent: QWidget | None = None, key: str | None = None):
         super().__init__("Pause", parent)
         self.setObjectName("Pause")
         self._what = what
+        self.key = key or {"encoding": "encode", "uploading": "upload"}.get(what)   # see set_queue_paused
+        self._hover = False
         self.paused = False
         self.setMinimumHeight(34)
         self.setIconSize(QSize(15, 15))
@@ -2309,18 +2358,34 @@ class PauseButton(QPushButton):
         changed = on != self.paused
         self.paused = on
         self._restyle()
+        if self.key:
+            set_queue_paused(self.key, on)
         if changed and emit:
             self.toggled_pause.emit(on)
 
     def _restyle(self):
         fg = PILLS["running"][0] if self.paused else TEXT
         self.setText("Paused" if self.paused else "Pause")
-        self.setIcon(pause_icon(fg))
+        # paused + hovered: a play sign (clicking resumes)
+        self.setIcon(play_icon(fg, 44) if self.paused and self._hover else pause_icon(fg))
         self.setToolTip(f"Paused: click to resume {self._what}" if self.paused else
                         f"Pause {self._what} (click again to resume)")
-        self.setProperty("paused", self.paused)
-        self.style().unpolish(self)
-        self.style().polish(self)
+        if self.property("paused") != self.paused:
+            self.setProperty("paused", self.paused)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+    def enterEvent(self, e):
+        self._hover = True
+        if self.paused:
+            self._restyle()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = False
+        if self.paused:
+            self._restyle()
+        super().leaveEvent(e)
 
 
 class StatusDot(QWidget):
@@ -2609,8 +2674,12 @@ class TabBadge(QWidget):
         if not self._timer.isActive():
             self._timer.start()
 
+    pause_key = None          # its queue paused: the throbber stops and shows a pause sign
+
     def _tick(self):
         if self.state == "busy":
+            if queue_paused(self.pause_key):
+                return
             self._angle = (self._angle + 7) % 360
         elif self._grow < 1.0:
             self._grow = min(1.0, self._grow + 0.07)
@@ -2635,8 +2704,10 @@ class TabBadge(QWidget):
             rect = QRectF(c.x() - rr, c.y() - rr, rr * 2, rr * 2)
             p.setPen(QPen(track, ring))
             p.drawEllipse(rect)
-            p.setPen(QPen(QColor(RUNNING_HI), ring, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawArc(rect, int((90 - self._angle) * 16), int(-100 * 16))
+            paused = queue_paused(self.pause_key)
+            if not paused:
+                p.setPen(QPen(QColor(RUNNING_HI), ring, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawArc(rect, int((90 - self._angle) * 16), int(-100 * 16))
             # the circle, filling clockwise from 12 o'clock with the overall progress
             ir = QRectF(c.x() - inner, c.y() - inner, inner * 2, inner * 2)
             p.setPen(Qt.PenStyle.NoPen)
@@ -2645,6 +2716,10 @@ class TabBadge(QWidget):
             if self.progress > 0:
                 p.setBrush(QColor(RUNNING_HI))
                 p.drawPie(ir, 90 * 16, int(-self.progress * 360 * 16))
+            if paused:                           # paused: a pause sign where the number was
+                k = inner * 0.62
+                paint_pause_bars(p, QRectF(c.x() - k, c.y() - k, 2 * k, 2 * k), PANEL)
+                return
             # the number of files left (none drawn for a plain "working…" throbber, remaining = 0)
             if self.remaining <= 0:
                 return
@@ -3182,7 +3257,13 @@ class QueueLine(QWidget):
         self._timer.stop()
         super().hideEvent(e)
 
+    @property
+    def pause_key(self):
+        return self.what
+
     def _tick(self):
+        if queue_paused(self.what):
+            return
         self._angle = (self._angle + 9) % 360
         self.update()
 
@@ -3202,7 +3283,11 @@ class QueueLine(QWidget):
         rect = QRectF(cx - size / 2, cy - size / 2 + 1, size, size * 0.86)
         mark = {"done": "check", "running": "none"}.get(self.state, "play")
         paint_queue_glyph(p, rect, col, mark)
-        if self.state == "running":              # a little throbber in the icon's corner
+        if self.state == "running" and queue_paused(self.what):   # paused: a pause sign in the corner
+            d = size * 0.42
+            r = QRectF(rect.left() - 1, rect.top() - 2, d, d)
+            paint_pause_bars(p, r, col)
+        elif self.state == "running":            # a little throbber in the icon's corner
             d = size * 0.42
             r = QRectF(rect.left() - 1, rect.top() - 2, d, d)
             track = QColor(col)

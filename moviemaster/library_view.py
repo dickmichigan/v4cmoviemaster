@@ -124,6 +124,7 @@ class _Row(CardRow):
         lay.addLayout(self.pills)
         lay.addStretch(1)
         self.bar = theme.ProgressBubble(10)
+        self.bar.bar.pause_key = "upload"        # no sweep while uploads are paused
         sp = self.bar.sizePolicy()
         sp.setRetainSizeWhenHidden(True)
         self.bar.setSizePolicy(sp)
@@ -222,6 +223,7 @@ class PackageRow(_Row):
 
     def __init__(self, pkg: lib.Package):
         super().__init__()
+        self.spinner.pause_key = "upload"        # (only spins while uploading) a pause sign while paused
         self.title.renamed.connect(lambda t: PackageRow.on_rename and PackageRow.on_rename(self.pkg, t))
         self.trash = theme.TrashButton("Delete this package from this PC (the server isn't touched)")
         self.trash.clicked.connect(self._trash_clicked)
@@ -1378,6 +1380,12 @@ class LibraryPage(QWidget):
         else:
             UPLOAD_PAUSE.resume()
             self.log("Uploading resumed.")
+        name = PackageRow.uploading_name
+        for d in (self._speed_hist, self._last_speed, self._speed_shown):
+            d.pop(name, None)                  # the speed starts over (paused time isn't averaged in)
+        entry = self._rows.get(name) if name else None
+        if on and entry and entry[1].upload_progress:
+            self._on_progress(name, entry[1].upload_progress)   # shows 0.0 straight away
 
     def stop_uploads(self):
         self._up_stopped = True
@@ -1449,7 +1457,10 @@ class LibraryPage(QWidget):
         entry = self._rows.get(name)
         if entry:
             row = entry[1]
-            speed = self._speed_text(self._speed(name, p), name)
+            if UPLOAD_PAUSE.paused:            # nothing is moving: 0, not the last speed
+                speed = "0.0 " + ("MB/s" if self._settings().get("speed_in_megabytes", False) else "Mbps")
+            else:
+                speed = self._speed_text(self._speed(name, p), name)
             row.upload_progress = p
             r = self._run
             if r["total"]:

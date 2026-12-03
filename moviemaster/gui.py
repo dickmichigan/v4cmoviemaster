@@ -168,6 +168,7 @@ class JobItem(CardRow):
         lay.addLayout(self.pills_lay)
         lay.addStretch(1)
         self.bar = theme.ProgressBubble(10)
+        self.bar.bar.pause_key = "encode"        # no sweep while encoding is paused
         sp = self.bar.sizePolicy()
         sp.setRetainSizeWhenHidden(True)        # constant row height whether or not the bar shows
         self.bar.setSizePolicy(sp)
@@ -358,6 +359,7 @@ class JobItem(CardRow):
                 else:
                     self.pills_lay.addWidget(Pill(t, k, small=True))
             self.pills_lay.addStretch(1)
+        self.spinner.pause_key = "encode" if j.state == RUNNING else None   # a pause sign while paused
         self.spinner.set_running(j.state in (ANALYZING, RUNNING))
         self.set_done(j.state == DONE)           # finished: the whole card turns green
         self.set_failed(j.state in (FAILED, BAD))  # failed (or unreadable): red
@@ -985,6 +987,7 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, i=i: self.show_page(i))
             tl.addWidget(b)
             err, st = theme.TabBadge(20, "error"), theme.TabBadge(20)
+            st.pause_key = ("encode", "upload")[i]
             b.add_badge(err)            # inside the tab button, red ! left of the status circle
             b.add_badge(st)
             self.badges.append((err, st))
