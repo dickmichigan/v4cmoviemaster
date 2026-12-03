@@ -868,6 +868,31 @@ class SyncPill(Pill):
         self._fg = QColor(PILLS.get(kind, PILLS["neutral"])[0])
         self._set_padding("")
 
+    def set_busy(self, on: bool):
+        """Pulse gently, over and over, while the check runs."""
+        import math
+        from PySide6.QtCore import QVariantAnimation
+        anim = getattr(self, "_busy_anim", None)
+        if on and anim is None:
+            anim = QVariantAnimation(self)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setDuration(1400)
+            anim.setLoopCount(-1)
+
+            def step(v):
+                self._pulse_a = 0.75 * math.sin(math.pi * float(v)) ** 2
+                self.update()
+            anim.valueChanged.connect(step)
+            self._busy_anim = anim
+            anim.start()
+        elif not on and anim is not None:
+            anim.stop()
+            anim.deleteLater()
+            self._busy_anim = None
+            self._pulse_a = 0.0
+            self.update()
+
     def _set_padding(self, text: str):
         import re as _re
         left = 7 + self.ICON_W + (5 if text else 0)

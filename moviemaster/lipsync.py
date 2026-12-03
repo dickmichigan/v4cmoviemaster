@@ -483,6 +483,37 @@ class SyncResult:
     scenes: list = field(default_factory=list)     # (time, frames offset, confidence) for each scene checked
     agreeing: int = 0
     reason: str = ""
+    deep: bool = False
+    seconds: float = 0.0                # how long the check took
+    probe_seconds: float = 0.0          # ...of which finding the scenes
+    tried: int = 0                      # scenes actually compared
+
+
+@dataclass
+class ScanPlan:
+    """How hard to look. The quick check stops once 4 scenes agree; the deep scan looks much
+    further (smaller faces, more and longer scenes) and also pools the evidence of all scenes."""
+    probes: int = 48                    # frames looked at to find faces
+    spacing: float = 30.0               # seconds between scenes
+    max_scenes: int = 8
+    scene_seconds: float = SCENE_SECONDS
+    probe_face: float = 0.16            # smallest face looked for, as a share of the picture's height
+    track_face: float = 0.14
+    min_track: float = 3.0              # seconds a face has to stay on screen
+    stop_early: bool = True
+
+
+QUICK = ScanPlan()
+DEEP = ScanPlan(probes=160, spacing=12.0, max_scenes=24, scene_seconds=10.0, probe_face=0.11, track_face=0.09,
+                min_track=2.0, stop_early=False)
+POOLED_CONF = 1.5                   # deep scan: the pooled curve's dip must stand out this much
+
+
+def deep_estimate(quick: SyncResult) -> float:
+    """Seconds a deep scan will take at most, judging by how long the quick check took on this PC."""
+    scene = (quick.seconds - quick.probe_seconds) / quick.tried if quick.tried else 9.0
+    return (quick.probe_seconds * DEEP.probes / QUICK.probes
+            + DEEP.max_scenes * scene * DEEP.scene_seconds / QUICK.scene_seconds)
 
     @property
     def found(self) -> bool:
@@ -560,8 +591,8 @@ def _track(finder: FaceFinder, gray: np.ndarray, every: int, min_size: int):
 
 
 def find_scenes(ffmpeg: str, path: str, duration: float, finder: FaceFinder, count: int = 48,
-                cancel=None, progress=None) -> list[float]:
-    """Times where one big face is on screen, biggest faces first, at least 30 s apart."""
+                cancel=None, progress=None, face: float = 0.16, spacing: float = 30.0) -> list[float]:
+    """Times where one big face is on screen, biggest faces first, at least ``spacing`` s apart."""
     from concurrent.futures import ThreadPoolExecutor
     lo, hi = duration * 0.04, duration * 0.96
     times = [lo + (hi - lo) * (i + 0.5) / count for i in range(count)]
@@ -575,7 +606,7 @@ def find_scenes(ffmpeg: str, path: str, duration: float, finder: FaceFinder, cou
             return t, None
         w = len(raw) // h
         g = np.frombuffer(raw[:h * w], np.uint8).reshape(h, w)
-        f = finder.find(g, min_size=int(h * 0.16))
+        f = finder.find(g, min_size=int(h * face))
         return t, (f[0][2] / h if f else None)
     found = []
     with ThreadPoolExecutor(4) as ex:
@@ -589,72 +620,113 @@ def find_scenes(ffmpeg: str, path: str, duration: float, finder: FaceFinder, cou
     found.sort(reverse=True)
     picked: list[float] = []
     for _s, t in found:
-        if all(abs(t - p) >= 30 for p in picked):
+        if all(abs(t - p) >= spacing for p in picked):
             picked.append(t)
     return picked
 
 
 def measure(ffmpeg: str, path: str, duration: float, a_index=None, log: Callable[[str], None] = print,
-            progress: Callable[[float], None] | None = None, cancel=None, max_scenes: int = 8) -> SyncResult:
-    """How far the sound is off, from up to ``max_scenes`` close-ups. Only answers when they agree."""
+            progress: Callable[[float], None] | None = None, cancel=None, deep: bool = False) -> SyncResult:
+    """How far the sound is off, from close-ups of people talking. Only answers when the scenes agree."""
+    import time
+    t0 = time.monotonic()
+    plan = DEEP if deep else QUICK
     d = model_dir()
     net = SyncNet(read_weights(d / "syncnet_v2.model"))
     finder = FaceFinder(d / "haarcascade_frontalface_default.xml")
     prog = progress or (lambda _p: None)
-    scenes = find_scenes(ffmpeg, path, duration, finder, cancel=cancel, progress=lambda p: prog(0.15 * p))
-    res = SyncResult()
+    share = 0.15 if not deep else 0.2
+    scenes = find_scenes(ffmpeg, path, duration, finder, plan.probes, cancel, lambda p: prog(share * p),
+                         plan.probe_face, plan.spacing)
+    res = SyncResult(deep=deep)
+    res.probe_seconds = time.monotonic() - t0
     if not scenes:
         res.reason = "no close-ups of a face to check"
+        res.seconds = time.monotonic() - t0
         return res
-    log(f"Lip sync: {len(scenes)} scene(s) with a face found, checking up to {max_scenes}")
-    good = []
+    log(f"Lip sync{' (deep scan)' if deep else ''}: {len(scenes)} scene(s) with a face found, "
+        f"checking up to {plan.max_scenes}")
+    good, curves = [], []
     tried = 0
-    for t in scenes:
-        if tried >= max_scenes:
+    todo = scenes[:plan.max_scenes * 2]            # some won't have a face that stays put
+    for k, t in enumerate(todo):
+        if tried >= plan.max_scenes:
             break
         if cancel is not None and cancel.is_set():
             raise Cancelled()
-        start = max(0.0, t - SCENE_SECONDS / 2)
+        prog(share + (1 - share) * max(tried / plan.max_scenes, k / len(todo)))
+        start = max(0.0, t - plan.scene_seconds / 2)
         h = 360
         raw_probe = _frames(ffmpeg, path, start, 0.04, h, True, fps=None)
         if not raw_probe:
             continue
         w = len(raw_probe) // h
-        frames = _video(ffmpeg, path, start, SCENE_SECONDS, h, w, gray=False)
+        frames = _video(ffmpeg, path, start, plan.scene_seconds, h, w, gray=False)
         if len(frames) < 50:
             continue
         gray = (frames[..., 0] * 0.114 + frames[..., 1] * 0.587 + frames[..., 2] * 0.299).astype(np.uint8)
-        tr = _track(finder, gray, 5, int(h * 0.14))
-        if tr is None or tr[1] - tr[0] + 1 < 3 * FPS:
+        tr = _track(finder, gray, 3 if deep else 5, int(h * plan.track_face))
+        if tr is None or tr[1] - tr[0] + 1 < plan.min_track * FPS:
             log(f"  {_ts(t)}: the face doesn't stay on screen long enough")
             continue
         tried += 1
         first, last, boxes = tr
         faces = np.stack([_crop(frames[i], boxes[i - first]) for i in range(first, last + 1)])
+        del frames, gray
         audio = _audio(ffmpeg, path, start + first / FPS, (last - first + 1) / FPS, a_index)
-        base = 0.15 + 0.85 * (tried - 1) / max_scenes
-        r = clip_offset(net, faces, audio, cancel, lambda p: prog(base + 0.85 / max_scenes * p))
+        base = share + (1 - share) * (tried - 1) / plan.max_scenes
+        r = clip_offset(net, faces, audio, cancel, lambda p: prog(base + (1 - share) / plan.max_scenes * p))
         if r is None:
             continue
         frac = VSHIFT - _refine(r.curve, VSHIFT - r.offset)
         res.scenes.append((start + first / FPS, frac, r.confidence))
+        curves.append((r.curve, len(faces)))
         log(f"  {_ts(start + first / FPS)}: sound {_describe(frac * 1000 / FPS)} (confidence {r.confidence:.1f})")
         if r.confidence >= MIN_SCENE_CONF:
             good.append((frac, r.confidence))
         # enough scenes already agree confidently: no need to look further
-        if len(good) >= MIN_SCENES + 1 and _agree(good)[0] >= MIN_SCENES + 1:
+        if plan.stop_early and len(good) >= MIN_SCENES + 1 and _agree(good)[0] >= MIN_SCENES + 1:
             break
     prog(1.0)
+    res.tried = tried
+    res.seconds = time.monotonic() - t0
     n, value = _agree(good)
     res.agreeing = n
-    if n < MIN_SCENES:
-        res.reason = (f"only {len(good)} of {len(res.scenes)} scene(s) gave a clear match" if res.scenes else
-                      "no scene with a face that stays on screen")
-        if len(good) >= MIN_SCENES:
-            res.reason = "the scenes don't agree with each other"
+    if n >= MIN_SCENES:
+        res.delay_ms = round(value * 1000 / FPS / 5) * 5
         return res
-    res.delay_ms = round(value * 1000 / FPS / 5) * 5
+    if deep and len(curves) >= MIN_SCENES + 2:
+        pooled = _pooled(curves)
+        if pooled is not None:
+            frac, conf, n_near = pooled
+            log(f"  all {len(curves)} scenes together: sound {_describe(frac * 1000 / FPS)} "
+                f"(confidence {conf:.1f}, {n_near} scenes point the same way)")
+            if conf >= POOLED_CONF and n_near >= MIN_SCENES and n_near >= 0.4 * len(curves):
+                res.delay_ms = round(frac * 1000 / FPS / 5) * 5
+                res.agreeing = n_near
+                return res
+    res.reason = (f"only {len(good)} of {len(res.scenes)} scene(s) gave a clear match" if res.scenes else
+                  "no scene with a face that stays on screen")
+    if len(good) >= MIN_SCENES:
+        res.reason = "the scenes don't agree with each other"
     return res
+
+
+def _pooled(curves: list):
+    """Every scene's distance curve averaged (weighted by its length): weak scenes that point the same
+    way add up, while scenes that point at random cancel out. (offset frames, confidence, how many
+    scenes have their own best match within a frame of it)."""
+    tot = sum(n for _c, n in curves)
+    if not tot:
+        return None
+    # each scene's curve relative to its own typical distance, so a noisy scene doesn't dominate
+    rel = sum((c - np.median(c)) * n for c, n in curves) / tot
+    k = int(np.argmin(rel))
+    frac = VSHIFT - _refine(rel, k)
+    spread = np.median(np.abs(rel - np.median(rel))) * 1.4826 + 1e-9
+    conf = float((np.median(rel) - rel[k]) / spread) / 4          # ≈ the per-scene scale
+    near = sum(1 for c, _n in curves if abs(int(np.argmin(c)) - k) <= 1)
+    return frac, conf, near
 
 
 def _agree(good: list) -> tuple[int, float]:

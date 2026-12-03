@@ -286,6 +286,7 @@ class JobItem(CardRow):
         busy = getattr(j, "sync_busy", None)          # (what, 0..1) while checking
         delay = float(getattr(j, "audio_delay_ms", 0) or 0)
         editable = self._volume_editable()
+        self.sync.set_busy(busy is not None)
         if busy is not None:
             what, p = busy
             self.sync.setText(f"{what} {int(p * 100)}%")
@@ -2152,8 +2153,9 @@ class MainWindow(QMainWindow):
             self._sync_sig.log.connect(self.log_job)
         return self._sync_sig
 
-    def _sync_clicked(self, job: Job):
-        """Check the lip sync of this movie in the background (a click while checking stops it)."""
+    def _sync_clicked(self, job: Job, deep: bool = False):
+        """Check the lip sync of this movie in the background (a click while checking stops it).
+        ``deep``: the slower scan offered when the quick check couldn't tell."""
         if job not in self.jobs or job.state in (RUNNING, DONE) or job.analysis is None:
             return
         if getattr(job, "sync_busy", None) is not None:
@@ -2184,11 +2186,12 @@ class MainWindow(QMainWindow):
         sig = self._sync_signals()
         cancel = threading.Event()
         job.sync_cancel = cancel
-        job.sync_busy = ("Checking", 0.0)
+        label = "Deep scan" if deep else "Checking"
+        job.sync_busy = (label, 0.0)
         self._refresh_job(job, summary=False, preview=False)
         a = job.analysis
         path, duration, a_index = job.path, a.duration, a.source.a_index
-        self.log_job(job, "Audio sync: checking the lip sync…")
+        self.log_job(job, "Audio sync: " + ("deep scan of the lip sync…" if deep else "checking the lip sync…"))
 
         def work():
             try:
@@ -2196,7 +2199,7 @@ class MainWindow(QMainWindow):
                     lipsync.download(lambda m: sig.log.emit(job, m),
                                      lambda p: sig.progress.emit(job, "Downloading", p), cancel)
                 res = lipsync.measure(ffmpeg, path, duration, a_index, lambda m: sig.log.emit(job, m),
-                                      lambda p: sig.progress.emit(job, "Checking", p), cancel)
+                                      lambda p: sig.progress.emit(job, label, p), cancel, deep=deep)
                 sig.done.emit(job, res, "")
             except lipsync.Cancelled:
                 sig.done.emit(job, None, "")
@@ -2236,14 +2239,27 @@ class MainWindow(QMainWindow):
                 f"{int(t) // 3600}:{int(t) // 60 % 60:02d}:{int(t) % 60:02d}  sound "
                 f"{abs(f * 40):.0f} ms {'early' if f > 0 else 'late'}  (confidence {c:.1f})"
                 for t, f, c in res.scenes))
+        from . import lipsync
         if not res.found:
             self.log_job(job, f"Audio sync: no clear answer ({res.reason}); nothing changed")
             box.setIcon(QMessageBox.Icon.Information)
-            box.setText(f"<b>Couldn't tell reliably whether {escape(name)} is in sync.</b>")
-            box.setInformativeText(
-                f"Reason: {escape(res.reason)}. Nothing was changed.<br><br>This happens with films that were "
-                "dubbed in the studio, or that have few close-ups of people talking toward the camera.")
+            box.setText(f"<b>Couldn't tell reliably whether {escape(name)} is in sync"
+                        f"{' even with the deep scan' if res.deep else ''}.</b>")
+            info = (f"Reason: {escape(res.reason)}. Nothing was changed.<br><br>This happens with films that were "
+                    "dubbed in the studio, or that have few close-ups of people talking toward the camera.")
+            deep_btn = None
+            if not res.deep:
+                est = lipsync.deep_estimate(res)
+                info += ("<br><br><b>Deep scan:</b> looks at many more scenes (up to 24), longer stretches of "
+                         "each and smaller faces, and adds up the evidence of all of them, so weak scenes that "
+                         f"point the same way can still give an answer. It takes much longer: <b>up to about "
+                         f"{_minutes(est)}</b> on this PC (this check took {_minutes(res.seconds)}).")
+                deep_btn = box.addButton(f"Deep scan (~{_minutes(est)})", QMessageBox.ButtonRole.AcceptRole)
+                box.addButton("Close", QMessageBox.ButtonRole.RejectRole)
+            box.setInformativeText(info)
             box.exec()
+            if deep_btn is not None and box.clickedButton() is deep_btn:
+                self._sync_clicked(job, deep=True)
             return
         d = res.delay_ms
         n = f"{res.agreeing} of {len(res.scenes)} scenes agree"
@@ -3537,6 +3553,14 @@ class MainWindow(QMainWindow):
 
 _CRASH_LOG = None                 # kept open for faulthandler (see main)
 _SCALE_FROM_SETTINGS = False      # main() set QT_SCALE_FACTOR itself (a restart mustn't inherit it)
+
+
+def _minutes(secs: float) -> str:
+    """45 → "45 s", 400 → "7 min", 4000 → "1 h 07 min"."""
+    if secs < 60:
+        return f"{max(5, round(secs / 5) * 5):.0f} s"
+    m = round(secs / 60)
+    return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d} min"
 
 
 class _SyncSignals(QObject):
