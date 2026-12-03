@@ -1642,10 +1642,24 @@ class MainWindow(QMainWindow):
             self._bubble_hide.stop()
             self.bubble.fade_out()
             return
-        if not self.remind_credentials():
-            self.bubble.show_at(self.status_dot, "<b>All set.</b> Every login and package is in place.",
-                                "", "", QIcon())
+        if not self.remind_credentials():               # all set: just the states, each with its dot
+            self.bubble.show_at(self.status_dot, self._states_html(), "", "", QIcon(), tone="ok",
+                                settings=False)
             self._bubble_hide.start()
+
+    def _states_html(self) -> str:
+        """Every connection / package with its own coloured dot, two to three to a line."""
+        colors = {"ok": theme.StatusDot.COLORS["green"], "missing": theme.StatusDot.COLORS["yellow"],
+                  "error": theme.StatusDot.COLORS["red"]}
+        cs = self.credentials_status()
+
+        def item(n):
+            st, text = cs[n]
+            return (f"<span style='color:{colors.get(st, colors['missing'])}'>●</span>&nbsp;"
+                    f"<span title='{escape(text)}'>{escape(n)}</span>")
+        sep = "&nbsp;&nbsp;&nbsp;"
+        return (sep.join(item(n) for n in self.CRED_NAMES) + "<br>"
+                + sep.join(item(n) for n in self.PACKAGE_NAMES))
 
     def _bubble_action(self, kind: str):
         self.bubble.fade_out()
@@ -1715,7 +1729,8 @@ class MainWindow(QMainWindow):
         self.log_app(f"✔ {msg}.")
         self.check_bunny()
         self._update_tool_pills()
-        self.bubble.show_at(self.status_dot, f"<b>Key imported.</b> {escape(msg)}.", "", "", QIcon())
+        self.bubble.show_at(self.status_dot, f"<b>Key imported.</b> {escape(msg)}.", "", "", QIcon(),
+                           tone="ok")
         self._bubble_hide.start()
 
     def export_key(self):

@@ -2185,6 +2185,7 @@ class StatusDot(QWidget):
         super().__init__(parent)
         self.setFixedSize(30, 30)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)       # it's clickable
         self.state = "unknown"
         self._phase = 0.0
         self._anim = QVariantAnimation(self)
@@ -2304,8 +2305,24 @@ class SpeechBubble(QWidget):
         """Shown (or fading in), not on its way out."""
         return self.isVisible() and not self._leaving
 
-    def show_at(self, anchor: QWidget, html: str, kind: str, label: str, icon):
+    TONES = {"warn": "#f2c14e", "ok": "#5fd17a"}     # the bubble's tint: something to do / all good
+    TINT_SAT = {"warn": 0.30, "ok": 0.30}
+
+    @classmethod
+    def _toned(cls, base: str, tone: str) -> QColor:
+        """``base`` (a surface colour) leaning towards the tone's hue, at the same lightness."""
+        b = QColor(base)
+        h = QColor(cls.TONES.get(tone, cls.TONES["warn"]))
+        sat = max(b.hslSaturationF(), cls.TINT_SAT.get(tone, 0.3))
+        return QColor.fromHslF(h.hslHueF(), sat, b.lightnessF())
+
+    def show_at(self, anchor: QWidget, html: str, kind: str, label: str, icon, tone: str = "warn",
+                settings: bool = True):
+        """``tone``: "warn" (yellowish, something to do) or "ok" (greenish, all set). ``settings``:
+        show the Settings button."""
         self._anchor, self._kind = anchor, kind
+        self._tone = tone
+        self.settings_btn.setVisible(settings)
         self.text.setText(html)
         self.button.setText(label)
         self.button.setIcon(icon)
@@ -2368,8 +2385,9 @@ class SpeechBubble(QWidget):
         arrow.lineTo(r.right() - 1, ay + 8)
         arrow.closeSubpath()
         path = path.united(arrow)
-        p.setPen(QPen(QColor(BORDER_HI), 1.2))
-        p.setBrush(QColor(PANEL_HI))
+        tone = getattr(self, "_tone", "warn")
+        p.setPen(QPen(self._toned(BORDER_HI, tone), 1.2))
+        p.setBrush(self._toned(PANEL_HI, tone))
         p.drawPath(path)
 
 
