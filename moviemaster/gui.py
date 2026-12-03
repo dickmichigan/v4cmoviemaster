@@ -366,9 +366,16 @@ class PreviewPanel(QWidget):
         outer_adj.setContentsMargins(14, 11, 14, 14)
         outer_adj.setSpacing(10)
         adj_head = QHBoxLayout()
-        adj_head.addWidget(_label("DEFAULTS FOR EVERY STREAM", "Section"))
+        sect = _label("DEFAULTS FOR EVERY STREAM", "Section")
+        sect.setToolTip("Stream edits (thick outline) override these")
+        adj_head.addWidget(sect)
         adj_head.addStretch(1)
-        adj_head.addWidget(_label("Stream edits (thick outline) override these", "Faint"))
+        hint = _label("Stream edits (thick outline) override these", "Faint")
+        self._adj_hint = hint
+        hint.setWordWrap(True)                      # (narrow preview: wraps instead of holding it wide)
+        hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        hint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        adj_head.addWidget(hint, 1)
         outer_adj.addLayout(adj_head)
         g = QGridLayout()
         outer_adj.addLayout(g)
@@ -376,6 +383,8 @@ class PreviewPanel(QWidget):
         g.setHorizontalSpacing(12)
         g.setVerticalSpacing(8)
         self.preset = QComboBox()
+        self.preset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.preset.setMinimumContentsLength(14)     # long preset names elide instead of widening the panel
         self.preset.currentTextChanged.connect(self._preset_changed)
         self.vb = [QSpinBox(), QSpinBox()]
         self.vb_lbl = [_label(name="Muted"), _label(name="Muted")]
@@ -385,6 +394,8 @@ class PreviewPanel(QWidget):
             sp.setSuffix(" kbps")
             sp.valueChanged.connect(self._edited)
         self.channels = QComboBox()
+        self.channels.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.channels.setMinimumContentsLength(10)
         for k, t in enc.CHANNEL_CHOICES.items():
             self.channels.addItem(t, k)
         self.channels.currentIndexChanged.connect(self._edited)
@@ -403,20 +414,15 @@ class PreviewPanel(QWidget):
                             "1 dB of output, with automatic make-up gain. Quiet dialogue comes up and loud\n"
                             "effects come down. 0 = off. Default 6.")
         self.drc.valueChanged.connect(self._edited)
-        # compact 3-row grid: preset | video bitrates | audio, with the buttons beside the audio row
-        g.addWidget(_label("Preset", "Muted"), 0, 0)
-        g.addWidget(self.preset, 0, 1, 1, 5)
-        g.addWidget(self.vb_lbl[0], 1, 0)
-        g.addWidget(self.vb[0], 1, 1)
-        g.addWidget(self.vb_lbl[1], 1, 2)
-        g.addWidget(self.vb[1], 1, 3)
-        g.addWidget(_label("Channels", "Muted"), 1, 4)
-        g.addWidget(self.channels, 1, 5)
-        g.addWidget(_label("DRC ratio", "Muted"), 2, 0)
-        g.addWidget(self.drc, 2, 1)
-        g.addWidget(_label("Volume", "Muted"), 2, 2)
-        g.addWidget(self.volume, 2, 3)
-        r = 2
+        # roomy enough for real values ("3200 kbps", "-12.5 dB"), not for the widest possible one, so the
+        # box fits two settings per row in the (narrower) default preview
+        for sp in (*self.vb, self.volume, self.drc):
+            sp.setMinimumWidth(92)
+        self.channels.setMinimumContentsLength(6)
+        # wide: a compact 3-row grid (preset | video bitrates + channels | DRC, volume + buttons);
+        # narrow (a slim preview): one label + field per row (see _place_adjust_buttons)
+        self._adj_labels = {"preset": _label("Preset", "Muted"), "channels": _label("Channels", "Muted"),
+                            "drc": _label("DRC ratio", "Muted"), "volume": _label("Volume", "Muted")}
         btns = QHBoxLayout()
         self.reset_btn = QPushButton("↺  Reset to preset")
         self.reset_btn.setObjectName("Flat")
@@ -430,13 +436,17 @@ class PreviewPanel(QWidget):
         for b in (self.reset_btn, self.all_btn):
             b.setMinimumWidth(b.sizeHint().width())      # never clipped in a narrow window
             btns.addWidget(b)
-        g.addLayout(btns, r, 4, 1, 2)
-        g.setColumnStretch(1, 1)
-        g.setColumnStretch(3, 1)
-        g.setColumnStretch(5, 1)
         self.adjust_card = card
-        self._adj_grid, self._adj_btns, self._btns_wide = g, btns, True
+        self._adj_grid, self._adj_btns, self._btns_wide = g, btns, None
+        self._layout_adjust("narrow")
+        narrow_min = g.minimumSize().width()
+        self._layout_adjust("medium")
+        self._medium_min = g.minimumSize().width() + 2
+        self._layout_adjust("wide")
         self._wide_min = g.minimumSize().width() + 2
+        # the box may be as narrow as its one-per-row layout needs (it switches when the preview is slim)
+        cm = card.layout().contentsMargins() if card.layout() else None
+        card.setMinimumWidth(narrow_min + (cm.left() + cm.right() if cm else 30) + 2)
         zone = _ResizeWatch(self._place_adjust_buttons)
         zl = QVBoxLayout(zone)
         zl.setContentsMargins(8, 8, 8, 8)            # lines up with the scrolling cards and the scroll bar
@@ -445,17 +455,65 @@ class PreviewPanel(QWidget):
         self.body.addStretch(1)
 
     def _place_adjust_buttons(self, zone_width: int):
-        """Reset / Apply sit beside the audio row, or on a row of their own when that's too narrow."""
-        wide = zone_width - 16 - 30 >= self._wide_min      # zone and card margins
-        if wide == self._btns_wide:
+        """The defaults box: the compact grid when it fits, else one setting per row (a slim preview)."""
+        room = zone_width - 16 - 30                       # zone and card margins
+        self._layout_adjust("wide" if room >= self._wide_min else
+                            "medium" if room >= self._medium_min else "narrow")
+
+    def _layout_adjust(self, mode: str):
+        """wide: preset | 2 bitrates + channels | DRC, volume + buttons. medium: two settings per row.
+        narrow: one per row."""
+        if mode == self._btns_wide:
             return
-        self._btns_wide = wide
-        g = self._adj_grid
+        self._btns_wide = mode
+        wide = mode == "wide"
+        if getattr(self, "_adj_hint", None) is not None:
+            self._adj_hint.setVisible(mode == "wide")     # narrower: the hint is the heading's tooltip
+        g, L = self._adj_grid, self._adj_labels
+        for wdg in (L["preset"], self.preset, self.vb_lbl[0], self.vb[0], self.vb_lbl[1], self.vb[1],
+                    L["channels"], self.channels, L["drc"], self.drc, L["volume"], self.volume):
+            g.removeWidget(wdg)
         g.removeItem(self._adj_btns)
+        for c in range(6):
+            g.setColumnStretch(c, 0)
         if wide:
+            g.addWidget(L["preset"], 0, 0)
+            g.addWidget(self.preset, 0, 1, 1, 5)
+            g.addWidget(self.vb_lbl[0], 1, 0)
+            g.addWidget(self.vb[0], 1, 1)
+            g.addWidget(self.vb_lbl[1], 1, 2)
+            g.addWidget(self.vb[1], 1, 3)
+            g.addWidget(L["channels"], 1, 4)
+            g.addWidget(self.channels, 1, 5)
+            g.addWidget(L["drc"], 2, 0)
+            g.addWidget(self.drc, 2, 1)
+            g.addWidget(L["volume"], 2, 2)
+            g.addWidget(self.volume, 2, 3)
             g.addLayout(self._adj_btns, 2, 4, 1, 2)
+            for c in (1, 3, 5):
+                g.setColumnStretch(c, 1)
+        elif mode == "medium":
+            g.addWidget(L["preset"], 0, 0)
+            g.addWidget(self.preset, 0, 1, 1, 3)
+            pairs = [(self.vb_lbl[0], self.vb[0]), (self.vb_lbl[1], self.vb[1]),
+                     (L["drc"], self.drc), (L["volume"], self.volume)]
+            for k, (lab, fld) in enumerate(pairs):
+                r, c = 1 + k // 2, (k % 2) * 2
+                g.addWidget(lab, r, c)
+                g.addWidget(fld, r, c + 1)
+            g.addWidget(L["channels"], 3, 0)                 # the widest choice gets a row of its own
+            g.addWidget(self.channels, 3, 1, 1, 3)
+            g.addLayout(self._adj_btns, 4, 0, 1, 4)
+            for c in (1, 3):
+                g.setColumnStretch(c, 1)
         else:
-            g.addLayout(self._adj_btns, 3, 0, 1, 6)
+            rows = [(L["preset"], self.preset), (self.vb_lbl[0], self.vb[0]), (self.vb_lbl[1], self.vb[1]),
+                    (L["channels"], self.channels), (L["drc"], self.drc), (L["volume"], self.volume)]
+            for r, (lab, fld) in enumerate(rows):
+                g.addWidget(lab, r, 0)
+                g.addWidget(fld, r, 1)
+            g.addLayout(self._adj_btns, len(rows), 0, 1, 2)
+            g.setColumnStretch(1, 1)
 
     # ------------------------------------------------------------ binding
     def show_job(self, job: Job | None):
@@ -894,6 +952,14 @@ class MainWindow(QMainWindow):
         add_btn.setObjectName("Flat")
         add_btn.clicked.connect(self.browse)
         lh.addWidget(add_btn)
+        self.preview_btn = QPushButton()               # ☰: hide / show the preview panel
+        self.preview_btn.setObjectName("Flat")
+        self.preview_btn.setIcon(theme.menu_icon(theme.MUTED))
+        self.preview_btn.setIconSize(QSize(20, 20))
+        self.preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.preview_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.preview_btn.clicked.connect(lambda: self.set_preview_visible(not self.preview_panel.isVisible()))
+        lh.addWidget(self.preview_btn)
         ll.addLayout(lh)
 
         self.queue_stack = QStackedWidget()
@@ -1006,9 +1072,19 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.log_view, "Log")
         rl.addWidget(self.tabs)
         split.addWidget(right)
-        split.setSizes([460, 860])
-        split.setStretchFactor(0, 0)
+        # The preview is about 40 % narrower than it used to be by default (≈ 39 % of the width), can be
+        # dragged much narrower (its defaults box goes one setting per row), and hidden with ☰. Both
+        # are remembered.
+        self.split, self.preview_panel = split, right
+        split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 1)
+        split.setSizes([800, 520])
+        split.splitterMoved.connect(lambda *_: self._split_save.start())
+        self._split_save = QTimer(self)
+        self._split_save.setSingleShot(True)
+        self._split_save.setInterval(500)
+        self._split_save.timeout.connect(self._save_split)
+        QTimer.singleShot(0, self._restore_split)
 
         # drag & drop anywhere in the window
         self.overlay = DropOverlay(central)
@@ -1376,6 +1452,31 @@ class MainWindow(QMainWindow):
         # The pills never get squeezed: the preset drop-down gives up width instead.
         self.tool_pills.setMinimumWidth(self.tool_pills_lay.sizeHint().width())
 
+    PREVIEW_SHARE = 0.39             # default preview width, as a share of the Encode page
+
+    def _restore_split(self):
+        total = sum(self.split.sizes()) or self.split.width()
+        if total <= 0:
+            return
+        saved = self.settings.get("preview_width")
+        pw = int(saved) if isinstance(saved, (int, float)) and saved > 0 else int(total * self.PREVIEW_SHARE)
+        pw = max(self.preview_panel.minimumSizeHint().width(), min(pw, total - 360))
+        self.split.setSizes([total - pw, pw])
+        self.set_preview_visible(self.settings.get("preview_visible", True), save=False)
+
+    def _save_split(self):
+        if self.preview_panel.isVisible() and self.preview_panel.width() > 0:
+            self.settings["preview_width"] = self.preview_panel.width()
+            save_settings(self.settings)
+
+    def set_preview_visible(self, on: bool, save: bool = True):
+        self.preview_panel.setVisible(bool(on))
+        self.preview_btn.setToolTip("Hide the preview (more room for the queue)" if on else "Show the preview")
+        self.preview_btn.setIcon(theme.menu_icon(theme.MUTED if on else theme.ACCENT_HI))
+        if save and self.settings.get("preview_visible", True) != bool(on):
+            self.settings["preview_visible"] = bool(on)
+            save_settings(self.settings)
+
     def _fit_to_screen(self):
         """Open at 1320x820 at most, but never bigger than the desktop's free area (taskbar excluded)."""
         scr = self.screen() or QApplication.primaryScreen()
@@ -1627,6 +1728,8 @@ class MainWindow(QMainWindow):
 
     def _show_warnings(self, job: Job):
         """Warning pill on a queue card: select that movie and point at its warnings."""
+        if not self.preview_panel.isVisible():
+            self.set_preview_visible(True)          # the pill points into the preview: show it
         if job not in self.jobs:
             return
         row = self._row_of(job)
@@ -1641,6 +1744,8 @@ class MainWindow(QMainWindow):
 
     def _show_stream(self, job: Job, kind: str, n: int):
         """A stream pill on a queue card: select that movie and point at that stream in the preview."""
+        if not self.preview_panel.isVisible():
+            self.set_preview_visible(True)          # the pill points into the preview: show it
         if job not in self.jobs:
             return
         row = self._row_of(job)
@@ -2092,7 +2197,7 @@ class MainWindow(QMainWindow):
     # Settings that are changed outside the Settings page (toggles on the Encode / Library tabs, the
     # preset picked in a preview): a Settings page built earlier mustn't put back its older copy.
     LIVE_KEYS = ("shrink_filename_encode", "shrink_filename_upload", "slow_encoding", "active_preset",
-                 "update_pending")
+                 "update_pending", "preview_width", "preview_visible")
 
     def _settings_saved(self, new: dict):
         new = dict(new)

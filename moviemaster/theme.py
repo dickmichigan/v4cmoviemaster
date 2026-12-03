@@ -1508,6 +1508,21 @@ def copy_icon(color: str = MUTED, scale: int = 2):
 
 
 
+def menu_icon(color: str = MUTED, scale: int = 2):
+    """Three rounded bars (a "hamburger"): show / hide a side panel."""
+    from PySide6.QtGui import QIcon, QPixmap
+    px = QPixmap(20 * scale, 20 * scale)
+    px.fill(Qt.GlobalColor.transparent)
+    px.setDevicePixelRatio(scale)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(QColor(color), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    for y in (5, 10, 15):
+        p.drawLine(QPointF(3.5, y), QPointF(16.5, y))
+    p.end()
+    return QIcon(px)
+
+
 class TabBadge(QWidget):
     """Notification circle next to a top-bar tab.
 
