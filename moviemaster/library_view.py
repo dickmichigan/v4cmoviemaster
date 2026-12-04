@@ -9,7 +9,7 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
@@ -896,47 +896,118 @@ class _Signals(QObject):
 
 
 class TrashCacheButton(QPushButton):
-    """A box button: a trash can, "Trash Cache", and how many finished movies are in it."""
+    """A box button: a trash can, "Trash Cache", and how full it is ("- 2/3 Items"). Its parts sit as one
+    centred group with even gaps; the box is sized once for its longest message, so it never resizes,
+    and a hidden "!" keeps its place so the text doesn't shift when it appears."""
+
+    GAP = 7
+    PAD = 12
+    LONGEST = ("Trash Cleared!", "- 888.88 GiB freed!")       # what the box must always fit
 
     def __init__(self):
         super().__init__()
         self.setObjectName("TrashCache")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 0, 12, 0)
-        lay.setSpacing(6)
+        lay.setContentsMargins(self.PAD, 0, self.PAD, 0)
+        lay.setSpacing(self.GAP)
         self.icon_lbl = QLabel()
-        self.icon_lbl.setPixmap(theme.trash_icon(theme.MUTED, 36).pixmap(18, 18))
         self.text_lbl = QLabel("Trash Cache")
         self.count_lbl = QLabel()
-        self.count_lbl.setObjectName("Faint")
+        self.count_lbl.setTextFormat(Qt.TextFormat.RichText)
+        lay.addStretch(1)
         for w in (self.icon_lbl, self.text_lbl, self.count_lbl):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            w.setStyleSheet("background: transparent;")
             lay.addWidget(w)
         lay.addStretch(1)
-        self.count_lbl.setTextFormat(Qt.TextFormat.RichText)
         self.setMinimumHeight(32)
-        self.count_lbl.setText("- 88/99 Items !")  # room for two-digit counts: the width never changes
-        self.setFixedWidth(self.layout().sizeHint().width() + 8)
+        fm = self.text_lbl.fontMetrics()
+        widest = max(fm.horizontalAdvance(self.LONGEST[0]) + self.GAP + fm.horizontalAdvance(self.LONGEST[1]),
+                     fm.horizontalAdvance("Trash Cache") + self.GAP + fm.horizontalAdvance("- 88/99 Items !"))
+        self.setFixedWidth(2 * self.PAD + 18 + self.GAP + widest + 4)
+        self._glow = 0.0                     # 0..1: the text's pulse towards white
         self._cleared = QTimer(self)
         self._cleared.setSingleShot(True)
         self._cleared.timeout.connect(self._end_cleared)
+        self.n, self.auto_at, self._near = 0, 0, False
         self.set_count(0)
 
+    # ---- colours: normal, dimmed when empty, and the pulse's glow towards white
+    @staticmethod
+    def _mix(color: str, a: float) -> str:
+        from PySide6.QtGui import QColor
+        c, w = QColor(color), QColor("#ffffff")
+        return QColor(round(c.red() + (w.red() - c.red()) * a), round(c.green() + (w.green() - c.green()) * a),
+                      round(c.blue() + (w.blue() - c.blue()) * a)).name()
+
+    def _paint_text(self):
+        on = self.isEnabled()
+        title = self._mix(theme.TEXT if on else theme.FAINT, self._glow)
+        faint = self._mix(theme.FAINT, self._glow)
+        icon = self._mix(theme.MUTED if on else theme.FAINT, self._glow)
+        self.icon_lbl.setPixmap(theme.trash_icon(icon, 36).pixmap(18, 18))
+        self.text_lbl.setStyleSheet(f"background: transparent; color: {title};")
+        self.count_lbl.setStyleSheet(f"background: transparent; color: {faint};")
+        self.count_lbl.setText(self._count_html())
+
+    def _count_html(self) -> str:
+        from html import escape
+        text = getattr(self, "_count_text", "")
+        bang = "" if self._cleared.isActive() else (
+            " !" if self._near else " <span style='color: rgba(0,0,0,0)'>!</span>")   # keeps its place
+        return escape(text) + bang
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.EnabledChange:
+            self._paint_text()
+
+    def pulse(self, times: int = 2, ms: int = 500):
+        """The box's neutral pulse, with its text and icon glowing white in step."""
+        import math
+        from PySide6.QtCore import QEasingCurve, QVariantAnimation
+        theme.pulse(self, theme.NEUTRAL_PULSE, times=times, ms=ms)
+        old = getattr(self, "_glow_anim", None)
+        if old is not None:
+            old.stop()
+        anim = QVariantAnimation(self)
+        anim.setStartValue(0.0)
+        anim.setEndValue(float(times))
+        anim.setDuration(ms * times)
+        anim.setEasingCurve(QEasingCurve.Type.Linear)
+
+        def step(v):
+            self._glow = abs(math.sin(math.pi * float(v)))
+            self._paint_text()
+
+        def end():
+            self._glow = 0.0
+            self._paint_text()
+        anim.valueChanged.connect(step)
+        anim.finished.connect(end)
+        self._glow_anim = anim
+        anim.start()
+
+    # ---- content
     def set_count(self, n: int, auto_at: int = 0):
         """``auto_at``: the auto-clear threshold (0 = off); one more movie than that clears it."""
         self.n, self.auto_at = n, auto_at
-        near = bool(auto_at) and n >= auto_at
+        if self._cleared.isActive():         # "Trash Cleared!" is showing: update when it ends
+            return
+        self._near = bool(auto_at) and n >= auto_at
         shown = f"{n}/{auto_at}" if auto_at else f"{n}"            # 2/3: how full it is
-        self.count_lbl.setText(f"- {shown} Item{'s' if (n != 1 or auto_at) else ''}" +
-                               (f" <b style='color:{theme.PILLS['warn'][0]}'>!</b>" if near else ""))
-        if not self._cleared.isActive():
-            self.setEnabled(n > 0)
+        self._count_text = f"- {shown} Item{'s' if (n != 1 or auto_at) else ''}"
+        # a fixed width for this many digits (as wide as 8s), so 1/3 -> 2/3 never nudges the text
+        eights = "8" * len(str(n))
+        fm = self.count_lbl.fontMetrics()
+        self.count_lbl.setFixedWidth(fm.horizontalAdvance(f"- {eights}{'/' + str(auto_at) if auto_at else ''} Items !") + 1)
+        self.text_lbl.setText("Trash Cache")
+        self.setEnabled(n > 0)
+        self._paint_text()
         tip = ("Finished movies (encoded and uploaded) leave the list and wait here, their files still "
                "on this PC.\nClick to delete their files from this PC. Nothing is deleted from the server."
                if n else "Empty. Finished movies (encoded and uploaded) leave the list and wait here.")
-        if near:
+        if self._near:
             tip = ("⚠ About to be auto-cleared: the next finished movie deletes the Trash Cache's files from this "
                    f"PC (more than {auto_at} in it; Settings → General).\n\n" + tip)
         elif auto_at and n:
@@ -944,19 +1015,18 @@ class TrashCacheButton(QPushButton):
         self.setToolTip(tip)
 
     def show_cleared(self, freed: str = "", ms: int = 3000):
-        """Auto-cleared: "Trash Cleared!" (and how much space it freed) in the box for a moment, with a
-        gentle neutral pulse."""
+        """Auto-cleared: "Trash Cleared! - 12.67 GiB freed!" in the box for a moment, with the pulse."""
+        self._cleared.start(ms)
         self.text_lbl.setText("Trash Cleared!")
-        self.count_lbl.setText(f"−{freed}" if freed else "")     # how much space it freed (faint)
-        self.count_lbl.setToolTip("")
+        self._near = False
+        self._count_text = f"- {freed} freed!" if freed else ""
+        self.count_lbl.setFixedWidth(self.count_lbl.fontMetrics().horizontalAdvance(self._count_text) + 1)
         self.setToolTip(f"The Trash Cache was cleared automatically: {freed} freed on this PC" if freed else "")
         self.setEnabled(True)                # (drawn normally while the message shows)
-        theme.pulse(self, theme.NEUTRAL_PULSE, times=2, ms=600)
-        self._cleared.start(ms)
+        self._paint_text()
+        self.pulse(times=2, ms=600)
 
     def _end_cleared(self):
-        self.text_lbl.setText("Trash Cache")
-        self.count_lbl.show()
         self.set_count(self.n, self.auto_at)
 
 
@@ -1549,7 +1619,7 @@ class LibraryPage(QWidget):
             self.delete_trash()
             self.trash_btn.show_cleared(_size(freed))
         else:
-            theme.pulse(self.trash_btn, theme.NEUTRAL_PULSE, times=2, ms=500)
+            self.trash_btn.pulse(times=2, ms=500)
 
     def _auto_clear_at(self) -> int:
         try:
