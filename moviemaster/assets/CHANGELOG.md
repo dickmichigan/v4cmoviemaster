@@ -2,6 +2,33 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.3.0 (Punished Robert · 2026-12-04)
+
+- **One Library page**: the Encode and Upload tabs are now a single list. Dropped movies and encoded
+  movies share it, and Run Queue encodes each movie and uploads it straight after, in one run.
+- **Trash Cache**: finished movies (encoded, uploaded and checked on the server) pulse green, slide
+  out of the list and move to a Trash folder in the output folder. The Trash Cache button shows how
+  full it is ("2/3 Items") and clears it on this PC when you click it; nothing is ever deleted from the
+  server. It clears itself automatically when a finished movie takes it over the limit (3 by default,
+  Settings → General), with a "!" one movie before. Closing the app with movies in it asks whether to
+  clear it, or you can have it cleared on close.
+- **Speed list with icons**: Slow (Kino Quality), Fast (Normal Quality) and Turbo (Crap Quality), with
+  a turtle, a rabbit and a rocket. Turbo on the CPU now uses x264's "fast" preset in one pass.
+- **GPU Acceleration**: with an NVIDIA GPU, Fast and Turbo encode with NVENC. Turn it off in
+  Settings → General.
+- **New folders on the server**: New folder… makes a folder in the open server folder (or in Browse…).
+  Folders made this way, and everything inside them, can be deleted again: the warning lists every
+  file, with movies in green. All other folders are locked and show a padlock, and the app can't
+  delete them.
+- **Movie counts on folder cards**: server folders show a green pill with how many movies are inside.
+- **Server totals that stay put**: the movie count and size next to "On the server" cover every movie
+  seen in the storage zone, whichever folder is open, and are remembered between sessions.
+- **Queue cards**: the volume and audio channel pills sit next to the video pills, and the X is to the
+  right of the progress bar, which now has more room. The "linked" plug and status are gone.
+- **Simpler server panel**: the log console is gone so the server list fills the panel, and a large
+  spinner shows while the server is first scanned.
+- UI adjustments.
+
 ## 1.2.3 (Punished Robert · 2026-12-03)
 
 - **Browse folders in the server list**: folders that aren't movies show as folder cards. Double-click
