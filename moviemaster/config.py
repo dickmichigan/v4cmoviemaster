@@ -120,6 +120,7 @@ DEFAULT_SETTINGS = {
     # output
     "output_dir": str(Path.home() / "Videos" / "V4CMovieMaster"),
     "delete_local_after_upload": False,
+    "clear_trash_on_close": False,     # delete the Trash Cache's files (this PC only) when the app closes
     "speed_in_megabytes": False,       # upload speed on the Library cards: Mbps (False) or MB/s
     "duplicate_encode": "ask",         # an encoded movie already exists: ask / cancel / overwrite / copy
     "duplicate_upload": "ask",         # a movie's folder is already on the server: the same choices

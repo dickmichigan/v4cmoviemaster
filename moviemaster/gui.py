@@ -2879,7 +2879,7 @@ class MainWindow(QMainWindow):
 
     # Settings that are changed outside the Settings page (toggles on the Encode / Library tabs, the
     # preset picked in a preview): a Settings page built earlier mustn't put back its older copy.
-    LIVE_KEYS = ("shrink_filename_upload", "slow_encoding", "encode_speed", "active_preset",
+    LIVE_KEYS = ("slow_encoding", "encode_speed", "active_preset",
                  "update_pending", "preview_width")
 
     def _settings_saved(self, new: dict):
@@ -2921,6 +2921,8 @@ class MainWindow(QMainWindow):
             save_settings(self.settings)
             self._reload_presets()
             self._update_tool_pills()
+            from .library_view import PackageRow
+            PackageRow.compress_upload = bool(self.settings.get("shrink_filename_upload", True))
             self.library.reload_local()          # the output folder may have changed
             if [self.settings.get(k) for k in bunny_keys] != old_bunny:
                 self.library._folder_changed()   # another login or folder: list that one instead
@@ -3220,12 +3222,39 @@ class MainWindow(QMainWindow):
                 e.ignore()
                 return
             self.library.stop_uploads()
+        if not self._trash_on_close():
+            e.ignore()
+            return
         if self.thread is not None:
             self.stop()
             self.thread.quit()
             self.thread.wait(5000)
         self.pool.shutdown(wait=False, cancel_futures=True)
         e.accept()
+
+    def _trash_on_close(self) -> bool:
+        """Closing with finished movies in the Trash Cache: clear it (Settings → General can make that
+        automatic) or keep the files. False: don't close after all."""
+        pkgs = self.library.trash_packages()
+        if not pkgs:
+            return True
+        if self.settings.get("clear_trash_on_close", False):
+            self.library.delete_trash()
+            return True
+        self.request_attention()
+        hit = self.library._trash_box(
+            self, APP_NAME, self.library.trash_summary() +
+            "<br><br>Clear it now to free the space? Only the files on this PC are deleted: nothing is deleted "
+            "from the server. Or keep them for next time.<br><br>"
+            f"<span style='color:{theme.MUTED}'>Settings → General can clear it automatically when the app "
+            "closes.</span>",
+            [("Clear and close", QMessageBox.ButtonRole.DestructiveRole),
+             ("Cancel", QMessageBox.ButtonRole.RejectRole),
+             ("Keep files and close", QMessageBox.ButtonRole.AcceptRole)])
+        if hit == "Clear and close":
+            self.library.delete_trash()
+            return True
+        return hit == "Keep files and close"
 
 
 _CRASH_LOG = None                 # kept open for faulthandler (see main)

@@ -9,10 +9,10 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+    QAbstractItemView, QApplication, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPlainTextEdit, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout,
     QWidget,
 )
@@ -233,7 +233,7 @@ def _backfill_opensubs(p, subs: list) -> None:
 
 
 class PackageRow(_Row):
-    compress_upload = True          # the Library tab's "Shrink Filename" box (set by LibraryPage)
+    compress_upload = True          # Settings → General → Encrypt Filename (set by LibraryPage)
     on_trash = None                 # set by LibraryPage: called with the package (Delete…)
     on_cancel = None                # set by LibraryPage: cancel this package's running upload
     queue_busy = False              # an upload queue is running: no single uploads
@@ -859,6 +859,38 @@ class _Signals(QObject):
     downloaded = Signal(str, str)            # remote folder, error ("" when done, "cancelled")
 
 
+class TrashCacheButton(QPushButton):
+    """A box button: a trash can, "Trash Cache", and how many finished movies are in it."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("TrashCache")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 0, 12, 0)
+        lay.setSpacing(6)
+        self.icon_lbl = QLabel()
+        self.icon_lbl.setPixmap(theme.trash_icon(theme.MUTED, 36).pixmap(18, 18))
+        self.text_lbl = QLabel("Trash Cache")
+        self.count_lbl = QLabel()
+        self.count_lbl.setObjectName("Faint")
+        for w in (self.icon_lbl, self.text_lbl, self.count_lbl):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            w.setStyleSheet("background: transparent;")
+            lay.addWidget(w)
+        self.setMinimumHeight(32)
+        self.set_count(0)
+
+    def set_count(self, n: int):
+        self.n = n
+        self.count_lbl.setText(f"- {n} Item{'s' if n != 1 else ''}")
+        self.setEnabled(n > 0)
+        self.setToolTip("Finished movies (encoded and uploaded) leave the list and wait here, their files still "
+                        "on this PC.\nClick to delete their files from this PC. Nothing is deleted from the server."
+                        if n else "Empty. Finished movies (encoded and uploaded) leave the list and wait here.")
+        self.setMinimumWidth(self.layout().sizeHint().width())
+
+
 class LibraryPage(QWidget):
     count_changed = Signal(int)
     activity = Signal(int, float)             # packages left to upload, overall progress 0..1
@@ -908,6 +940,7 @@ class LibraryPage(QWidget):
         self.sig.downloaded.connect(self._on_downloaded)
         self.server_base = ""                 # base path of the last listing
         self._just_uploaded: set[str] = set()  # remote folders uploaded since the last listing
+        self._finished: set[str] = set()        # packages just uploaded (going to the Trash Cache)
         self._etas: dict[str, Eta] = {}       # package name -> time left of its running upload
 
         outer = QVBoxLayout(self)
@@ -970,13 +1003,7 @@ class LibraryPage(QWidget):
         ll.addWidget(self.local_stack, 1)
         lb = QHBoxLayout()
         lb.setSpacing(6)
-        self.compress_box = QCheckBox("Encrypt Filename")
-        self.compress_box.setToolTip("Encrypt Filename: upload under vowel-less, lowercase file names, e.g. nght_f_th_lvng_dd_1968_1080p.mp4\n"
-                                     "(folder, videos, subtitles and JSON alike), unless they already are. Files on this PC\n"
-                                     "keep their names. Only file names change: the title in the metadata stays complete.\n"
-                                     "(Settings → General has the same toggle for the encoded files.)")
-        self.compress_box.setChecked(bool(self._settings().get("shrink_filename_upload", True)))
-        PackageRow.compress_upload = self.compress_box.isChecked()
+        PackageRow.compress_upload = bool(self._settings().get("shrink_filename_upload", True))
         PackageRow.on_trash = lambda p: self.delete_packages([p])
         PackageRow.on_cancel = lambda p: self.cancel_current_upload()
         ServerRow.on_trash = self._trash_server
@@ -985,8 +1012,11 @@ class LibraryPage(QWidget):
         ServerRow.on_make_json = self.make_server_json
         ServerRow.on_cancel_download = lambda e: (self._downloads.get(e.remote) or {}).get("cancel", threading.Event()).set()
         PackageRow.on_rename = self.rename_package
-        self.compress_box.toggled.connect(self._compress_toggled)
-        lb.addWidget(self.compress_box)
+        # Finished movies (encoded and uploaded) leave the list for the Trash Cache: their files stay on
+        # this PC until it's cleared (the server is never touched).
+        self.trash_btn = TrashCacheButton()
+        self.trash_btn.clicked.connect(self.clear_trash_cache)
+        lb.addWidget(self.trash_btn)
         lb.addStretch(1)
         # encode speed: a list that opens upwards (it sits at the bottom of the window)
         from . import encoding as enc
@@ -1206,10 +1236,12 @@ class LibraryPage(QWidget):
         (movies still to encode, see MainWindow) share this list and are left alone. New packages come
         in at the top, or at the row given in ``at`` ({package folder: row}: a movie just encoded takes
         its queue card's place)."""
-        self.packages = lib.scan(self._settings().get("output_dir", ""))
+        # The output folder's packages, and the Trash folder's (finished: uploaded and verified). The Trash
+        # ones come first, so a newer package of the same name in the output folder wins name lookups.
+        self.packages = lib.scan(self.trash_dir()) + lib.scan(self._settings().get("output_dir", ""))
         lst = self.local_list
         state = self._server_state()
-        by_name = {p.name: p for p in self.packages}
+        by_name = {p.name: p for p in self.packages if not self.is_trashed(p)}
         for r in range(lst.count() - 1, -1, -1):          # cards of packages that are gone
             key = lst.item(r).data(Qt.ItemDataRole.UserRole)
             if isinstance(key, str) and key != theme.LINE_KEY and key not in by_name:
@@ -1217,6 +1249,8 @@ class LibraryPage(QWidget):
                 lst.takeItem(r)
         at = {str(Path(k).resolve()).lower(): v for k, v in (at or {}).items()}
         for p in self.packages:
+            if self.is_trashed(p):
+                continue
             entry = self._rows.get(p.name)
             if entry is not None:
                 entry[1].pkg = p
@@ -1244,8 +1278,10 @@ class LibraryPage(QWidget):
     def update_counts(self):
         """The badge over the list, the empty state, and the queue line hidden while there's nothing."""
         jobs = self._queue_jobs()
-        n = len(self.packages)
-        total = sum(p.size_bytes() for p in self.packages)
+        shown = [p for p in self.packages if not self.is_trashed(p)]
+        n = len(shown)
+        total = sum(p.size_bytes() for p in shown)
+        self.trash_btn.set_count(len(self.trash_packages()))
         parts = ([f"{len(jobs)} to encode"] if jobs else []) + \
                 ([f"{n} encoded · {_size(total)}"] if n else [])
         self.local_count.setText(" · ".join(parts))
@@ -1261,6 +1297,199 @@ class LibraryPage(QWidget):
                 self._set_line_state("idle")
             elif any_cards and self.local_list.isRowHidden(row):
                 self.local_list.setRowHidden(row, False)
+
+    # ------------------------------------------------------------------ trash cache
+    # Encoded movies stay in the output folder until they're uploaded and the server listing has verified
+    # them; then they're moved into its Trash folder (the Trash Cache), out of the list. Clearing the
+    # Trash Cache deletes them from this PC; the server is never touched.
+    def trash_dir(self) -> Path:
+        return Path(self._settings().get("output_dir") or ".") / "Trash"
+
+    def is_trashed(self, p: lib.Package) -> bool:
+        try:
+            return Path(p.folder).parent.resolve() == self.trash_dir().resolve()
+        except OSError:
+            return False
+
+    def trash_packages(self) -> list:
+        return [p for p in self.packages if self.is_trashed(p)]
+
+    def open_trash_folder(self):
+        d = self.trash_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        _open_folder(d)
+
+    def _verify_finished(self):
+        """After a server listing: movies just uploaded whose server copy is there and complete are
+        verified, and go to the Trash Cache. (One with a problem stays, its card says what.)"""
+        if not self._finished or self.server is None:
+            return
+        live = {e.remote: e for e in self.server}
+        by_name = {p.name: p for p in self.packages if not self.is_trashed(p)}
+        for name in list(self._finished):
+            p = by_name.get(name)
+            remote = ((p.upload or {}).get("remote_folder") if p else "") or ""
+            if p is None:
+                self._finished.discard(name)
+            elif remote in live:
+                self._finished.discard(name)
+                if not server_issue(live[remote]):
+                    self.finish_to_trash(name)
+
+    def finish_to_trash(self, name: str):
+        """A movie finished the queue (encoded and uploaded): its card pulses green for a second, then
+        slides down and fades out into the Trash Cache, whose button pulses."""
+        entry = self._rows.get(name)
+        if entry is None:
+            self._into_trash(name)
+            return
+        theme.pulse(entry[1], theme.PILLS["copy"][1], times=2, ms=500)
+        QTimer.singleShot(1000, lambda: self._slide_out(name))
+
+    SLIDE_MS = 480
+    SLIDE_PX = 46
+
+    def _slide_out(self, name: str):
+        from PySide6.QtCore import QEasingCurve, QVariantAnimation
+        from PySide6.QtWidgets import QGraphicsOpacityEffect
+        entry = self._rows.get(name)
+        if entry is None:
+            self._into_trash(name)
+            return
+        row = entry[1]
+        try:
+            eff = QGraphicsOpacityEffect(row)
+            row.setGraphicsEffect(eff)
+            start = row.pos()
+        except RuntimeError:
+            self._into_trash(name)
+            return
+        anim = QVariantAnimation(self)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setDuration(self.SLIDE_MS)
+        anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+
+        def step(v, row=row, eff=eff, start=start):
+            try:
+                row.move(start.x(), start.y() + int(self.SLIDE_PX * float(v)))
+                eff.setOpacity(1.0 - float(v))
+            except RuntimeError:
+                anim.stop()
+
+        anim.valueChanged.connect(step)
+        anim.finished.connect(lambda: self._collapse(name))
+        self._slides = getattr(self, "_slides", [])
+        self._slides.append(anim)
+        anim.finished.connect(lambda a=anim: a in self._slides and self._slides.remove(a))
+        anim.start()
+
+    def _collapse(self, name: str):
+        """After the slide: the card's row closes up smoothly (the cards below glide up), then it goes."""
+        from PySide6.QtCore import QEasingCurve, QVariantAnimation
+        entry = self._rows.get(name)
+        if entry is None:
+            self._into_trash(name)
+            return
+        item = entry[0]
+        try:
+            entry[1].hide()
+            h0 = item.sizeHint().height()
+        except RuntimeError:
+            self._into_trash(name)
+            return
+        anim = QVariantAnimation(self)
+        anim.setStartValue(float(h0))
+        anim.setEndValue(0.0)
+        anim.setDuration(220)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        def step(v, item=item):
+            try:
+                item.setSizeHint(QSize(100, int(float(v))))
+            except RuntimeError:
+                anim.stop()
+
+        anim.valueChanged.connect(step)
+        anim.finished.connect(lambda: self._into_trash(name))
+        self._slides.append(anim)
+        anim.finished.connect(lambda a=anim: a in self._slides and self._slides.remove(a))
+        anim.start()
+
+    def _into_trash(self, name: str):
+        """Move the package's folder into the Trash folder (out of the list), and pulse the button."""
+        import shutil
+        p = next((x for x in self.packages if x.name == name and not self.is_trashed(x)), None)
+        if p is None:
+            return
+        entry = self._rows.pop(name, None)
+        if entry is not None:
+            r = self.local_list.row(entry[0])
+            if r >= 0:
+                self.local_list.takeItem(r)
+        d = self.trash_dir()
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            dest, n = d / p.name, 2
+            while dest.exists():                 # an older copy of the same movie is in there already
+                dest, n = d / f"{p.name} ({n})", n + 1
+            shutil.move(str(p.folder), str(dest))
+            self.log(f"Finished: {p.display} moved to the Trash Cache ({dest})")
+        except OSError as e:
+            self.log(f"Couldn't move {p.folder} to the Trash folder: {e}")
+        self.reload_local()
+        self._render_server()
+        theme.pulse(self.trash_btn, theme.NEUTRAL_PULSE, times=2, ms=500)
+
+    def _trash_box(self, parent, title: str, html: str, buttons: list) -> str:
+        """A warning about the Trash Cache with an Open Trash folder button (which doesn't close it).
+        ``buttons``: (text, role) pairs; returns the text of the one clicked ("" if closed)."""
+        while True:
+            box = QMessageBox(QMessageBox.Icon.Warning, title, html, parent=parent)
+            made = [box.addButton(t, r) for t, r in buttons]
+            opener = box.addButton("Open Trash folder", QMessageBox.ButtonRole.ActionRole)
+            box.setDefaultButton(made[-1])
+            box.exec()
+            hit = box.clickedButton()
+            if hit is opener:
+                self.open_trash_folder()
+                continue
+            return hit.text() if hit in made else ""
+
+    def trash_summary(self) -> str:
+        from html import escape
+        pkgs = self.trash_packages()
+        size = sum(p.size_bytes() for p in pkgs)
+        n = len(pkgs)
+        names = "<br>".join(f"• {escape(p.display)}" for p in pkgs[:12]) + ("<br>…" if n > 12 else "")
+        return (f"<b>The Trash Cache holds {n} finished movie{'s' if n != 1 else ''}</b> ({_size(size)} on "
+                f"this PC, in {escape(str(self.trash_dir()))}).<br><br>{names}")
+
+    def clear_trash_cache(self):
+        """The Trash Cache button: delete the finished movies' files from this PC (you confirm first).
+        Their copies on the server are never touched."""
+        if not self.trash_packages():
+            return
+        hit = self._trash_box(self, "Clear the Trash Cache", self.trash_summary() +
+                              "<br><br>Clear it? Only the files on this PC are deleted. <b>Nothing is deleted "
+                              "from the server</b>: these movies stay online, and can be downloaded again from "
+                              "their server cards.",
+                              [("Delete from this PC", QMessageBox.ButtonRole.DestructiveRole),
+                               ("Cancel", QMessageBox.ButtonRole.RejectRole)])
+        if hit == "Delete from this PC":
+            self.delete_trash()
+
+    def delete_trash(self):
+        """Delete the Trash Cache's movies from this PC (no questions: the caller asked). The server
+        copies are never touched."""
+        for p in self.trash_packages():
+            try:
+                lib.delete_package(p)
+                self.log(f"Deleted {p.folder} (Trash Cache; the server copy stays)")
+            except OSError as e:
+                self.log(f"Couldn't delete {p.folder}: {e}")
+        self.reload_local()
+        self._render_server()
 
     def _drop_here(self) -> QFrame:
         """The empty list: drop movies anywhere (or browse for them)."""
@@ -1624,16 +1853,8 @@ class LibraryPage(QWidget):
             out[p.name] = (comp, copy, target in server)     # replacing a folder: clear its CDN cache after
         return out
 
-    def _compress_toggled(self, on: bool):
-        from .config import save_settings
-        s = self._settings()
-        s["shrink_filename_upload"] = bool(on)
-        save_settings(s)
-        PackageRow.compress_upload = bool(on)
-        self._refresh_rows()                    # "uploads as …" follows the box
-
     def _compress(self, p: lib.Package) -> bool:
-        """Upload this package under compressed names? (The Library tab's Shrink Filename box.)"""
+        """Upload this package under compressed names? (Settings → General → Encrypt Filename.)"""
         return bool(self._settings().get("shrink_filename_upload", True))
 
     def pulse_unseen(self):
@@ -1767,13 +1988,14 @@ class LibraryPage(QWidget):
         self.log(f"✔ {name} is uploaded and linked: {rec.get('manifest_url')}")
         if rec.get("remote_folder"):
             self._just_uploaded.add(rec["remote_folder"])
+        self._finished.add(name)                 # off to the Trash Cache once the server listing verifies it
         if not self.isVisible():                    # finished while you were on another tab
             self._unseen.add(name)
         self._run_step()
         self._upload_queue = [p for p in self._upload_queue if p.name != name]
         self._set_progress(name, None)
         self.reload_local()
-        self.refresh_server()             # check the server after every finished package
+        self.refresh_server()             # check the server after every finished package (and verify it)
 
     def _on_failed(self, name: str, err: str):
         self.log(f"✘ {name}: {err}")
@@ -1855,6 +2077,7 @@ class LibraryPage(QWidget):
             self.checked_lbl.setText(f"Checked {self.server_checked_at:%H:%M:%S}")
             self._render_server()
             self._refresh_rows()
+            self._verify_finished()
         self._update_buttons()
         if self._relist:
             self._relist = False

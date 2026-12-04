@@ -699,16 +699,21 @@ class SettingsPage(QWidget):
         self.auto_start = QCheckBox("Start the queue as soon as dropped files are analyzed (skip reviewing the preview)")
         self.auto_start.setChecked(self.s.get("auto_start", True))
         f.addRow("", self.auto_start)
-        self.encrypt_encode = QCheckBox("Encrypt Filename: save encoded movies under vowel-less file names")
+        self.encrypt_encode = QCheckBox("Encrypt Filename: vowel-less file names for encoded movies and uploads")
         self.encrypt_encode.setToolTip("e.g. nght_f_th_lvng_dd_1968_1080p.mp4: lowercase, underscores for spaces\n"
                                        "(folder, videos, subtitles and JSON alike).\n"
                                        "Only the file names change: the title in the metadata and manifest stays "
-                                       "complete. (The Library has its own toggle for uploads, under the list.)")
+                                       "complete. Applies to the files saved on this PC and to the names they're "
+                                       "uploaded under.")
         self.encrypt_encode.setChecked(bool(self.s.get("shrink_filename_encode", True)))
         f.addRow("", self.encrypt_encode)
         self.delete_local = QCheckBox("Delete local encoded video/subtitle files after a successful upload")
         self.delete_local.setChecked(self.s.get("delete_local_after_upload", False))
         f.addRow("", self.delete_local)
+        self.clear_trash = QCheckBox("Clear the Trash Cache when closing the app (deletes finished movies' files "
+                                     "from this PC, never from the server)")
+        self.clear_trash.setChecked(bool(self.s.get("clear_trash_on_close", False)))
+        f.addRow("", self.clear_trash)
         self.speed_mb = QCheckBox("Show upload speed in megabytes per second (MB/s) instead of megabits (Mbps)")
         self.speed_mb.setChecked(self.s.get("speed_in_megabytes", False))
         f.addRow("", self.speed_mb)
@@ -1354,7 +1359,9 @@ class SettingsPage(QWidget):
             "output_dir": self.output_dir.text().strip(),
             "auto_start": self.auto_start.isChecked(),
             "shrink_filename_encode": self.encrypt_encode.isChecked(),
+            "shrink_filename_upload": self.encrypt_encode.isChecked(),
             "delete_local_after_upload": self.delete_local.isChecked(),
+            "clear_trash_on_close": self.clear_trash.isChecked(),
             "speed_in_megabytes": self.speed_mb.isChecked(),
             "notify_updates": self.notify_updates.isChecked(),
             "update_on_launch": self.update_on_launch.isChecked(),
