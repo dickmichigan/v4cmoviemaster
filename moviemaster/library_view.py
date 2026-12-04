@@ -885,6 +885,8 @@ class TrashCacheButton(QPushButton):
             w.setStyleSheet("background: transparent;")
             lay.addWidget(w)
         self.setMinimumHeight(32)
+        self.count_lbl.setText("- 88 Items")       # room for a two-digit count: the width never changes
+        self.setFixedWidth(self.layout().sizeHint().width() + 8)
         self.set_count(0)
 
     def set_count(self, n: int):
@@ -894,7 +896,6 @@ class TrashCacheButton(QPushButton):
         self.setToolTip("Finished movies (encoded and uploaded) leave the list and wait here, their files still "
                         "on this PC.\nClick to delete their files from this PC. Nothing is deleted from the server."
                         if n else "Empty. Finished movies (encoded and uploaded) leave the list and wait here.")
-        self.setMinimumWidth(self.layout().sizeHint().width())
 
 
 class LibraryPage(QWidget):
@@ -1034,6 +1035,7 @@ class LibraryPage(QWidget):
         for key, label in enc.ENCODE_SPEEDS:              # a turtle, a rabbit and a rocket
             self.speed_box.addItem(theme.SPEED_ICONS[key](theme.MUTED, 18), label, key)
         self.speed_box.setIconSize(QSize(18, 18))
+        self.speed_box.setItemDelegate(theme.ColumnsDelegate(self.speed_box))   # the (…) parts line up
         self.speed_box.setToolTip("Slow (default): x264's \"slower\" preset, two passes: the best quality.\n"
                                   "Fast: the \"medium\" preset, about twice as fast, a slightly softer picture for the\n"
                                   "same file size. Turbo: the \"fast\" preset, one pass per video stream: quickest, and the\n"
@@ -1072,6 +1074,11 @@ class LibraryPage(QWidget):
                                        "soon as it's encoded\n(encoded movies that aren't on the server yet are "
                                        "uploaded too). The queue line moves to the bottom.")
         self.upload_new_btn.clicked.connect(lambda: self.win.run_queue())
+        ub.setSpacing(lb.spacing())
+        # Stop and Pause share the Trash Cache button's width, so Pause ends flush under its right edge
+        half_l = (self.trash_btn.width() - ub.spacing()) // 2
+        self.stop_btn.setFixedWidth(half_l)
+        self.pause_btn.setFixedWidth(self.trash_btn.width() - ub.spacing() - half_l)
         ub.addWidget(self.stop_btn)
         ub.addWidget(self.pause_btn)
         ub.addWidget(self.upload_btn)

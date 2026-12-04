@@ -13,7 +13,7 @@ from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRec
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
                            QPolygonF, QRegion)
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QGraphicsEffect, QListWidget, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
-                               QSizePolicy, QWidget)
+                               QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget)
 
 # ---------------------------------------------------------------- palette
 from . import palette as _palette                        # the raw data, kept importable from here
@@ -1506,6 +1506,50 @@ class DropUpCombo(QComboBox):
         popup = self.view().window()
         top = self.mapToGlobal(QPoint(0, 0))
         popup.move(popup.x(), top.y() - popup.height() - 2)
+
+
+class ColumnsDelegate(QStyledItemDelegate):
+    """Combo list items as two columns: "Slow (Kino Quality)" -> "Slow" | "(Kino Quality)", the bracketed
+    parts lined up after the longest first word."""
+
+    GAP = 8
+
+    def _split(self, text: str) -> tuple[str, str]:
+        head, sep, tail = text.partition(" (")
+        return (head, "(" + tail) if sep else (text, "")
+
+    def _col(self, opt, index) -> int:
+        fm = opt.fontMetrics
+        model = index.model()
+        return max(fm.horizontalAdvance(self._split(str(model.index(r, 0).data() or ""))[0])
+                   for r in range(model.rowCount()))
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        head, tail = self._split(opt.text)
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        text_rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, opt.widget)
+        painter.save()
+        painter.setPen(opt.palette.color(QPalette.ColorRole.HighlightedText if opt.state & QStyle.StateFlag.State_Selected
+                                         else QPalette.ColorRole.Text))
+        flags = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+        painter.drawText(text_rect, flags, head)
+        if tail:
+            painter.drawText(text_rect.adjusted(self._col(opt, index) + self.GAP, 0, 0, 0), flags, tail)
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        s = super().sizeHint(option, index)
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        fm = opt.fontMetrics
+        tail_w = max(fm.horizontalAdvance(self._split(str(index.model().index(r, 0).data() or ""))[1])
+                     for r in range(index.model().rowCount()))
+        extra = self._col(opt, index) + self.GAP + tail_w - fm.horizontalAdvance(opt.text)
+        return QSize(s.width() + max(0, extra) + 6, s.height())
 
 
 def install_card_list(lst, spacing: int = 10):

@@ -323,7 +323,7 @@ def plan_version(src: Source, v: dict, has_zscale: bool = True) -> Plan:
                 audio_filters=audio_filters(v) if src.a_index is not None else [])
 
 
-ENCODE_SPEEDS = (("slow", "Slow (Kino Quality)"), ("fast", "Fast (Medium Quality)"),
+ENCODE_SPEEDS = (("slow", "Slow (Kino Quality)"), ("fast", "Fast (Normal Quality)"),
                  ("turbo", "Turbo (Crap Quality)"))
 
 _NVENC: dict[str, bool] = {}
