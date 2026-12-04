@@ -183,10 +183,12 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         gpu = want_gpu and vv.get("encoder", "libx264") == "libx264" and enc.nvenc_available(ffmpeg)
         if gpu:                                  # Fast/Turbo, GPU Acceleration on, an NVIDIA GPU: NVENC
             vv = {**vv, "encoder": "h264_nvenc"}
-        cmds = enc.build_commands(ffmpeg, str(src), str(dst), srcinfo, vv, plan, str(passlog), slow=slow)
+        cmds = enc.build_commands(ffmpeg, str(src), str(dst), srcinfo, vv, plan, str(passlog), slow=slow,
+                                  turbo=speed == "turbo")
         if speed != "slow":
             how = ("Fast encoding (medium quality)" if speed == "fast" else "Turbo encoding") + ": "
-            how += "NVENC (NVIDIA GPU)" if vv.get("encoder") == "h264_nvenc" else "quicker encoder preset"
+            how += ("NVENC (NVIDIA GPU)" if vv.get("encoder") == "h264_nvenc"
+                    else f'x264 "{enc.X264_PRESET_TURBO if speed == "turbo" else enc.X264_PRESET_FAST}"')
             how += ", two passes" if speed == "fast" else ", single pass"
             if vv.get("encoder") != "h264_nvenc":
                 how += " (GPU Acceleration is off)" if not want_gpu else " (no NVENC GPU found)"

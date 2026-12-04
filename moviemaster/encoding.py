@@ -31,6 +31,7 @@ FALLBACK_AUDIO_KBPS = {"aac": 96, "ac3": 448, "eac3": 640, "dts": 1509, "truehd"
 # bitrates, for roughly twice the encode time. NVENC gets the matching p6 / p4.
 X264_PRESET = "slower"
 X264_PRESET_FAST = "medium"
+X264_PRESET_TURBO = "fast"      # Turbo on the CPU: "fast", one pass
 NVENC_PRESET, NVENC_PRESET_FAST = "p6", "p4"
 
 def kbps_to_gib(kbps: float, seconds: float) -> float:
@@ -354,7 +355,7 @@ def encode_speed(settings: dict) -> str:
 
 
 def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, plan: Plan,
-                   passlog: str, slow: bool = True) -> list[tuple[list[str], float, str]]:
+                   passlog: str, slow: bool = True, turbo: bool = False) -> list[tuple[list[str], float, str]]:
     """Return [(argv, progress_weight, label)]."""
     maps = ["-map", f"0:{src.v_index}"]
     if src.a_index is not None:
@@ -373,7 +374,7 @@ def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, p
         if v.get("two_pass", True):
             vargs += ["-multipass", "fullres"]
     else:
-        vargs += ["-c:v", "libx264", "-preset", X264_PRESET if slow else X264_PRESET_FAST,
+        vargs += ["-c:v", "libx264", "-preset", X264_PRESET if slow else X264_PRESET_TURBO if turbo else X264_PRESET_FAST,
                   "-b:v", f"{br}k", "-profile:v", "high"]
     extra = (v.get("extra_video_args") or "").strip()
     if extra:
