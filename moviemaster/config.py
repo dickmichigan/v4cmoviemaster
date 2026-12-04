@@ -121,6 +121,7 @@ DEFAULT_SETTINGS = {
     "output_dir": str(Path.home() / "Videos" / "V4CMovieMaster"),
     "delete_local_after_upload": False,
     "clear_trash_on_close": False,     # delete the Trash Cache's files (this PC only) when the app closes
+    "trash_auto_clear": 3,             # clear the Trash Cache when a finished movie makes it more than this (0 = never)
     "gpu_acceleration": True,          # Fast and Turbo encode with NVENC when the PC has an NVIDIA GPU
     "speed_in_megabytes": False,       # upload speed on the Library cards: Mbps (False) or MB/s
     "duplicate_encode": "ask",         # an encoded movie already exists: ask / cancel / overwrite / copy

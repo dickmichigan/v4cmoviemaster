@@ -914,18 +914,46 @@ class TrashCacheButton(QPushButton):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             w.setStyleSheet("background: transparent;")
             lay.addWidget(w)
+        lay.addStretch(1)
+        self.count_lbl.setTextFormat(Qt.TextFormat.RichText)
         self.setMinimumHeight(32)
-        self.count_lbl.setText("- 88 Items")       # room for a two-digit count: the width never changes
+        self.count_lbl.setText("- 88 Items !")     # room for a two-digit count: the width never changes
         self.setFixedWidth(self.layout().sizeHint().width() + 8)
+        self._cleared = QTimer(self)
+        self._cleared.setSingleShot(True)
+        self._cleared.timeout.connect(self._end_cleared)
         self.set_count(0)
 
-    def set_count(self, n: int):
-        self.n = n
-        self.count_lbl.setText(f"- {n} Item{'s' if n != 1 else ''}")
-        self.setEnabled(n > 0)
-        self.setToolTip("Finished movies (encoded and uploaded) leave the list and wait here, their files still "
-                        "on this PC.\nClick to delete their files from this PC. Nothing is deleted from the server."
-                        if n else "Empty. Finished movies (encoded and uploaded) leave the list and wait here.")
+    def set_count(self, n: int, auto_at: int = 0):
+        """``auto_at``: the auto-clear threshold (0 = off); one more movie than that clears it."""
+        self.n, self.auto_at = n, auto_at
+        near = bool(auto_at) and n >= auto_at
+        self.count_lbl.setText(f"- {n} Item{'s' if n != 1 else ''}" +
+                               (f" <b style='color:{theme.PILLS['warn'][0]}'>!</b>" if near else ""))
+        if not self._cleared.isActive():
+            self.setEnabled(n > 0)
+        tip = ("Finished movies (encoded and uploaded) leave the list and wait here, their files still "
+               "on this PC.\nClick to delete their files from this PC. Nothing is deleted from the server."
+               if n else "Empty. Finished movies (encoded and uploaded) leave the list and wait here.")
+        if near:
+            tip = ("⚠ About to be auto-cleared: the next finished movie deletes the Trash Cache's files from this "
+                   f"PC (more than {auto_at} in it; Settings → General).\n\n" + tip)
+        elif auto_at and n:
+            tip += f"\nIt's cleared automatically when it holds more than {auto_at} (Settings → General)."
+        self.setToolTip(tip)
+
+    def show_cleared(self, ms: int = 2600):
+        """Auto-cleared: "Trash Cleared!" in the box for a moment, with a gentle neutral pulse."""
+        self.text_lbl.setText("Trash Cleared!")
+        self.count_lbl.hide()
+        self.setEnabled(True)                # (drawn normally while the message shows)
+        theme.pulse(self, theme.NEUTRAL_PULSE, times=2, ms=600)
+        self._cleared.start(ms)
+
+    def _end_cleared(self):
+        self.text_lbl.setText("Trash Cache")
+        self.count_lbl.show()
+        self.set_count(self.n, self.auto_at)
 
 
 class LibraryPage(QWidget):
@@ -1347,7 +1375,7 @@ class LibraryPage(QWidget):
         shown = [p for p in self.packages if not self.is_trashed(p)]
         n = len(shown)
         total = sum(p.size_bytes() for p in shown)
-        self.trash_btn.set_count(len(self.trash_packages()))
+        self.trash_btn.set_count(len(self.trash_packages()), self._auto_clear_at())
         parts = ([f"{len(jobs)} to encode"] if jobs else []) + \
                 ([f"{n} encoded · {_size(total)}"] if n else [])
         self.local_count.setText(" · ".join(parts))
@@ -1505,7 +1533,19 @@ class LibraryPage(QWidget):
             self.log(f"Couldn't move {p.folder} to the Trash folder: {e}")
         self.reload_local()
         self._render_server()
-        theme.pulse(self.trash_btn, theme.NEUTRAL_PULSE, times=2, ms=500)
+        at = self._auto_clear_at()
+        if at and len(self.trash_packages()) > at:    # over the threshold: clear it (this PC only)
+            self.log(f"The Trash Cache held more than {at} movies: clearing it automatically")
+            self.delete_trash()
+            self.trash_btn.show_cleared()
+        else:
+            theme.pulse(self.trash_btn, theme.NEUTRAL_PULSE, times=2, ms=500)
+
+    def _auto_clear_at(self) -> int:
+        try:
+            return max(0, int(self._settings().get("trash_auto_clear", 3)))
+        except (TypeError, ValueError):
+            return 3
 
     def _trash_box(self, parent, title: str, html: str, buttons: list) -> str:
         """A warning about the Trash Cache with an Open Trash folder button (which doesn't close it).
