@@ -436,10 +436,24 @@ class ServerRow(_Row):
                       ("neutral", _size(e.size_bytes))]
         if not pills:
             pills.append(("neutral", "Empty"))
+        self._folder_pills = pills
         self.set_pills(pills)
         self.down.hide()
         self.trash.setToolTip("Remove this empty folder from the server" if e.is_empty else
                               "Remove from server… (only files this app uploaded are ever deleted)")
+
+    def set_movie_count(self, n: int):
+        """A folder card: a green pill with how many of its subfolders hold a movie (none: no pill)."""
+        if not self.is_folder:
+            return
+        pills = list(getattr(self, "_folder_pills", []))
+        if n:
+            pills.insert(0, ("copy", f"{n} movie{'s' if n != 1 else ''}"))
+        self.set_pills(pills)
+        lim = lib.FOLDER_SCAN_LIMIT
+        self.setToolTip(f"/{self.entry.remote}\n" + (f"{n} movie folder{'s' if n != 1 else ''} inside"
+                        + (f" (of the first {lim} subfolders)" if self.entry.subdirs > lim else "") + "\n"
+                        if n else "") + "Double-click to open this folder")
 
     def paintEvent(self, ev):
         super().paintEvent(ev)
@@ -843,6 +857,7 @@ class _Signals(QObject):
     failed = Signal(str, str)
     uploads_finished = Signal()
     server_listed = Signal(object, object)   # entries | None, error | None
+    folder_counted = Signal(str, int)        # remote folder, movie folders inside it
     removed = Signal(object, object)         # removed remote paths, errors
     renamed = Signal(str, str, str)          # remote folder, new manifest URL ("" on failure), error
     made_json = Signal(str, str, str)        # remote folder, new manifest URL ("" on failure), error
@@ -924,6 +939,9 @@ class LibraryPage(QWidget):
         self.sig.failed.connect(self._on_failed)
         self.sig.uploads_finished.connect(self._on_uploads_finished)
         self.sig.server_listed.connect(self._on_server_listed)
+        self.sig.folder_counted.connect(self._on_folder_counted)
+        self._folder_movies: dict[str, tuple[int, float]] = {}   # remote -> (movies inside, when counted)
+        self._counting: set[str] = set()
         self.sig.removed.connect(self._on_removed)
         self.sig.renamed.connect(self._on_server_renamed)
         self.sig.made_json.connect(self._on_made_json)
@@ -1085,7 +1103,7 @@ class LibraryPage(QWidget):
         self.checked_lbl = _label("Not checked yet", "Faint")
         rh.addWidget(self.checked_lbl)
         self.refresh_btn = QPushButton("Refresh")
-        self.refresh_btn.clicked.connect(self.refresh_server)
+        self.refresh_btn.clicked.connect(self._refresh_clicked)
         rh.addWidget(self.refresh_btn)
         rl.addLayout(rh)
         fb = QFrame()
@@ -2027,6 +2045,44 @@ class LibraryPage(QWidget):
         self._auto_at = time.monotonic()
         self.refresh_server()
 
+    def _refresh_clicked(self):
+        self._folder_movies.clear()      # Refresh counts the movies in folders again too
+        self.refresh_server()
+
+    FOLDER_COUNT_TTL = 600               # seconds a folder card's movie count is reused between listings
+
+    def _count_folders(self):
+        """Folder cards: count the movies in their subfolders in the background (one listing per
+        subfolder, reused for 10 minutes; Refresh counts again)."""
+        import time
+        settings = dict(self._settings())
+        for e in self.server or []:
+            if not (e.is_folder and e.subdir_names) or e.remote in self._counting:
+                continue
+            hit = self._folder_movies.get(e.remote)
+            if hit and time.monotonic() - hit[1] < self.FOLDER_COUNT_TTL:
+                continue
+            self._counting.add(e.remote)
+
+            def work(remote=e.remote, names=list(e.subdir_names)):
+                try:
+                    n = lib.count_movies(settings, remote, names)
+                except Exception:
+                    n = -1
+                self.sig.folder_counted.emit(remote, n)
+            threading.Thread(target=work, daemon=True, name="folder-count").start()
+
+    def _on_folder_counted(self, remote: str, n: int):
+        import time
+        self._counting.discard(remote)
+        if n < 0:
+            return
+        self._folder_movies[remote] = (n, time.monotonic())
+        for i in range(self.server_list.count()):
+            row = self.server_list.itemWidget(self.server_list.item(i))
+            if isinstance(row, ServerRow) and row.is_folder and row.entry.remote == remote:
+                row.set_movie_count(n)
+
     def refresh_server(self):
         if self._listing:
             self._relist = True          # an upload finished mid-listing: list again afterwards
@@ -2071,6 +2127,7 @@ class LibraryPage(QWidget):
             self._render_server()
             self._refresh_rows()
             self._verify_finished()
+            self._count_folders()
         self._update_buttons()
         if self._relist:
             self._relist = False
@@ -2096,6 +2153,8 @@ class LibraryPage(QWidget):
             item.setSizeHint(QSize(100, _Row.HEIGHT))
             self.server_list.addItem(item)
             row = ServerRow(e, e.folder in local, e.folder in with_os)
+            if row.is_folder and e.remote in self._folder_movies:      # counted earlier
+                row.set_movie_count(self._folder_movies[e.remote][0])
             row.copy_mark.setVisible(lib.server_is_copy(e, uploaded.get(e.folder)))
             self.server_list.setItemWidget(item, row)
             if sel and sel.folder == e.folder:

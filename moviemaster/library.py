@@ -531,6 +531,7 @@ class ServerEntry:
     local_title: str = ""            # from the local package that uploaded this folder (full metadata)
     local_year: object = None
     subdirs: int = 0                 # folders inside it (the app never makes any)
+    subdir_names: list[str] = field(default_factory=list)
 
     @property
     def is_folder(self) -> bool:
@@ -1030,6 +1031,28 @@ def _looks_like_app_manifest(name: str, manifest) -> bool:
     return has_title and has_media
 
 
+FOLDER_SCAN_LIMIT = 200           # subfolders looked into per folder card (one listing each)
+
+
+def count_movies(settings: dict, remote: str, names: list[str], cancel: threading.Event | None = None) -> int:
+    """How many of ``remote``'s subfolders hold a movie (an .mp4 and a .json): one listing per subfolder,
+    six at a time, at most FOLDER_SCAN_LIMIT of them. Folders that can't be listed don't count."""
+    from concurrent.futures import ThreadPoolExecutor
+    bunny = BunnyStorage(settings)
+
+    def is_movie(name: str) -> bool:
+        if cancel is not None and cancel.is_set():
+            return False
+        try:
+            files = [str(o.get("ObjectName", "")).lower() for o in bunny.list_dir(f"{remote}/{name}")
+                     if not o.get("IsDirectory")]
+        except Exception:
+            return False
+        return any(f.endswith(".mp4") for f in files) and any(f.endswith(".json") for f in files)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        return sum(pool.map(is_movie, names[:FOLDER_SCAN_LIMIT]))
+
+
 def list_server(settings: dict, local: list[Package] | None = None) -> list[ServerEntry]:
     """Every movie folder under the base path, with its files and (if present) its manifest."""
     bunny = BunnyStorage(settings)
@@ -1047,7 +1070,8 @@ def list_server(settings: dict, local: list[Package] | None = None) -> list[Serv
         try:
             listing = bunny.list_dir(remote)
             e.files = [o for o in listing if not o.get("IsDirectory")]
-            e.subdirs = sum(1 for o in listing if o.get("IsDirectory"))
+            e.subdir_names = [str(o.get("ObjectName", "")) for o in listing if o.get("IsDirectory")]
+            e.subdirs = len(e.subdir_names)
             names = {f.get("ObjectName") for f in e.files}
             pkg = local_by_name.get(name)
             if pkg is not None:
