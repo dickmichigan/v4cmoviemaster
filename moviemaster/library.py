@@ -1034,23 +1034,110 @@ def _looks_like_app_manifest(name: str, manifest) -> bool:
 FOLDER_SCAN_LIMIT = 200           # subfolders looked into per folder card (one listing each)
 
 
-def count_movies(settings: dict, remote: str, names: list[str], cancel: threading.Event | None = None) -> int:
-    """How many of ``remote``'s subfolders hold a movie (an .mp4 and a .json): one listing per subfolder,
-    six at a time, at most FOLDER_SCAN_LIMIT of them. Folders that can't be listed don't count."""
+def _is_movie_files(files: list[dict]) -> bool:
+    names = [str(f.get("ObjectName", "")).lower() for f in files]
+    return any(n.endswith(".mp4") for n in names) and any(n.endswith(".json") for n in names)
+
+
+def count_movies(settings: dict, remote: str, names: list[str],
+                 cancel: threading.Event | None = None) -> tuple[dict[str, int], bool]:
+    """The movie folders (an .mp4 and a .json) among ``remote``'s subfolders, {remote path: bytes}: one
+    listing per subfolder, six at a time, at most FOLDER_SCAN_LIMIT of them. Also whether every
+    subfolder was looked at (none skipped or failed)."""
     from concurrent.futures import ThreadPoolExecutor
     bunny = BunnyStorage(settings)
 
-    def is_movie(name: str) -> bool:
+    def look(name: str):
         if cancel is not None and cancel.is_set():
-            return False
+            return name, None
         try:
-            files = [str(o.get("ObjectName", "")).lower() for o in bunny.list_dir(f"{remote}/{name}")
-                     if not o.get("IsDirectory")]
+            files = [o for o in bunny.list_dir(f"{remote}/{name}") if not o.get("IsDirectory")]
         except Exception:
-            return False
-        return any(f.endswith(".mp4") for f in files) and any(f.endswith(".json") for f in files)
+            return name, None
+        return name, (sum(int(f.get("Length") or 0) for f in files) if _is_movie_files(files) else -1)
     with ThreadPoolExecutor(max_workers=6) as pool:
-        return sum(pool.map(is_movie, names[:FOLDER_SCAN_LIMIT]))
+        got = list(pool.map(look, names[:FOLDER_SCAN_LIMIT]))
+    movies = {f"{remote}/{n}": size for n, size in got if size is not None and size >= 0}
+    complete = len(names) <= FOLDER_SCAN_LIMIT and all(size is not None for _, size in got)
+    return movies, complete
+
+
+class ServerCatalog:
+    """Every movie folder this PC has seen in a storage zone ({remote path: bytes}), remembered between
+    runs in server_catalog.json, so the server's movie count and size read the same whichever folder
+    is open. Listings update it: a folder's listing is the truth about what's directly inside it."""
+
+    def __init__(self, zone: str):
+        self.zone = zone or ""
+        self.movies: dict[str, int] = {}
+        try:
+            data = json.loads(self._path().read_text(encoding="utf-8"))
+            self.movies = {str(k): int(v) for k, v in (data.get(self.zone) or {}).items()}
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+
+    @staticmethod
+    def _path() -> Path:
+        from .config import app_data_dir
+        return app_data_dir() / "server_catalog.json"
+
+    def save(self):
+        if not self.zone:
+            return
+        try:
+            p = self._path()
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    data = {}
+            except (OSError, ValueError):
+                data = {}
+            data[self.zone] = self.movies
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            os.replace(tmp, p)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _parent(remote: str) -> str:
+        return remote.rsplit("/", 1)[0] if "/" in remote else ""
+
+    def _under(self, remote: str) -> list[str]:
+        pre = remote + "/" if remote else ""
+        return [k for k in self.movies if k.startswith(pre)]
+
+    def seen_listing(self, base: str, entries: list["ServerEntry"]):
+        """A listing of ``base``: its movie folders are as listed, and anything remembered inside a
+        folder that's no longer there is gone."""
+        here = {e.remote: e for e in entries}
+        for k in self._under(base):
+            child = (base + "/" if base else "") + k[len(base) + 1 if base else 0:].split("/", 1)[0]
+            e = here.get(child)
+            if e is None:
+                del self.movies[k]                           # the folder is gone
+            elif k == child and (e.error or not _is_movie_files(e.files)):
+                del self.movies[k]                           # no longer a movie
+            elif k != child and self._parent(k) == child and k.rsplit("/", 1)[-1] not in e.subdir_names:
+                del self.movies[k]                           # gone from a folder card's folder
+        for e in entries:
+            if not e.error and _is_movie_files(e.files):
+                self.movies[e.remote] = e.size_bytes
+        self.save()
+
+    def seen_folder(self, remote: str, movies: dict[str, int], complete: bool):
+        """A folder card's subfolders were looked into (count_movies)."""
+        if complete:
+            for k in [k for k in self.movies if self._parent(k) == remote and k not in movies]:
+                del self.movies[k]
+        self.movies.update(movies)
+        self.save()
+
+    def movies_in(self, remote: str) -> int:
+        return sum(1 for k in self.movies if self._parent(k) == remote)
+
+    def total(self) -> tuple[int, int]:
+        return len(self.movies), sum(self.movies.values())
 
 
 def list_server(settings: dict, local: list[Package] | None = None) -> list[ServerEntry]:

@@ -857,7 +857,7 @@ class _Signals(QObject):
     failed = Signal(str, str)
     uploads_finished = Signal()
     server_listed = Signal(object, object)   # entries | None, error | None
-    folder_counted = Signal(str, int)        # remote folder, movie folders inside it
+    folder_counted = Signal(str, object, bool)   # remote folder, {movie remote: bytes} | None, complete
     removed = Signal(object, object)         # removed remote paths, errors
     renamed = Signal(str, str, str)          # remote folder, new manifest URL ("" on failure), error
     made_json = Signal(str, str, str)        # remote folder, new manifest URL ("" on failure), error
@@ -940,8 +940,9 @@ class LibraryPage(QWidget):
         self.sig.uploads_finished.connect(self._on_uploads_finished)
         self.sig.server_listed.connect(self._on_server_listed)
         self.sig.folder_counted.connect(self._on_folder_counted)
-        self._folder_movies: dict[str, tuple[int, float]] = {}   # remote -> (movies inside, when counted)
+        self._folder_counted_at: dict[str, float] = {}   # remote -> when its subfolders were last looked into
         self._counting: set[str] = set()
+        self._catalog: lib.ServerCatalog | None = None
         self.sig.removed.connect(self._on_removed)
         self.sig.renamed.connect(self._on_server_renamed)
         self.sig.made_json.connect(self._on_made_json)
@@ -1108,11 +1109,10 @@ class LibraryPage(QWidget):
         rl.addLayout(rh)
         fb = QFrame()
         fb.setObjectName("SubCard")
-        # one compact row: SERVER FOLDER  zone : /path  ............  [login] [Browse…]
+        # one compact row: ↑  zone : /path  ............  [login] [Browse…]
         fl = QHBoxLayout(fb)
         fl.setContentsMargins(10, 5, 5, 5)
         fl.setSpacing(8)
-        fl.addWidget(_label("SERVER FOLDER", "Section"))
         self.up_btn = QPushButton()               # to the parent folder (double-click a folder card to open it)
         self.up_btn.setObjectName("IconBtn")
         self.up_btn.setIcon(theme.up_icon(theme.MUTED, 16))
@@ -1154,6 +1154,17 @@ class LibraryPage(QWidget):
         self.server_list.itemSelectionChanged.connect(self._update_buttons)
         self.server_list.itemDoubleClicked.connect(self._server_double_clicked)
         self.server_stack.addWidget(self.server_list)
+        scanning = QWidget()                        # page 2: listing, nothing to show yet
+        sl = QVBoxLayout(scanning)
+        sl.addStretch(1)
+        self.big_spin = Spinner(64)
+        sl.addWidget(self.big_spin, 0, Qt.AlignmentFlag.AlignHCenter)
+        sl.addSpacing(14)
+        lbl = _label("Scanning the server…", "Muted")
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sl.addWidget(lbl)
+        sl.addStretch(1)
+        self.server_stack.addWidget(scanning)
         rl.addWidget(self.server_stack, 1)
         # Delete removes the selected server movies (as their trash cans do); a card's copy icon
         # copies its JSON link and double-clicking it opens the manifest
@@ -1163,7 +1174,8 @@ class LibraryPage(QWidget):
                   activated=lambda: self.remove_from_server(),
                   context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
 
-        # ---------------------------------------------------------- activity log (under the server list)
+        # ---------------------------------------------------------- activity log (kept, not shown: the
+        # server list takes the whole panel; the window's app log and each movie's log still keep the lines)
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(5000)
@@ -1174,7 +1186,7 @@ class LibraryPage(QWidget):
         f = self.log_view.font()
         f.setFamily("Consolas")
         self.log_view.setFont(f)
-        rl.addWidget(self.log_view)
+        self.log_view.hide()
         split.addWidget(right)
         split.setSizes([640, 640])
 
@@ -1510,9 +1522,7 @@ class LibraryPage(QWidget):
         el = QVBoxLayout(empty)
         el.addStretch(1)
         for text, name in (("Drop movies anywhere", "H2"),
-                           ("mkv · mp4 · m2ts · avi · mov · vob · or whole folders", "Muted"),
-                           ("They're encoded, then uploaded to your server, one after another. "
-                            "Encoded movies in the output folder show here too.", "Faint")):
+                           ("mkv · mp4 · m2ts · avi · mov · vob · or whole folders", "Muted")):
             lb = _label(text, name, wrap=True)
             lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
             el.addWidget(lb)
@@ -2046,8 +2056,24 @@ class LibraryPage(QWidget):
         self.refresh_server()
 
     def _refresh_clicked(self):
-        self._folder_movies.clear()      # Refresh counts the movies in folders again too
+        self._folder_counted_at.clear()  # Refresh counts the movies in folders again too
         self.refresh_server()
+
+    def catalog(self) -> "lib.ServerCatalog":
+        """The movies remembered for the current storage zone (loaded again when the zone changes)."""
+        zone = self._settings().get("bunny_storage_zone") or ""
+        if self._catalog is None or self._catalog.zone != zone:
+            self._catalog = lib.ServerCatalog(zone)
+        return self._catalog
+
+    def _show_total(self):
+        """The server header: every movie known in this storage zone, whichever folder is open."""
+        n, size = self.catalog().total()
+        zone = self._settings().get("bunny_storage_zone") or ""
+        self.server_count.setText(f"{n} movie{'s' if n != 1 else ''} · {_size(size)}")
+        self.server_count.setToolTip(f"Every movie seen in storage zone '{zone}', in all its folders "
+                                     "(remembered between sessions; listings and Refresh keep it up to date)")
+        self.server_count.setVisible(bool(zone) and (bool(n) or self.server is not None))
 
     FOLDER_COUNT_TTL = 600               # seconds a folder card's movie count is reused between listings
 
@@ -2059,29 +2085,32 @@ class LibraryPage(QWidget):
         for e in self.server or []:
             if not (e.is_folder and e.subdir_names) or e.remote in self._counting:
                 continue
-            hit = self._folder_movies.get(e.remote)
-            if hit and time.monotonic() - hit[1] < self.FOLDER_COUNT_TTL:
+            at = self._folder_counted_at.get(e.remote)
+            if at is not None and time.monotonic() - at < self.FOLDER_COUNT_TTL:
                 continue
             self._counting.add(e.remote)
 
             def work(remote=e.remote, names=list(e.subdir_names)):
                 try:
-                    n = lib.count_movies(settings, remote, names)
+                    movies, complete = lib.count_movies(settings, remote, names)
                 except Exception:
-                    n = -1
-                self.sig.folder_counted.emit(remote, n)
+                    movies, complete = None, False
+                self.sig.folder_counted.emit(remote, movies, complete)
             threading.Thread(target=work, daemon=True, name="folder-count").start()
 
-    def _on_folder_counted(self, remote: str, n: int):
+    def _on_folder_counted(self, remote: str, movies, complete: bool):
         import time
         self._counting.discard(remote)
-        if n < 0:
+        if movies is None:
             return
-        self._folder_movies[remote] = (n, time.monotonic())
+        self._folder_counted_at[remote] = time.monotonic()
+        cat = self.catalog()
+        cat.seen_folder(remote, movies, complete)
+        self._show_total()
         for i in range(self.server_list.count()):
             row = self.server_list.itemWidget(self.server_list.item(i))
             if isinstance(row, ServerRow) and row.is_folder and row.entry.remote == remote:
-                row.set_movie_count(n)
+                row.set_movie_count(cat.movies_in(remote))
 
     def refresh_server(self):
         if self._listing:
@@ -2097,6 +2126,9 @@ class LibraryPage(QWidget):
         self._listing = True
         self._listing_base = s.get("bunny_base_path", "").strip("/")
         self.check_spin.start()
+        if self.server is None or not self.server_list.count():     # nothing to show yet: a big throbber
+            self.server_stack.setCurrentIndex(2)
+            self.big_spin.start()
         self.checked_lbl.setText("Checking…")
         self._update_buttons()
         settings = dict(s)
@@ -2112,6 +2144,9 @@ class LibraryPage(QWidget):
     def _on_server_listed(self, entries, err):
         self._listing = False
         self.check_spin.stop()
+        self.big_spin.stop()
+        if self.server_stack.currentIndex() == 2:
+            self.server_stack.setCurrentIndex(0)
         if err:
             self.checked_lbl.setText("Check failed")
             self.log(f"Server check failed: {err}")
@@ -2121,6 +2156,7 @@ class LibraryPage(QWidget):
         else:
             self.server = entries
             self.server_base = self._listing_base
+            self.catalog().seen_listing(self._listing_base, entries)
             self._just_uploaded -= {e.remote for e in entries}   # the listing sees them now
             self.server_checked_at = datetime.now()
             self.checked_lbl.setText(f"Checked {self.server_checked_at:%H:%M:%S}")
@@ -2153,8 +2189,8 @@ class LibraryPage(QWidget):
             item.setSizeHint(QSize(100, _Row.HEIGHT))
             self.server_list.addItem(item)
             row = ServerRow(e, e.folder in local, e.folder in with_os)
-            if row.is_folder and e.remote in self._folder_movies:      # counted earlier
-                row.set_movie_count(self._folder_movies[e.remote][0])
+            if row.is_folder and self.catalog().movies_in(e.remote):    # remembered from earlier
+                row.set_movie_count(self.catalog().movies_in(e.remote))
             row.copy_mark.setVisible(lib.server_is_copy(e, uploaded.get(e.folder)))
             self.server_list.setItemWidget(item, row)
             if sel and sel.folder == e.folder:
@@ -2172,13 +2208,7 @@ class LibraryPage(QWidget):
             back_item.setSelected(True)
             self.server_list.scrollToItem(back_item)
         n = len(self.server)
-        movies = [e for e in self.server if not e.is_folder]
-        folders = n - len(movies)
-        total = sum(e.size_bytes for e in movies)
-        parts = ([f"{len(movies)} movie{'s' if len(movies) != 1 else ''} · {_size(total)}"] if movies else []) + \
-                ([f"{folders} folder{'s' if folders != 1 else ''}"] if folders else [])
-        self.server_count.setText(" · ".join(parts))
-        self.server_count.setVisible(bool(n))
+        self._show_total()
         if not n:
             self.server_empty.title.setText("Empty folder")
             self.server_empty.desc.setText(
@@ -2271,8 +2301,7 @@ class LibraryPage(QWidget):
         self.reload_profiles()
         self.server = None
         self.server_list.clear()
-        self.server_count.setText("")
-        self.server_count.hide()
+        self._show_total()
         self.server_stack.setCurrentIndex(0)
         self._refresh_rows()
         if self._listing:
