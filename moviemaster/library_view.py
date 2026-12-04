@@ -439,8 +439,10 @@ class ServerRow(_Row):
         self._folder_pills = pills
         self.set_pills(pills)
         self.down.hide()
-        if e.app_folder:
-            self.trash.setToolTip("Delete this folder and everything in it from the server… (made with New folder)")
+        if e.app_folder or e.app_root:
+            self.trash.setToolTip("Delete this folder and everything in it from the server… ("
+                                  + ("made with New folder)" if e.app_folder else f"inside /{e.app_root}, made with "
+                                                                                   "New folder)"))
         elif e.is_empty:
             self.trash.setToolTip("Remove this empty folder from the server")
         else:
@@ -1168,7 +1170,7 @@ class LibraryPage(QWidget):
         self.new_folder_btn = QPushButton("New folder…")
         self.new_folder_btn.setToolTip("Make a new, empty folder here. Folders made this way can be deleted "
                                        "again (with everything in them); other folders are locked.")
-        self.new_folder_btn.clicked.connect(self.new_server_folder)
+        self.new_folder_btn.clicked.connect(lambda: self.new_server_folder())
         fl.addWidget(self.new_folder_btn)
         self.browse_btn = QPushButton("Browse…")
         self.browse_btn.setToolTip("Browse the storage zone and choose the folder that holds your movies")
@@ -2546,12 +2548,12 @@ class LibraryPage(QWidget):
         entries = self._selected_server_all() if entries is None else entries
         if not entries:
             return
-        made = [e for e in entries if e.is_folder and e.app_folder]
-        if made:                                 # folders made with New folder: one at a time, everything in it
+        made = [e for e in entries if e.app_root or (e.is_folder and e.app_folder)]
+        if made:                                 # made with New folder (or inside one): one at a time, everything
             if len(entries) > 1:
                 QMessageBox.information(self, "Remove from server",
-                                        "Folders made with New folder are deleted one at a time, with everything "
-                                        "in them. Select just that folder and press its trash can.")
+                                        "Folders made with New folder, and everything inside them, are deleted one "
+                                        "at a time with all their files. Select just one and press its trash can.")
                 return
             self.delete_app_folder(made[0])
             return
@@ -2751,8 +2753,8 @@ class LibraryPage(QWidget):
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             b = BunnyStorage(settings)
-            if not b.folder_is_app_made(entry.remote):
-                raise RuntimeError("This folder's marker doesn't check out any more, so it's locked.")
+            if not b.folder_is_app_made(entry.app_root or entry.remote):
+                raise RuntimeError("The New folder marker doesn't check out any more, so this is locked.")
             files = [(rel, o) for rel, o in b.walk(entry.remote) if rel != b.FOLDER_MARKER]
             try:
                 key_state = b.check_api_key() if files else "none"
@@ -2767,12 +2769,12 @@ class LibraryPage(QWidget):
         by_dir: dict[str, list] = {}
         for rel, o in files:
             by_dir.setdefault(rel.rsplit("/", 1)[0] if "/" in rel else "", []).append((rel, o))
-        movie_dirs = {d for d, fs in by_dir.items() if d and lib._is_movie_files([o for _r, o in fs])}
+        movie_dirs = {d for d, fs in by_dir.items() if lib._is_movie_files([o for _r, o in fs])}
         lines = []
         for d in sorted(movie_dirs, key=str.lower):
             fs = by_dir[d]
             size = sum(int(o.get("Length") or 0) for _r, o in fs)
-            lines.append(f"<span style='color:{green}'>🎞 <b>{escape(d)}/</b> · movie, {len(fs)} "
+            lines.append(f"<span style='color:{green}'>🎞 <b>{escape(d or entry.folder)}/</b> · movie, {len(fs)} "
                          f"file{'s' if len(fs) != 1 else ''}, {_size(size)}</span>")
         rest = [(r, o) for r, o in files if (r.rsplit("/", 1)[0] if "/" in r else "") not in movie_dirs]
         for rel, o in sorted(rest, key=lambda x: x[0].lower()):
@@ -2802,13 +2804,13 @@ class LibraryPage(QWidget):
         self._deleting = {entry.remote}
         self._mark_deleting()
         self._update_buttons()
-        remote = entry.remote
+        remote, root = entry.remote, entry.app_root
 
         def work():
             errors, done = [], []
             try:
                 b = BunnyStorage(settings)
-                b.delete_app_folder(remote, base)
+                b.delete_app_folder(remote, base, root)
                 done.append(remote)
                 self.sig.log.emit(f"Deleted the folder /{remote} and {n} file(s)")
                 if n and b.can_purge:

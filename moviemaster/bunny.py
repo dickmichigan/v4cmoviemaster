@@ -357,11 +357,18 @@ class BunnyStorage:
                     out.append((path, o))
         return out
 
-    def delete_app_folder(self, remote: str, base: str) -> None:
-        """Delete a folder this app made (a folder card under ``base``) with everything in it. Its
-        marker is read from the server and checked again first: any other folder is refused."""
+    def delete_app_folder(self, remote: str, base: str, root: str = "") -> None:
+        """Delete a folder (a card under ``base``) with everything in it: one this app made, or, with
+        ``root``, any folder inside the app-made folder ``root``. The deciding marker (the folder's own,
+        or ``root``'s) is read from the server and checked again first: anything else is refused."""
         self._check_movie_path(remote, base, is_file=False)
-        if not self.folder_is_app_made(remote):
+        root = root.strip("/")
+        if root:
+            if not remote.strip("/").startswith(root + "/"):
+                raise BunnyError(f"Refusing to delete '/{remote}': it isn't inside '/{root}'.")
+            if not self.folder_is_app_made(root):
+                raise BunnyError(f"Refusing to delete '/{remote}': '/{root}' wasn't made by this app (it's locked).")
+        elif not self.folder_is_app_made(remote):
             raise BunnyError(f"Refusing to delete '/{remote}': it wasn't made by this app (it's locked).")
         self._delete(remote, is_dir=True)
 

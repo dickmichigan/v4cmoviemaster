@@ -534,6 +534,7 @@ class ServerEntry:
     subdir_names: list[str] = field(default_factory=list)
     app_folder: bool = False         # made with "New folder" (its signed marker checks out): deletable
     bad_marker: bool = False         # a marker that doesn't check out: never empty, never deletable
+    app_root: str = ""               # the New-folder folder this one is inside (everything in it is editable)
 
     @property
     def is_folder(self) -> bool:
@@ -545,7 +546,7 @@ class ServerEntry:
     @property
     def deletable_folder(self) -> bool:
         """A folder card that may be deleted: one made by this app, or an empty one."""
-        return self.app_folder or self.is_empty
+        return self.app_folder or bool(self.app_root) or self.is_empty
 
     @property
     def is_empty(self) -> bool:
@@ -1207,4 +1208,18 @@ def list_server(settings: dict, local: list[Package] | None = None) -> list[Serv
     with ThreadPoolExecutor(max_workers=6) as pool:
         entries = list(pool.map(one, folders))
     entries.sort(key=lambda e: e.title.lower())
+    root = app_root_of(bunny, base)
+    for e in entries:
+        e.app_root = root
     return entries
+
+
+def app_root_of(bunny: BunnyStorage, base: str) -> str:
+    """The outermost folder made with New folder that ``base`` is (or is inside), "" if none: one
+    small read per level of the path."""
+    parts = [p for p in base.strip("/").split("/") if p]
+    for i in range(1, len(parts) + 1):
+        remote = "/".join(parts[:i])
+        if bunny.folder_is_app_made(remote):
+            return remote
+    return ""
