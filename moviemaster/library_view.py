@@ -1219,7 +1219,7 @@ class LibraryPage(QWidget):
         ub.addWidget(self.pause_btn)
         ub.addWidget(self.upload_btn)
         ub.addWidget(self.upload_new_btn, 1)               # takes what's left
-        self.upload_btn.setMinimumWidth(self.upload_btn.sizeHint().width() + 24)   # a little wider
+        self.upload_btn.setMinimumWidth(self.upload_btn.sizeHint().width() + 56)   # wider: easy to hit
         ll.addLayout(ub)
         split.addWidget(left)
 
@@ -1255,6 +1255,8 @@ class LibraryPage(QWidget):
         # one compact row: ↑  zone : /path  ............  [login] [Browse…]
         fl = QHBoxLayout(fb)
         fl.setContentsMargins(10, 5, 5, 5)
+        # tall enough for a path that wraps onto a second line, so the row never changes height
+        fb.setMinimumHeight(2 * fb.fontMetrics().lineSpacing() + 10 + 6)
         fl.setSpacing(8)
         self.up_btn = QPushButton()               # to the parent folder (double-click a folder card to open it)
         self.up_btn.setObjectName("IconBtn")
@@ -1336,7 +1338,7 @@ class LibraryPage(QWidget):
         self.log_view.setFont(f)
         self.log_view.hide()
         split.addWidget(right)
-        split.setSizes([640, 640])
+        split.setSizes([720, 560])                 # the queue a little wider: room for its buttons
 
         self.reload_local()
         self.reload_profiles()
