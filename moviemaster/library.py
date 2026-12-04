@@ -532,6 +532,8 @@ class ServerEntry:
     local_year: object = None
     subdirs: int = 0                 # folders inside it (the app never makes any)
     subdir_names: list[str] = field(default_factory=list)
+    app_folder: bool = False         # made with "New folder" (its signed marker checks out): deletable
+    bad_marker: bool = False         # a marker that doesn't check out: never empty, never deletable
 
     @property
     def is_folder(self) -> bool:
@@ -541,9 +543,14 @@ class ServerEntry:
             str(f.get("ObjectName", "")).lower().endswith(MOVIE_FILE_EXTS) for f in self.files)
 
     @property
+    def deletable_folder(self) -> bool:
+        """A folder card that may be deleted: one made by this app, or an empty one."""
+        return self.app_folder or self.is_empty
+
+    @property
     def is_empty(self) -> bool:
         """Nothing in it at all (e.g. left by a cancelled upload), as of the last listing."""
-        return not self.files and not self.subdirs and not self.error
+        return not self.files and not self.subdirs and not self.error and not self.bad_marker
 
     @property
     def size_bytes(self) -> int:
@@ -1156,7 +1163,11 @@ def list_server(settings: dict, local: list[Package] | None = None) -> list[Serv
         e = ServerEntry(name, remote)
         try:
             listing = bunny.list_dir(remote)
-            e.files = [o for o in listing if not o.get("IsDirectory")]
+            e.files = [o for o in listing if not o.get("IsDirectory")
+                       and o.get("ObjectName") != BunnyStorage.FOLDER_MARKER]     # (never shown or counted)
+            if any(o.get("ObjectName") == BunnyStorage.FOLDER_MARKER for o in listing if not o.get("IsDirectory")):
+                e.app_folder = bunny.folder_is_app_made(remote)
+                e.bad_marker = not e.app_folder
             e.subdir_names = [str(o.get("ObjectName", "")) for o in listing if o.get("IsDirectory")]
             e.subdirs = len(e.subdir_names)
             names = {f.get("ObjectName") for f in e.files}

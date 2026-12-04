@@ -439,8 +439,13 @@ class ServerRow(_Row):
         self._folder_pills = pills
         self.set_pills(pills)
         self.down.hide()
-        self.trash.setToolTip("Remove this empty folder from the server" if e.is_empty else
-                              "Remove from server… (only files this app uploaded are ever deleted)")
+        if e.app_folder:
+            self.trash.setToolTip("Delete this folder and everything in it from the server… (made with New folder)")
+        elif e.is_empty:
+            self.trash.setToolTip("Remove this empty folder from the server")
+        else:
+            self.trash.setEnabled(False)
+            self.trash.setToolTip("Locked: this folder wasn't made with New folder, so the app never deletes it")
 
     def set_movie_count(self, n: int):
         """A folder card: a green pill with how many of its subfolders hold a movie (none: no pill)."""
@@ -459,7 +464,7 @@ class ServerRow(_Row):
         super().paintEvent(ev)
         if not self.is_folder:
             return
-        from PySide6.QtCore import QRectF
+        from PySide6.QtCore import QPointF, QRectF
         from PySide6.QtGui import QColor, QPainter
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -474,6 +479,20 @@ class ServerRow(_Row):
         p.setPen(QPen(c, pen_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(theme.folder_path(r))
+        if not self.entry.deletable_folder:      # locked: a padlock inside the folder, same faint ink
+            s = r.height() * 0.42
+            cx, cy = r.center().x(), r.center().y() + r.height() * 0.08
+            lw = max(2.5, pen_w * 0.6)
+            p.setPen(QPen(c, lw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            body = QRectF(cx - s * 0.5, cy - s * 0.12, s, s * 0.72)
+            p.drawRoundedRect(body, s * 0.12, s * 0.12)
+            shackle = QRectF(cx - s * 0.3, cy - s * 0.58, s * 0.6, s * 0.92)
+            p.drawArc(shackle, 0, 180 * 16)
+            p.drawLine(QPointF(shackle.left(), cy - s * 0.12 - 0.5), QPointF(shackle.left(), shackle.center().y()))
+            p.drawLine(QPointF(shackle.right(), cy - s * 0.12 - 0.5), QPointF(shackle.right(), shackle.center().y()))
+            p.setBrush(c)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(cx, cy + s * 0.2), s * 0.07, s * 0.07)
         p.end()
 
     def _down_clicked(self):
@@ -639,6 +658,10 @@ class ServerBrowser(QDialog):
         rescan = QPushButton("Rescan")
         rescan.clicked.connect(lambda: self.open_path(self.path))
         top.addWidget(rescan)
+        new = QPushButton("New folder…")
+        new.setToolTip("Make a new, empty folder here (folders made this way can be deleted again)")
+        new.clicked.connect(self._new_folder)
+        top.addWidget(new)
         lay.addLayout(top)
         srow = QHBoxLayout()
         self.spin = Spinner(16)
@@ -772,6 +795,11 @@ class ServerBrowser(QDialog):
             self.spin.stop()
             txt = self.summary.text().replace("  ·  scanning for movies…", "")
             self.summary.setText(txt + f"  ·  {c['movies']} movie folder{'s' if c['movies'] != 1 else ''} found")
+
+    def _new_folder(self):
+        page = self.parent()
+        if hasattr(page, "new_server_folder") and page.new_server_folder(self.path):
+            self.open_path(self.path)
 
     def _enter(self, item: QListWidgetItem):
         d = item.data(Qt.ItemDataRole.UserRole)
@@ -1137,6 +1165,11 @@ class LibraryPage(QWidget):
         self.profile_combo.setMinimumWidth(150)
         self.profile_combo.activated.connect(self._profile_picked)
         fl.addWidget(self.profile_combo)
+        self.new_folder_btn = QPushButton("New folder…")
+        self.new_folder_btn.setToolTip("Make a new, empty folder here. Folders made this way can be deleted "
+                                       "again (with everything in them); other folders are locked.")
+        self.new_folder_btn.clicked.connect(self.new_server_folder)
+        fl.addWidget(self.new_folder_btn)
         self.browse_btn = QPushButton("Browse…")
         self.browse_btn.setToolTip("Browse the storage zone and choose the folder that holds your movies")
         self.browse_btn.clicked.connect(self.browse_server)
@@ -1258,6 +1291,7 @@ class LibraryPage(QWidget):
             self.win.update_run_buttons()
         self.refresh_btn.setEnabled(not self._listing)
         self.browse_btn.setEnabled(self._configured())
+        self.new_folder_btn.setEnabled(self._configured())
         self._update_up_btn()
 
     # ------------------------------------------------------------------ local packages
@@ -2237,6 +2271,7 @@ class LibraryPage(QWidget):
         self.folder_lbl.setToolTip(f"Storage zone '{zone}', folder /{base}\n"
                                    "Movies are uploaded into this folder and listed from it.")
         self.browse_btn.setEnabled(self._configured())
+        self.new_folder_btn.setEnabled(self._configured())
         self._update_up_btn()
 
     def _update_up_btn(self):
@@ -2511,6 +2546,15 @@ class LibraryPage(QWidget):
         entries = self._selected_server_all() if entries is None else entries
         if not entries:
             return
+        made = [e for e in entries if e.is_folder and e.app_folder]
+        if made:                                 # folders made with New folder: one at a time, everything in it
+            if len(entries) > 1:
+                QMessageBox.information(self, "Remove from server",
+                                        "Folders made with New folder are deleted one at a time, with everything "
+                                        "in them. Select just that folder and press its trash can.")
+                return
+            self.delete_app_folder(made[0])
+            return
         settings = dict(self._settings())
         plans = [lib.removal_plan(e, settings, self.packages) for e in entries]
         doing = [p for p in plans if p.delete or p.empty]
@@ -2662,14 +2706,120 @@ class LibraryPage(QWidget):
             self.log(f"Removed /{r} from the server")
         for e in errors:
             self.log(f"✘ {e}")
-        # Packages that were live in a removed folder are ready to upload again.
+        if errors:                               # (the log isn't on screen)
+            from html import escape
+            QMessageBox.warning(self, "Remove from server", "<b>Not everything was removed.</b><br><br>" +
+                                "<br>".join(escape(e) for e in errors[:12]) +
+                                (f"<br>…and {len(errors) - 12} more" if len(errors) > 12 else ""))
+        # Packages that were live in a removed folder (or a folder inside it) are ready to upload again.
         for p in self.packages:
-            if p.upload and p.upload.get("remote_folder") in done:
+            rf = (p.upload or {}).get("remote_folder") or ""
+            if rf and any(rf == r or rf.startswith(r.rstrip("/") + "/") for r in done):
                 p.data["upload"] = None
                 p.data["removed_from_server_at"] = lib._now()
                 p.save()
         self.reload_local()
         self.refresh_server()
+
+    def new_server_folder(self, parent: str | None = None) -> str | None:
+        """Ask for a name and make a new, empty (deletable) folder in ``parent`` (the open folder)."""
+        if not self._configured():
+            return None
+        from PySide6.QtWidgets import QInputDialog
+        parent = (self._settings().get("bunny_base_path", "") if parent is None else parent).strip("/")
+        name, ok = QInputDialog.getText(self, "New folder", f"Name of the new folder in /{parent}:")
+        if not ok or not name.strip():
+            return None
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            remote = BunnyStorage(self._settings()).create_app_folder(parent, name)
+        except Exception as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "New folder", str(e))
+            return None
+        QApplication.restoreOverrideCursor()
+        self.log(f"Made the folder /{remote}")
+        if parent == self._settings().get("bunny_base_path", "").strip("/"):
+            self.refresh_server()
+        return remote
+
+    def delete_app_folder(self, entry):
+        """Delete a folder made with New folder and everything in it, after listing what's in it
+        (movie folders in green). The server checks the folder's marker again right before deleting."""
+        from html import escape
+        settings = dict(self._settings())
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            b = BunnyStorage(settings)
+            if not b.folder_is_app_made(entry.remote):
+                raise RuntimeError("This folder's marker doesn't check out any more, so it's locked.")
+            files = [(rel, o) for rel, o in b.walk(entry.remote) if rel != b.FOLDER_MARKER]
+            try:
+                key_state = b.check_api_key() if files else "none"
+            except Exception:
+                key_state = "unknown"
+        except Exception as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Remove from server", str(e))
+            return
+        QApplication.restoreOverrideCursor()
+        green, muted, warn = theme.PILLS["copy"][0], theme.MUTED, theme.PILLS["warn"][0]
+        by_dir: dict[str, list] = {}
+        for rel, o in files:
+            by_dir.setdefault(rel.rsplit("/", 1)[0] if "/" in rel else "", []).append((rel, o))
+        movie_dirs = {d for d, fs in by_dir.items() if d and lib._is_movie_files([o for _r, o in fs])}
+        lines = []
+        for d in sorted(movie_dirs, key=str.lower):
+            fs = by_dir[d]
+            size = sum(int(o.get("Length") or 0) for _r, o in fs)
+            lines.append(f"<span style='color:{green}'>🎞 <b>{escape(d)}/</b> · movie, {len(fs)} "
+                         f"file{'s' if len(fs) != 1 else ''}, {_size(size)}</span>")
+        rest = [(r, o) for r, o in files if (r.rsplit("/", 1)[0] if "/" in r else "") not in movie_dirs]
+        for rel, o in sorted(rest, key=lambda x: x[0].lower()):
+            lines.append(f"{escape(rel)} <span style='color:{muted}'>· {_size(int(o.get('Length') or 0))}</span>")
+        if len(lines) > 40:
+            lines = lines[:40] + [f"<span style='color:{muted}'>…and {len(lines) - 40} more</span>"]
+        if not files:
+            lines = [f"<span style='color:{muted}'>The folder is empty.</span>"]
+        else:
+            lines.insert(0, f"<span style='color:{warn}'>⚠ Every file in /{escape(entry.remote)}/ is deleted, "
+                            f"including what's in its subfolders:</span>")
+        cache = (key_state, {
+            "ok": "✔ CDN cache will be cleared: they stop playing now.",
+            "rejected": "✘ API key rejected: the CDN cache won't be cleared (Settings → Bunny.net).",
+            "none": "⚠ No API key: cached copies may play until they expire (Settings → Bunny.net).",
+            "unknown": "Couldn't verify the API key; the cache will be cleared if it works.",
+        }[key_state]) if files else None
+        from .naming_dialogs import DeleteDialog
+        n = len(files)
+        dlg = DeleteDialog(self, f"Delete the folder '{entry.folder}'" +
+                           (f" and {n} file{'s' if n != 1 else ''}?" if n else "?"),
+                           lines, cache, "Copies on this PC are kept." if n else "")
+        dlg.exec()
+        if not dlg.confirmed:
+            return
+        base = settings.get("bunny_base_path", "").strip("/")
+        self._deleting = {entry.remote}
+        self._mark_deleting()
+        self._update_buttons()
+        remote = entry.remote
+
+        def work():
+            errors, done = [], []
+            try:
+                b = BunnyStorage(settings)
+                b.delete_app_folder(remote, base)
+                done.append(remote)
+                self.sig.log.emit(f"Deleted the folder /{remote} and {n} file(s)")
+                if n and b.can_purge:
+                    try:
+                        b.purge(remote, folder=True)
+                    except Exception as e:
+                        errors.append(f"/{remote}: deleted, but {e}")
+            except Exception as e:
+                errors.append(str(e))
+            self.sig.removed.emit(done, errors)
+        threading.Thread(target=work, daemon=True, name="delete-folder").start()
 
     def _open_manifest(self):
         e = self._selected_server()

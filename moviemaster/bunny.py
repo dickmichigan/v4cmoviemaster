@@ -267,6 +267,104 @@ class BunnyStorage:
         if r.status_code not in (200, 204, 404):
             raise BunnyError(f"Deleting '{remote_path}' failed: HTTP {r.status_code} {r.text[:200]}")
 
+    # -- folders made by this app: deletable ----------------------------------------------------
+    # "New folder" writes a small marker file into the new folder, signed (HMAC-SHA256) with a key
+    # derived from the storage zone's password, over the zone and the folder's exact path. Only such a
+    # folder may be deleted with everything in it. The app writes a marker only into a folder it has
+    # just created (never into one that already exists), and a marker copied into another folder
+    # doesn't match that folder's path, so an existing folder can't be turned into a deletable one.
+    FOLDER_MARKER = ".v4c-folder"
+
+    def _marker_sig(self, remote: str, created: str) -> str:
+        import hashlib
+        import hmac
+        key = hashlib.sha256(b"v4c-folder-marker-v1\0" + self.password.encode()).digest()
+        msg = f"{self.zone}\n{remote.strip('/')}\n{created}".encode()
+        return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+    def marker_valid(self, remote: str, raw: bytes | None) -> bool:
+        """Is ``raw`` (the marker file's content) this app's signed marker for exactly ``remote``?"""
+        import hmac
+        import json
+        try:
+            m = json.loads((raw or b"").decode("utf-8"))
+            if not isinstance(m, dict) or m.get("folder") != remote.strip("/"):
+                return False
+            return hmac.compare_digest(str(m.get("sig", "")), self._marker_sig(remote, str(m.get("created", ""))))
+        except (ValueError, UnicodeDecodeError):
+            return False
+
+    def folder_is_app_made(self, remote: str) -> bool:
+        """Read the folder's marker from the server now and check its signature."""
+        try:
+            raw = self.get_bytes(f"{remote.strip('/')}/{self.FOLDER_MARKER}", max_bytes=4096)
+        except BunnyError:
+            return False
+        return self.marker_valid(remote, raw)
+
+    @staticmethod
+    def check_folder_name(name: str) -> str:
+        """A new folder's name, cleaned up; raises BunnyError when it can't be used."""
+        name = (name or "").strip()
+        if not name:
+            raise BunnyError("Type a name for the folder.")
+        if len(name) > 100:
+            raise BunnyError("That name is too long (100 characters at most).")
+        if name in (".", "..") or name.startswith(".") or any(c in name for c in '/\\:*?"<>|') \
+                or any(ord(c) < 32 for c in name):
+            raise BunnyError('A folder name can\'t start with a dot or contain / \\ : * ? " < > |')
+        return name
+
+    def create_app_folder(self, parent: str, name: str) -> str:
+        """Make a new, empty folder ``name`` inside ``parent`` with this app's signed marker in it.
+        Refused when anything of that name is already there. Returns the new folder's path."""
+        import json
+        from datetime import datetime, timezone
+        name = self.check_folder_name(name)
+        parent = parent.strip("/")
+        existing = {str(o.get("ObjectName", "")).lower() for o in self.list_dir(parent)}
+        if name.lower() in existing:
+            raise BunnyError(f"'{name}' already exists in /{parent}. Pick another name.")
+        remote = "/".join(p for p in (parent, name) if p)
+        if self.list_dir(remote):          # (belt and braces: never sign a folder that has anything in it)
+            raise BunnyError(f"/{remote} already exists. Pick another name.")
+        created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        body = json.dumps({"app": "V4C Movie Master", "folder": remote, "created": created,
+                           "sig": self._marker_sig(remote, created)}).encode()
+        try:
+            r = _session().put(self.storage_url(f"{remote}/{self.FOLDER_MARKER}"), data=body,
+                               headers={"AccessKey": self.password, "Content-Type": "application/json"},
+                               timeout=(30, 60))
+        except requests.RequestException as e:
+            raise BunnyError(f"Couldn't create /{remote}: {e}") from e
+        if r.status_code not in (200, 201):
+            raise BunnyError(f"Couldn't create /{remote}: HTTP {r.status_code} {r.text[:200]}")
+        return remote
+
+    def walk(self, remote: str, limit: int = 3000) -> list[tuple[str, dict]]:
+        """Every file under ``remote`` as (path relative to it, listing entry), folders first-level
+        down to the bottom; stops after ``limit`` files."""
+        out: list[tuple[str, dict]] = []
+        todo = [""]
+        while todo and len(out) < limit:
+            rel = todo.pop(0)
+            for o in self.list_dir("/".join(p for p in (remote.strip("/"), rel) if p)):
+                name = str(o.get("ObjectName", ""))
+                path = f"{rel}/{name}" if rel else name
+                if o.get("IsDirectory"):
+                    todo.append(path)
+                else:
+                    out.append((path, o))
+        return out
+
+    def delete_app_folder(self, remote: str, base: str) -> None:
+        """Delete a folder this app made (a folder card under ``base``) with everything in it. Its
+        marker is read from the server and checked again first: any other folder is refused."""
+        self._check_movie_path(remote, base, is_file=False)
+        if not self.folder_is_app_made(remote):
+            raise BunnyError(f"Refusing to delete '/{remote}': it wasn't made by this app (it's locked).")
+        self._delete(remote, is_dir=True)
+
     @property
     def can_purge(self) -> bool:
         return bool(self.api_key)
