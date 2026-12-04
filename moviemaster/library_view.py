@@ -1098,6 +1098,10 @@ class LibraryPage(QWidget):
             self.speed_box.addItem(theme.SPEED_ICONS[key](theme.MUTED, 18), label, key)
         self.speed_box.setIconSize(QSize(18, 18))
         self.speed_box.setItemDelegate(theme.ColumnsDelegate(self.speed_box))   # the (…) parts line up
+        # one fixed width that fits the longest choice (icon, text, arrow), growing out to the left
+        fm = self.speed_box.fontMetrics()
+        longest = max(fm.horizontalAdvance(self.speed_box.itemText(i)) for i in range(self.speed_box.count()))
+        self.speed_box.setFixedWidth(longest + 18 + 8 + 24 + 40)
         self.speed_box.setToolTip("Slow (default): x264's \"slower\" preset, two passes: the best quality.\n"
                                   "Fast: the \"medium\" preset, about twice as fast, a slightly softer picture for the\n"
                                   "same file size. Turbo: the \"fast\" preset, one pass per video stream: quickest, and the\n"
