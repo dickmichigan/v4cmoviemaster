@@ -179,11 +179,15 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         speed = enc.encode_speed(settings)
         slow = speed == "slow"
         vv = {**v, "two_pass": False} if speed == "turbo" else v     # turbo: one pass, every stream
+        gpu = speed == "turbo" and vv.get("encoder", "libx264") == "libx264" and enc.nvenc_available(ffmpeg)
+        if gpu:                                  # turbo, and the PC has an NVIDIA GPU: NVENC
+            vv = {**vv, "encoder": "h264_nvenc"}
         cmds = enc.build_commands(ffmpeg, str(src), str(dst), srcinfo, vv, plan, str(passlog), slow=slow)
         if speed == "fast":
             rep.log("  Fast encoding (medium quality): quicker encoder preset")
         elif speed == "turbo":
-            rep.log("  Turbo encoding: quicker encoder preset, single pass")
+            rep.log("  Turbo encoding: NVENC (NVIDIA GPU), single pass" if gpu or vv.get("encoder") == "h264_nvenc"
+                    else "  Turbo encoding: quicker encoder preset, single pass (no NVENC GPU found)")
         base, span, acc = W_PROBE + W_ENC * i / len(versions), W_ENC / len(versions), 0.0
         try:
             for argv, weight, step in cmds:

@@ -146,14 +146,12 @@ class _Row(CardRow):
         bar_box.addLayout(self.icons)
         bar_box.addSpacing(4)
         bar_box.addWidget(self.bar, 1)
+        self.bar_box = bar_box
         lay.addLayout(bar_box)
 
     def set_linked(self, on: bool, tip: str = ""):
-        """Show the plug: this movie is both here on the PC and on the server (the same upload)."""
-        if on:
-            self.plug.setPixmap(theme.plug_pixmap(theme.PILLS["copy"][0], 16))
-            self.plug.setToolTip(tip)
-        self.plug.setVisible(on)
+        """(Cards are no longer linked to each other: the plug never shows.)"""
+        self.plug.hide()
 
     def set_state(self, text: str, kind: str, tip: str = "", on_click=None) -> Pill:
         """The status pill on the right. With ``on_click`` it is clickable (and calls it)."""
@@ -244,9 +242,10 @@ class PackageRow(_Row):
         super().__init__()
         self.spinner.pause_key = "upload"        # (only spins while uploading) a pause sign while paused
         self.title.renamed.connect(lambda t: PackageRow.on_rename and PackageRow.on_rename(self.pkg, t))
-        self.trash = theme.TrashButton("Delete this package from this PC (the server isn't touched)")
+        self.trash = theme.TrashButton("Delete this encoded movie from this PC (the server isn't touched)")
+        self.trash.set_kind("cancel", "Delete this encoded movie from this PC (the server isn't touched)")
         self.trash.clicked.connect(self._trash_clicked)
-        self.icons.addWidget(self.trash)
+        self.bar_box.addWidget(self.trash)      # right of the progress bar's percentage
         self.pkg = pkg
         self.upload_progress: float | None = None
         self.refresh(None)
@@ -288,7 +287,8 @@ class PackageRow(_Row):
             self.trash.set_kind("cancel", "Cancel this upload (the queue moves on to the next movie)")
             self.trash.setEnabled(True)
         else:
-            self.trash.set_kind("trash", "Delete this package from this PC (the server isn't touched)")
+            self.trash.set_kind("cancel", "Delete this encoded movie from this PC (you confirm first; the "
+                                          "server isn't touched)")
             self.trash.setEnabled(not busy)
         if self.upload_progress is not None:
             self.set_linked(False)
@@ -324,12 +324,7 @@ class PackageRow(_Row):
         elif up and listed and up_remote in server.problems:
             self.set_state("Incomplete on server", "warn", f"Uploaded {_date(up.get('uploaded_at', ''))}, but the "
                            "server copy has a problem (see its card on the right). Uploading again fixes it.")
-        elif up and listed:                      # uploaded from here, and the server has it: linked
-            self.set_state("Linked", "copy", f"Uploaded {_date(up.get('uploaded_at', ''))} as /{up_remote}\n"
-                                             f"{up.get('manifest_url', '')}")
-            linked = True
-            self.set_linked(True, f"On the server as /{up_remote}: its card on the right has a plug too")
-        elif up:                                 # (the server hasn't been checked yet)
+        elif up:
             self.set_state(f"Uploaded {_date(up.get('uploaded_at', ''))}", "copy", up.get("manifest_url", ""))
         elif on_server:
             self.set_state("On server (not from here)", "info",
@@ -422,13 +417,9 @@ class ServerRow(_Row):
         elif missing:
             self.set_state("Files missing", "warn", "The manifest links to files that aren't in this folder:\n"
                            + "\n".join(missing[:8]))
-        elif in_library:                         # healthy, and on this PC too: linked, as its card on the left
-            self.set_state("Linked", "copy",
-                           f"{e.manifest_url}\nThis movie's package is on this PC too")
-            self.set_linked(True, "This movie's package is on this PC: its card on the left has a plug too")
-        else:                                    # healthy, live on the server (not on this PC)
-            self.set_state("Ready", "copy", f"{e.manifest_url}\nLive on the server. Not on this PC: the "
-                                            "arrow downloads it")
+        else:                                    # healthy, live on the server
+            self.set_state("Ready", "copy", f"{e.manifest_url}\nLive on the server" +
+                           ("" if in_library else ". The arrow downloads it to this PC"))
 
     def _as_folder(self, e: lib.ServerEntry):
         """A folder to open (none of a movie's files in it): no status, a big faint folder behind it;
@@ -1021,12 +1012,14 @@ class LibraryPage(QWidget):
         # encode speed: a list that opens upwards (it sits at the bottom of the window)
         from . import encoding as enc
         self.speed_box = theme.DropUpCombo()
-        for key, label in enc.ENCODE_SPEEDS:
-            self.speed_box.addItem(label, key)
+        for key, label in enc.ENCODE_SPEEDS:              # a turtle, a rabbit and a rocket
+            self.speed_box.addItem(theme.SPEED_ICONS[key](theme.MUTED, 18), label, key)
+        self.speed_box.setIconSize(QSize(18, 18))
         self.speed_box.setToolTip("Slow (default): x264's \"slower\" preset, two passes: the best quality.\n"
                                   "Fast: the \"medium\" preset, about twice as fast, a slightly softer picture for the\n"
                                   "same file size. Turbo: like Fast but one pass per video stream: quickest, and the\n"
-                                  "bitrate is spent less evenly (busy scenes get worse).\n"
+                                  "bitrate is spent less evenly (busy scenes get worse). On a PC with an NVIDIA GPU,\n"
+                                  "Turbo encodes with NVENC on the GPU: much faster still.\n"
                                   "Applies to movies that start encoding after you change it.")
         self.speed_box.setCurrentIndex(max(0, self.speed_box.findData(enc.encode_speed(self._settings()))))
         self.speed_box.currentIndexChanged.connect(lambda _i: self.win._speed_changed(self.speed_box.currentData()))

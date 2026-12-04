@@ -2189,6 +2189,100 @@ def up_icon(color: str | None = None, size: int = 20):
     return QIcon(px)
 
 
+def _speed_pixmap(size: int):
+    from PySide6.QtGui import QPixmap
+    px = QPixmap(size * 2, size * 2)
+    px.setDevicePixelRatio(2)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(size / 20, size / 20)                # drawn on a 20 x 20 grid
+    p.setPen(Qt.PenStyle.NoPen)
+    return px, p
+
+
+def turtle_icon(color: str | None = None, size: int = 18):
+    """A turtle (Slow): a domed shell, head, legs and a little tail."""
+    from PySide6.QtGui import QIcon
+    px, p = _speed_pixmap(size)
+    p.setBrush(QColor(color or MUTED))
+    shell = QPainterPath()
+    shell.moveTo(2.5, 13.2)
+    shell.cubicTo(3.0, 4.5, 14.0, 4.5, 14.5, 13.2)
+    shell.closeSubpath()
+    p.drawPath(shell)
+    neck = QPainterPath()
+    neck.moveTo(13.2, 10.6)
+    neck.quadTo(15.0, 9.8, 16.4, 10.2)
+    neck.lineTo(16.4, 12.6)
+    neck.lineTo(13.8, 12.9)
+    neck.closeSubpath()
+    p.drawPath(neck)
+    p.drawEllipse(QPointF(17.2, 11.0), 2.3, 2.0)                       # head
+    p.drawRoundedRect(QRectF(4.0, 12.6, 2.4, 3.6), 1.0, 1.0)            # legs
+    p.drawRoundedRect(QRectF(10.6, 12.6, 2.4, 3.6), 1.0, 1.0)
+    p.drawPolygon(QPolygonF([QPointF(2.8, 12.0), QPointF(0.6, 13.6), QPointF(3.2, 13.6)]))   # tail
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)   # three cut-out scutes
+    for cx, cy in ((6.0, 10.4), (11.0, 10.4), (8.5, 7.6)):
+        p.drawEllipse(QPointF(cx, cy), 1.05, 1.05)
+    p.end()
+    return QIcon(px)
+
+
+def rabbit_icon(color: str | None = None, size: int = 18):
+    """A rabbit (Fast): long ears, mid-hop."""
+    from PySide6.QtGui import QIcon
+    px, p = _speed_pixmap(size)
+    p.setBrush(QColor(color or MUTED))
+    p.drawEllipse(QPointF(9.0, 13.0), 6.4, 4.0)                        # body
+    p.drawEllipse(QPointF(15.0, 9.6), 3.0, 2.6)                        # head
+    for dx, ang in ((0.0, -8.0), (2.4, 12.0)):                         # ears
+        p.save()
+        p.translate(14.2 + dx, 7.6)
+        p.rotate(ang)
+        p.drawEllipse(QPointF(0.0, -3.6), 1.1, 3.6)
+        p.restore()
+    p.drawEllipse(QPointF(2.6, 11.4), 1.6, 1.6)                        # tail
+    p.drawEllipse(QPointF(5.2, 16.2), 2.6, 1.3)                        # hind foot
+    p.drawEllipse(QPointF(13.2, 16.4), 1.4, 1.2)                       # front foot
+    p.end()
+    return QIcon(px)
+
+
+def rocket_icon(color: str | None = None, size: int = 18):
+    """A rocket (Turbo), flying up and to the right, with a flame."""
+    from PySide6.QtGui import QIcon
+    px, p = _speed_pixmap(size)
+    c = QColor(color or MUTED)
+    p.translate(10, 10)
+    p.rotate(45)
+    p.setBrush(c)
+    body = QPainterPath()
+    body.moveTo(0.0, -9.0)
+    body.cubicTo(3.6, -6.0, 3.4, 1.0, 2.6, 4.0)
+    body.lineTo(-2.6, 4.0)
+    body.cubicTo(-3.4, 1.0, -3.6, -6.0, 0.0, -9.0)
+    p.drawPath(body)
+    for sgn in (-1, 1):                                                # fins
+        p.drawPolygon(QPolygonF([QPointF(sgn * 2.4, -0.6), QPointF(sgn * 5.4, 3.4),
+                                 QPointF(sgn * 5.4, 5.2), QPointF(sgn * 2.4, 3.6)]))
+    flame = QColor(c)
+    flame.setAlphaF(0.65)
+    p.setBrush(flame)
+    fl = QPainterPath()
+    fl.moveTo(-1.8, 5.0)
+    fl.quadTo(0.0, 11.0, 1.8, 5.0)
+    fl.closeSubpath()
+    p.drawPath(fl)
+    p.setBrush(QColor(PANEL if PANEL else "#202020"))                  # window
+    p.drawEllipse(QPointF(0.0, -3.4), 1.3, 1.3)
+    p.end()
+    return QIcon(px)
+
+
+SPEED_ICONS = {"slow": turtle_icon, "fast": rabbit_icon, "turbo": rocket_icon}
+
+
 def folder_path(r: QRectF) -> QPainterPath:
     """A folder silhouette filling ``r``: a tab at the top left over a rounded body."""
     w, h = r.width(), r.height()

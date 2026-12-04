@@ -190,28 +190,26 @@ class JobItem(CardRow):
         bar_box = QHBoxLayout()
         bar_box.setContentsMargins(0, 7, 2, 0)   # as much room above the icons as between the other rows
         bar_box.setSpacing(6)
-        # bottom-left: X clears the card (cancels a running encode); the trash can deletes the encoded movie
-        self.clear_btn = theme.TrashButton("Clear from the list")
-        self.clear_btn.set_kind("cancel", "Clear from the list")
-        self.clear_btn.clicked.connect(self._clear_clicked)
-        self.trash = theme.TrashButton("Delete the encoded movie from this PC")
-        self.trash.clicked.connect(lambda: self.delete_clicked.emit(self.job))
-        bar_box.addWidget(self.clear_btn)
-        bar_box.addWidget(self.trash)
-        # volume boost, adjustable right here: click for a list of levels, or scroll over it (±1 dB)
+        # volume boost, adjustable right here: click for a list of levels, or scroll over it (±1 dB). It and
+        # the channels pill sit in the pill row, after the video pills and before the subtitle pill.
         self.vol = Pill("Vol +0 dB", "audio", small=True, clickable=True)
         self.vol.clicked.connect(self._volume_menu)
         self.vol.right_clicked.connect(lambda: self._volume_editable() and self.volume_changed.emit(self.job, 0.0))
         self.vol.installEventFilter(self)
-        bar_box.addSpacing(2)
-        bar_box.addWidget(self.vol)
         # audio channels, right next to it: the most the source has (up to 5.1) unless changed here
         self.ch = Pill("Stereo", "audio", small=True, clickable=True)
         self.ch.clicked.connect(self._channels_menu)
         self.ch.right_clicked.connect(lambda: self.ch.isEnabled() and self.channels_changed.emit(self.job, 0))
-        bar_box.addWidget(self.ch)
-        bar_box.addSpacing(4)
+        self.pills_lay.addWidget(self.vol)
+        self.pills_lay.addWidget(self.ch)
+        self.pills_lay.addStretch(1)
+        # bottom row: the progress bar, with the X right of its percentage (clears the card, or cancels
+        # a running encode)
+        self.clear_btn = theme.TrashButton("Clear from the list")
+        self.clear_btn.set_kind("cancel", "Clear from the list")
+        self.clear_btn.clicked.connect(self._clear_clicked)
         bar_box.addWidget(self.bar, 1)
+        bar_box.addWidget(self.clear_btn)
         lay.addLayout(bar_box)
         # the subtitle pill opens this: the movie's subtitle tracks, editable right on the card
         self.subs_box = QFrame()
@@ -298,10 +296,6 @@ class JobItem(CardRow):
             "Cancel this encode (the queue moves on to the next movie)" if j.state == RUNNING else
             "Clear from the list (the encoded movie is kept)" if j.state == DONE else
             "Clear from the list (no files are touched)")
-        done = j.state == DONE and bool((j.result or {}).get("folder"))
-        self.trash.set_kind("trash", "Delete the encoded movie from this PC, and clear it from the list" if done
-                            else "Delete the encoded movie (once it's encoded)")
-        self.trash.setEnabled(done)
         vol = self._volume()
         self.vol.setText(f"Vol {vol:+g} dB" if vol else "Vol 0 dB")
         self.vol.set_edited(bool(vol))          # aqua, as in the preview; thick outline when changed
@@ -344,9 +338,22 @@ class JobItem(CardRow):
         self.state_slot.addWidget(Pill(text, kind, small=True, tooltip=j.error or ""))
         if summary is not None and summary != self._summary_key:
             self._summary_key = summary
+            for w in (self.vol, self.ch):          # kept: put back after the video pills
+                self.pills_lay.removeWidget(w)
             _clear_layout(self.pills_lay)
             n_video = 0
+            audio_in = False
+
+            def add_audio():
+                self.pills_lay.addWidget(self.vol)
+                self.pills_lay.addWidget(self.ch)
+                self.vol.show()
+                self.ch.show()
+
             for k, t in summary:
+                if not audio_in and k != "encode" and k != "loading" and n_video:
+                    add_audio()
+                    audio_in = True
                 if "warning" in t:             # jump to the warnings in the preview
                     wp = Pill(t, k, small=True, clickable=True, tooltip="Show the warnings")
                     wp.setToolTip("Click to show these warnings in the preview")
@@ -377,6 +384,8 @@ class JobItem(CardRow):
                     self.pills_lay.addWidget(mp)
                 else:
                     self.pills_lay.addWidget(Pill(t, k, small=True))
+            if not audio_in:
+                add_audio()
             self.pills_lay.addStretch(1)
         self.spinner.pause_key = "encode" if j.state == RUNNING else None   # a pause sign while paused
         self.spinner.set_running(j.state in (ANALYZING, RUNNING))

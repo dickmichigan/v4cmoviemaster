@@ -26,7 +26,7 @@ FALLBACK_AUDIO_KBPS = {"aac": 96, "ac3": 448, "eac3": 640, "dts": 1509, "truehd"
 
 
 
-# x264 speed preset, chosen by the Encode tab's "Slow encoding (higher quality)" box: "slower" (on,
+# x264 speed preset, chosen by the queue's speed list: "slower" (on,
 # like HandBrake's slower) gives noticeably better quality per bit than "medium" at two-pass
 # bitrates, for roughly twice the encode time. NVENC gets the matching p6 / p4.
 X264_PRESET = "slower"
@@ -325,9 +325,28 @@ def plan_version(src: Source, v: dict, has_zscale: bool = True) -> Plan:
 ENCODE_SPEEDS = (("slow", "Slow (High Quality)"), ("fast", "Fast (Medium Quality)"),
                  ("turbo", "Turbo (Crap Quality)"))
 
+_NVENC: dict[str, bool] = {}
+
+
+def nvenc_available(ffmpeg: str) -> bool:
+    """Can this PC encode with NVENC (an NVIDIA GPU, and an ffmpeg built with it)? A tiny test encode
+    tells, once per ffmpeg. Turbo uses NVENC when it can."""
+    if ffmpeg in _NVENC:
+        return _NVENC[ffmpeg]
+    ok = False
+    try:
+        r = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                            "color=c=black:s=256x144:d=0.2", "-c:v", "h264_nvenc", "-f", "null", "-"],
+                           capture_output=True, creationflags=_NO_WINDOW, timeout=30)
+        ok = r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    _NVENC[ffmpeg] = ok
+    return ok
+
 
 def encode_speed(settings: dict) -> str:
-    """The Encode tab's speed: "slow" (the default), "fast" or "turbo" (fast, and one pass only)."""
+    """The queue's speed: "slow" (the default), "fast" or "turbo" (fast, one pass, NVENC if the PC has it)."""
     sp = settings.get("encode_speed")
     if sp in ("slow", "fast", "turbo"):
         return sp
