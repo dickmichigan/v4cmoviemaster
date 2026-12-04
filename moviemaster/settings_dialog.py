@@ -714,6 +714,12 @@ class SettingsPage(QWidget):
                                      "from this PC, never from the server)")
         self.clear_trash.setChecked(bool(self.s.get("clear_trash_on_close", False)))
         f.addRow("", self.clear_trash)
+        self.gpu_accel = QCheckBox("GPU Acceleration: Fast and Turbo encoding use NVENC when this PC has an "
+                                   "NVIDIA GPU")
+        self.gpu_accel.setToolTip("Much quicker encodes on the graphics card. Slow always uses x264 on the "
+                                  "CPU for the best quality.\nWithout an NVIDIA GPU this does nothing.")
+        self.gpu_accel.setChecked(bool(self.s.get("gpu_acceleration", True)))
+        f.addRow("", self.gpu_accel)
         self.speed_mb = QCheckBox("Show upload speed in megabytes per second (MB/s) instead of megabits (Mbps)")
         self.speed_mb.setChecked(self.s.get("speed_in_megabytes", False))
         f.addRow("", self.speed_mb)
@@ -1362,6 +1368,7 @@ class SettingsPage(QWidget):
             "shrink_filename_upload": self.encrypt_encode.isChecked(),
             "delete_local_after_upload": self.delete_local.isChecked(),
             "clear_trash_on_close": self.clear_trash.isChecked(),
+            "gpu_acceleration": self.gpu_accel.isChecked(),
             "speed_in_megabytes": self.speed_mb.isChecked(),
             "notify_updates": self.notify_updates.isChecked(),
             "update_on_launch": self.update_on_launch.isChecked(),

@@ -1018,8 +1018,8 @@ class LibraryPage(QWidget):
         self.speed_box.setToolTip("Slow (default): x264's \"slower\" preset, two passes: the best quality.\n"
                                   "Fast: the \"medium\" preset, about twice as fast, a slightly softer picture for the\n"
                                   "same file size. Turbo: like Fast but one pass per video stream: quickest, and the\n"
-                                  "bitrate is spent less evenly (busy scenes get worse). On a PC with an NVIDIA GPU,\n"
-                                  "Turbo encodes with NVENC on the GPU: much faster still.\n"
+                                  "bitrate is spent less evenly (busy scenes get worse). With GPU Acceleration on\n"
+                                  "(Settings → General) and an NVIDIA GPU, Fast and Turbo encode with NVENC: much faster.\n"
                                   "Applies to movies that start encoding after you change it.")
         self.speed_box.setCurrentIndex(max(0, self.speed_box.findData(enc.encode_speed(self._settings()))))
         self.speed_box.currentIndexChanged.connect(lambda _i: self.win._speed_changed(self.speed_box.currentData()))

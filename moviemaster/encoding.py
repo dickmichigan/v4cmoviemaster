@@ -330,7 +330,7 @@ _NVENC: dict[str, bool] = {}
 
 def nvenc_available(ffmpeg: str) -> bool:
     """Can this PC encode with NVENC (an NVIDIA GPU, and an ffmpeg built with it)? A tiny test encode
-    tells, once per ffmpeg. Turbo uses NVENC when it can."""
+    tells, once per ffmpeg. Fast and Turbo use NVENC when they can (and GPU Acceleration is on)."""
     if ffmpeg in _NVENC:
         return _NVENC[ffmpeg]
     ok = False
