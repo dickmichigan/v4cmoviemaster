@@ -2,7 +2,7 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
-## 1.3.0 (Punished Robert · 2026-12-04)
+## 1.3.0 (Lil' Robert · 2026-12-04)
 
 - **One Library page**: the Encode and Upload tabs are now a single list. Dropped movies and encoded
   movies share it, and Run Queue encodes each movie and uploads it straight after, in one run.
