@@ -917,7 +917,7 @@ class TrashCacheButton(QPushButton):
         lay.addStretch(1)
         self.count_lbl.setTextFormat(Qt.TextFormat.RichText)
         self.setMinimumHeight(32)
-        self.count_lbl.setText("- 88 Items !")     # room for a two-digit count: the width never changes
+        self.count_lbl.setText("- 88/99 Items !")  # room for two-digit counts: the width never changes
         self.setFixedWidth(self.layout().sizeHint().width() + 8)
         self._cleared = QTimer(self)
         self._cleared.setSingleShot(True)
@@ -928,7 +928,8 @@ class TrashCacheButton(QPushButton):
         """``auto_at``: the auto-clear threshold (0 = off); one more movie than that clears it."""
         self.n, self.auto_at = n, auto_at
         near = bool(auto_at) and n >= auto_at
-        self.count_lbl.setText(f"- {n} Item{'s' if n != 1 else ''}" +
+        shown = f"{n}/{auto_at}" if auto_at else f"{n}"            # 2/3: how full it is
+        self.count_lbl.setText(f"- {shown} Item{'s' if (n != 1 or auto_at) else ''}" +
                                (f" <b style='color:{theme.PILLS['warn'][0]}'>!</b>" if near else ""))
         if not self._cleared.isActive():
             self.setEnabled(n > 0)
@@ -942,10 +943,13 @@ class TrashCacheButton(QPushButton):
             tip += f"\nIt's cleared automatically when it holds more than {auto_at} (Settings → General)."
         self.setToolTip(tip)
 
-    def show_cleared(self, ms: int = 2600):
-        """Auto-cleared: "Trash Cleared!" in the box for a moment, with a gentle neutral pulse."""
+    def show_cleared(self, freed: str = "", ms: int = 3000):
+        """Auto-cleared: "Trash Cleared!" (and how much space it freed) in the box for a moment, with a
+        gentle neutral pulse."""
         self.text_lbl.setText("Trash Cleared!")
-        self.count_lbl.hide()
+        self.count_lbl.setText(f"−{freed}" if freed else "")     # how much space it freed (faint)
+        self.count_lbl.setToolTip("")
+        self.setToolTip(f"The Trash Cache was cleared automatically: {freed} freed on this PC" if freed else "")
         self.setEnabled(True)                # (drawn normally while the message shows)
         theme.pulse(self, theme.NEUTRAL_PULSE, times=2, ms=600)
         self._cleared.start(ms)
@@ -1536,8 +1540,10 @@ class LibraryPage(QWidget):
         at = self._auto_clear_at()
         if at and len(self.trash_packages()) > at:    # over the threshold: clear it (this PC only)
             self.log(f"The Trash Cache held more than {at} movies: clearing it automatically")
+            freed = sum(f.stat().st_size for p in self.trash_packages()      # everything in their folders
+                        for f in p.folder.rglob("*") if f.is_file())
             self.delete_trash()
-            self.trash_btn.show_cleared()
+            self.trash_btn.show_cleared(_size(freed))
         else:
             theme.pulse(self.trash_btn, theme.NEUTRAL_PULSE, times=2, ms=500)
 
