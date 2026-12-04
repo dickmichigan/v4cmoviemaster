@@ -3385,7 +3385,7 @@ class QueueLine(QWidget):
         super().leaveEvent(e)
 
     def _tip(self):
-        verb = "encoded" if self.what == "encode" else "uploaded"
+        verb = {"encode": "encoded", "upload": "uploaded"}.get(self.what, "encoded and uploaded")
         self.setToolTip({"done": f"Queue finished here. Movies below the line weren't {verb}.",
                          "running": f"The queue stops here: movies above it are {verb} in order, the "
                                     f"ones below wait. Drag it, or the cards, to change that."}.get(

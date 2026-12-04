@@ -1,4 +1,5 @@
-"""Library tab: encoded packages on this PC (left) and movies on the Bunny.net server (right)."""
+"""The Library page (the app's one page): the queue and the encoded movies on this PC (left), and the
+movies on the Bunny.net server (right)."""
 
 from __future__ import annotations
 
@@ -75,6 +76,7 @@ def _empty_state(title: str, text: str) -> QFrame:
     lay.addWidget(d)
     lay.addStretch(2)
     f.desc = d  # type: ignore[attr-defined]
+    f.title = t  # type: ignore[attr-defined]
     return f
 
 
@@ -322,17 +324,19 @@ class PackageRow(_Row):
         elif up and listed and up_remote in server.problems:
             self.set_state("Incomplete on server", "warn", f"Uploaded {_date(up.get('uploaded_at', ''))}, but the "
                            "server copy has a problem (see its card on the right). Uploading again fixes it.")
-        elif up:
+        elif up and listed:                      # uploaded from here, and the server has it: linked
+            self.set_state("Linked", "copy", f"Uploaded {_date(up.get('uploaded_at', ''))} as /{up_remote}\n"
+                                             f"{up.get('manifest_url', '')}")
+            linked = True
+            self.set_linked(True, f"On the server as /{up_remote}: its card on the right has a plug too")
+        elif up:                                 # (the server hasn't been checked yet)
             self.set_state(f"Uploaded {_date(up.get('uploaded_at', ''))}", "copy", up.get("manifest_url", ""))
-            if listed:
-                linked = True
-                self.set_linked(True, f"On the server as /{up_remote}: its card on the right has a plug too")
         elif on_server:
             self.set_state("On server (not from here)", "info",
                            "A folder with this name exists on the server, but this package wasn't uploaded "
                            "from this PC. Uploading replaces the files.")
         else:
-            self.set_state("Ready to upload", "neutral")
+            self.set_state("Ready", "neutral", "Encoded and ready: running the queue uploads it")
         if not linked:
             self.set_linked(False)
 
@@ -418,12 +422,13 @@ class ServerRow(_Row):
         elif missing:
             self.set_state("Files missing", "warn", "The manifest links to files that aren't in this folder:\n"
                            + "\n".join(missing[:8]))
-        elif in_library:                         # healthy: green, like an uploaded card on the left
-            self.set_state("Live · in library", "copy",
-                           f"{e.manifest_url}\nThis movie's package is in the local library")
+        elif in_library:                         # healthy, and on this PC too: linked, as its card on the left
+            self.set_state("Linked", "copy",
+                           f"{e.manifest_url}\nThis movie's package is on this PC too")
             self.set_linked(True, "This movie's package is on this PC: its card on the left has a plug too")
-        else:
-            self.set_state("Live", "copy", e.manifest_url)
+        else:                                    # healthy, live on the server (not on this PC)
+            self.set_state("Ready", "copy", f"{e.manifest_url}\nLive on the server. Not on this PC: the "
+                                            "arrow downloads it")
 
     def _as_folder(self, e: lib.ServerEntry):
         """A folder to open (none of a movie's files in it): no status, a big faint folder behind it;
@@ -902,6 +907,7 @@ class LibraryPage(QWidget):
         self.sig.download_progress.connect(self._on_download_progress)
         self.sig.downloaded.connect(self._on_downloaded)
         self.server_base = ""                 # base path of the last listing
+        self._just_uploaded: set[str] = set()  # remote folders uploaded since the last listing
         self._etas: dict[str, Eta] = {}       # package name -> time left of its running upload
 
         outer = QVBoxLayout(self)
@@ -912,24 +918,31 @@ class LibraryPage(QWidget):
         split.setChildrenCollapsible(False)
         outer.addWidget(split, 1)
 
-        # ---------------------------------------------------------- local
+        # ---------------------------------------------------------- local: the queue and the encoded movies
+        # One list: movies waiting to be encoded (queue cards, from MainWindow) and encoded packages, with
+        # one queue line. Running the queue encodes each movie above the line and uploads it straight after.
         left = QFrame()
         left.setObjectName("Panel")
         ll = QVBoxLayout(left)
         ll.setContentsMargins(12, 12, 12, 12)
         ll.setSpacing(8)
         lh = QHBoxLayout()
-        lh.addWidget(_label("Encoded on this PC", "H2"))
+        lh.addWidget(_label("On this PC", "H2"))
         self.local_count = _label("", "Badge")
         self.local_count.hide()
         lh.addWidget(self.local_count)
         lh.addStretch(1)
         self.del_sel_btn = QPushButton("Delete selection")       # only while several cards are selected
         self.del_sel_btn.setObjectName("DeleteSel")
-        self.del_sel_btn.setToolTip("Delete the selected packages from this PC (not from the server)")
-        self.del_sel_btn.clicked.connect(lambda: self.delete_packages(self._selected_packages()))
+        self.del_sel_btn.setToolTip("Clear the selected movies from the queue, and delete the selected encoded "
+                                    "movies from this PC (not from the server; you confirm first)")
+        self.del_sel_btn.clicked.connect(self.delete_selected)
         self.del_sel_btn.hide()
         lh.addWidget(self.del_sel_btn)
+        add_btn = QPushButton("Add files…")
+        add_btn.setObjectName("Flat")
+        add_btn.clicked.connect(lambda: self.win.browse())
+        lh.addWidget(add_btn)
         rescan = QPushButton("Rescan")
         rescan.setObjectName("Flat")
         rescan.setToolTip("Re-read the output folder")
@@ -941,9 +954,7 @@ class LibraryPage(QWidget):
         lh.addWidget(open_out)
         ll.addLayout(lh)
         self.local_stack = QStackedWidget()
-        self.local_empty = _empty_state("No encoded movies yet",
-                                        "Encode movies on the Encode tab. Each finished movie becomes a "
-                                        "package here, ready to upload.")
+        self.local_empty = self._drop_here()
         self.local_stack.addWidget(self.local_empty)
         self.local_list = theme.ReorderList()      # cards and the queue line can be dragged
         self.local_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -952,8 +963,7 @@ class LibraryPage(QWidget):
         self.local_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         theme.install_card_list(self.local_list)
         self.local_list.itemSelectionChanged.connect(self._update_buttons)
-        self.local_list.itemDoubleClicked.connect(
-            lambda it: self._row_pkg(it) is not None and _open_folder(self._row_pkg(it).folder))
+        self.local_list.itemDoubleClicked.connect(self._local_double_clicked)
         self.local_list.reordered.connect(self._on_local_reordered)
         self.local_list.currentRowChanged.connect(lambda _r: self._update_buttons())
         self.local_stack.addWidget(self.local_list)
@@ -963,7 +973,8 @@ class LibraryPage(QWidget):
         self.compress_box = QCheckBox("Encrypt Filename")
         self.compress_box.setToolTip("Encrypt Filename: upload under vowel-less, lowercase file names, e.g. nght_f_th_lvng_dd_1968_1080p.mp4\n"
                                      "(folder, videos, subtitles and JSON alike), unless they already are. Files on this PC\n"
-                                     "keep their names. Only file names change: the title in the metadata stays complete.")
+                                     "keep their names. Only file names change: the title in the metadata stays complete.\n"
+                                     "(Settings → General has the same toggle for the encoded files.)")
         self.compress_box.setChecked(bool(self._settings().get("shrink_filename_upload", True)))
         PackageRow.compress_upload = self.compress_box.isChecked()
         PackageRow.on_trash = lambda p: self.delete_packages([p])
@@ -977,6 +988,19 @@ class LibraryPage(QWidget):
         self.compress_box.toggled.connect(self._compress_toggled)
         lb.addWidget(self.compress_box)
         lb.addStretch(1)
+        # encode speed: a list that opens upwards (it sits at the bottom of the window)
+        from . import encoding as enc
+        self.speed_box = theme.DropUpCombo()
+        for key, label in enc.ENCODE_SPEEDS:
+            self.speed_box.addItem(label, key)
+        self.speed_box.setToolTip("Slow (default): x264's \"slower\" preset, two passes: the best quality.\n"
+                                  "Fast: the \"medium\" preset, about twice as fast, a slightly softer picture for the\n"
+                                  "same file size. Turbo: like Fast but one pass per video stream: quickest, and the\n"
+                                  "bitrate is spent less evenly (busy scenes get worse).\n"
+                                  "Applies to movies that start encoding after you change it.")
+        self.speed_box.setCurrentIndex(max(0, self.speed_box.findData(enc.encode_speed(self._settings()))))
+        self.speed_box.currentIndexChanged.connect(lambda _i: self.win._speed_changed(self.speed_box.currentData()))
+        lb.addWidget(self.speed_box)
         ll.addLayout(lb)
         ub = QHBoxLayout()
         self.stop_btn = QPushButton("Stop")
@@ -984,31 +1008,33 @@ class LibraryPage(QWidget):
         self.stop_btn.setIcon(theme.stop_icon())
         self.stop_btn.setIconSize(QSize(15, 15))
         self.stop_btn.setMinimumHeight(34)
-        self.stop_btn.clicked.connect(self.stop_uploads)
-        self.pause_btn = theme.PauseButton("uploading")
-        self.pause_btn.toggled_pause.connect(self._pause_uploads)
+        self.stop_btn.setToolTip("Stop the queue: the encode and the upload running now are cancelled")
+        self.stop_btn.clicked.connect(lambda: self.win.stop_all())
+        self.pause_btn = theme.PauseButton("the queue")
+        self.pause_btn.toggled_pause.connect(lambda on: self.win.pause_all(on))
         self.pause_btn.setEnabled(False)
-        self.upload_btn = QPushButton("Upload")
+        self.upload_btn = QPushButton("Start")
         self.upload_btn.setObjectName("GoSoft")
         theme.go_icons(self.upload_btn, theme.play_icon, soft=True)
         self.upload_btn.setIconSize(QSize(16, 16))
         self.upload_btn.setMinimumHeight(34)
-        self.upload_btn.setToolTip("Upload the selected movie. The queue line moves under it: movies between\n"
-                                   "it and the line that aren't uploaded yet go next.")
-        self.upload_btn.clicked.connect(self.upload_selected)
-        self.upload_new_btn = QPushButton("Upload Queue")
+        self.upload_btn.setToolTip("Encode and upload the selected movie (an encoded one is just uploaded).\n"
+                                   "The queue line moves under it.")
+        self.upload_btn.clicked.connect(lambda: self.win.start_selected())
+        self.upload_new_btn = QPushButton("Run Queue")
         self.upload_new_btn.setObjectName("Go")
         theme.go_icons(self.upload_new_btn, theme.queue_icon, soft=False)
         self.upload_new_btn.setIconSize(QSize(18, 18))
         self.upload_new_btn.setMinimumHeight(34)
-        self.upload_new_btn.setToolTip("Upload every movie that isn't uploaded yet, from the top. The queue line "
-                                       "moves to the bottom.")
-        self.upload_new_btn.clicked.connect(self.upload_new)
+        self.upload_new_btn.setToolTip("Encode every movie above the queue line from the top, uploading each one as "
+                                       "soon as it's encoded\n(encoded movies that aren't on the server yet are "
+                                       "uploaded too). The queue line moves to the bottom.")
+        self.upload_new_btn.clicked.connect(lambda: self.win.run_queue())
         ub.addWidget(self.stop_btn)
         ub.addWidget(self.pause_btn)
         ub.addWidget(self.upload_btn)
         ub.addWidget(self.upload_new_btn, 1)               # takes what's left
-        self.upload_btn.setMinimumWidth(self.upload_btn.sizeHint().width() + 16)   # a little wider
+        self.upload_btn.setMinimumWidth(self.upload_btn.sizeHint().width() + 24)   # a little wider
         ll.addLayout(ub)
         split.addWidget(left)
 
@@ -1090,6 +1116,8 @@ class LibraryPage(QWidget):
         rl.addWidget(self.server_stack, 1)
         # Delete removes the selected server movies (as their trash cans do); a card's copy icon
         # copies its JSON link and double-clicking it opens the manifest
+        QShortcut(QKeySequence(Qt.Key.Key_Delete), self.local_list, activated=self.delete_selected,
+                  context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         QShortcut(QKeySequence(Qt.Key.Key_Delete), self.server_list,
                   activated=lambda: self.remove_from_server(),
                   context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -1145,7 +1173,12 @@ class LibraryPage(QWidget):
         return [self.server_list.itemWidget(i).entry for i in self.server_list.selectedItems()]
 
     def _server_state(self) -> ServerState | None:
-        return ServerState(self.server_base, self.server) if self.server is not None else None
+        if self.server is None:
+            return None
+        st = ServerState(self.server_base, self.server)
+        st.remotes |= self._just_uploaded            # (until the listing after the upload sees them)
+        st.names |= {r.rsplit("/", 1)[-1] for r in self._just_uploaded}
+        return st
 
     def _server_names(self) -> set[str] | None:
         return {e.folder for e in self.server} if self.server is not None else None
@@ -1154,76 +1187,112 @@ class LibraryPage(QWidget):
         return self._up_active or self._upload_thread is not None
 
     def _update_buttons(self):
-        self.del_sel_btn.setVisible(len(self._selected_packages()) > 1)
+        self.del_sel_btn.setVisible(len(self.local_list.selectedItems()) > 1)
         self.srv_del_sel_btn.setVisible(len(self._selected_server_all()) > 1 and not self._listing
                                         and not getattr(self, "_deleting", None))
         busy = self._uploading()
         if PackageRow.queue_busy != busy:          # cards' circling arrows follow the queue
             PackageRow.queue_busy = busy
             self._refresh_rows()
-        cur = self._row_pkg(self.local_list.currentItem())
-        self.upload_btn.setEnabled(cur is not None and not busy and not cur.missing_files())
-        new = sum(1 for p in self.packages if not p.upload)
-        self.upload_new_btn.setEnabled(not busy and new > 0)
-        self.upload_new_btn.setText("Uploading…" if busy else (f"Upload Queue ({new})" if new else "Upload Queue"))
-
-        self.stop_btn.setEnabled(busy)
-        self.pause_btn.setEnabled(busy)
-        if not busy and self.pause_btn.paused:         # the run ended: nothing left paused
-            self.pause_btn.set_paused(False)
-            UPLOAD_PAUSE.resume()
+        if hasattr(self.win, "update_run_buttons"):  # Start / Run Queue / Stop / Pause: encodes and uploads
+            self.win.update_run_buttons()
         self.refresh_btn.setEnabled(not self._listing)
         self.browse_btn.setEnabled(self._configured())
         self._update_up_btn()
 
     # ------------------------------------------------------------------ local packages
-    def reload_local(self):
-        selected = {p.name for p in self._selected_packages()}
-        cur_pkg = self._row_pkg(self.local_list.currentItem())
-        current = cur_pkg.name if cur_pkg is not None else None
+    def reload_local(self, at: dict | None = None):
+        """Read the output folder again and bring the package cards up to date, in place: queue cards
+        (movies still to encode, see MainWindow) share this list and are left alone. New packages come
+        in at the top, or at the row given in ``at`` ({package folder: row}: a movie just encoded takes
+        its queue card's place)."""
         self.packages = lib.scan(self._settings().get("output_dir", ""))
-        progress = {name: row.upload_progress for name, (_i, row) in self._rows.items()}
-        keep = self.local_list.verticalScrollBar().value()
-        self.local_list.clear()
-        self._rows.clear()
-        self._line_item = None
+        lst = self.local_list
         state = self._server_state()
         by_name = {p.name: p for p in self.packages}
-        # Your order (cards dragged around, the queue line) is kept; new packages come in at the top.
-        kept = [n for n in self._order if n in by_name or n == theme.LINE_KEY]
-        order = [p.name for p in self.packages if p.name not in self._order] + kept
-        if self.packages and theme.LINE_KEY not in order:
-            order.append(theme.LINE_KEY)               # the neutral queue line, at the bottom by default
-        if not self.packages:
-            order = []                                  # nothing to queue: no line on its own
-        self._order = order
-        for name in order:
-            if name == theme.LINE_KEY:
-                self._add_line_row()
+        for r in range(lst.count() - 1, -1, -1):          # cards of packages that are gone
+            key = lst.item(r).data(Qt.ItemDataRole.UserRole)
+            if isinstance(key, str) and key != theme.LINE_KEY and key not in by_name:
+                self._rows.pop(key, None)
+                lst.takeItem(r)
+        at = {str(Path(k).resolve()).lower(): v for k, v in (at or {}).items()}
+        for p in self.packages:
+            entry = self._rows.get(p.name)
+            if entry is not None:
+                entry[1].pkg = p
+                entry[1].refresh(state)
                 continue
-            p = by_name[name]
             row = PackageRow(p)
-            row.upload_progress = progress.get(p.name)
             row.refresh(state)
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, p.name)
             item.setSizeHint(QSize(100, _Row.HEIGHT))
-            self.local_list.addItem(item)
-            self.local_list.setItemWidget(item, row)
+            pos = at.get(str(Path(p.folder).resolve()).lower(), 0)
+            lst.insertItem(max(0, min(pos, lst.count())), item)
+            lst.setItemWidget(item, row)
             self._rows[p.name] = (item, row)
-            if p.name == current:
-                self.local_list.setCurrentItem(item)
-            if p.name in selected:
-                item.setSelected(True)
-        self.local_list._sync_cards()
-        self.local_list.verticalScrollBar().setValue(keep)
-        n = len(self.packages)
-        total = sum(p.size_bytes() for p in self.packages)
-        self.local_count.setText(f"{n} movie{'s' if n != 1 else ''} · {_size(total)}" if n else "")
-        self.local_count.setVisible(bool(n))
-        self.local_stack.setCurrentIndex(1 if n else 0)
+        self._ensure_line()
+        lst._sync_cards()
+        self._sync_local_order()
+        self.update_counts()
         self.count_changed.emit(sum(1 for p in self.packages if not p.upload))
         self._update_buttons()
+
+    def _queue_jobs(self) -> list:
+        return list(getattr(self.win, "jobs", []))
+
+    def update_counts(self):
+        """The badge over the list, the empty state, and the queue line hidden while there's nothing."""
+        jobs = self._queue_jobs()
+        n = len(self.packages)
+        total = sum(p.size_bytes() for p in self.packages)
+        parts = ([f"{len(jobs)} to encode"] if jobs else []) + \
+                ([f"{n} encoded · {_size(total)}"] if n else [])
+        self.local_count.setText(" · ".join(parts))
+        self.local_count.setVisible(bool(parts))
+        any_cards = bool(jobs or n)
+        self.local_stack.setCurrentIndex(1 if any_cards else 0)
+        if self._line_item is not None:
+            # Nothing queued: hide the queue line (and reset it) rather than removing its row. Taking the
+            # list's last row out crashed PySide6 (removing the last movie closed the app).
+            row = self.local_list.row(self._line_item)
+            if not any_cards and not self.local_list.isRowHidden(row):
+                self.local_list.setRowHidden(row, True)
+                self._set_line_state("idle")
+            elif any_cards and self.local_list.isRowHidden(row):
+                self.local_list.setRowHidden(row, False)
+
+    def _drop_here(self) -> QFrame:
+        """The empty list: drop movies anywhere (or browse for them)."""
+        empty = QFrame()
+        empty.setStyleSheet(f"QFrame {{ border: 2px dashed {theme.BORDER_HI}; border-radius: {theme.RADIUS_CARD}px;"
+                            f" background: {theme.PANEL_HI}; }} QLabel {{ border: none; }}")
+        el = QVBoxLayout(empty)
+        el.addStretch(1)
+        for text, name in (("Drop movies anywhere", "H2"),
+                           ("mkv · mp4 · m2ts · avi · mov · vob · or whole folders", "Muted"),
+                           ("They're encoded, then uploaded to your server, one after another. "
+                            "Encoded movies in the output folder show here too.", "Faint")):
+            lb = _label(text, name, wrap=True)
+            lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            el.addWidget(lb)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(lambda: self.win.browse())
+        bl = QHBoxLayout()
+        bl.addStretch(1)
+        bl.addWidget(browse)
+        bl.addStretch(1)
+        el.addSpacing(6)
+        el.addLayout(bl)
+        el.addStretch(2)
+        return empty
+
+    def _local_double_clicked(self, item: QListWidgetItem):
+        p = self._row_pkg(item)
+        if p is not None:
+            _open_folder(p.folder)
+        elif hasattr(self.win, "_open_item"):
+            self.win._open_item(item)
 
     def _refresh_rows(self):
         state = self._server_state()
@@ -1236,6 +1305,11 @@ class LibraryPage(QWidget):
             _open_folder(sel[0].folder)
 
     def delete_selected(self):
+        """Delete selection / the Delete key: queue cards are cleared from the list (no files touched),
+        encoded movies are deleted from this PC (you confirm first)."""
+        jobs = self.win._selected_jobs() if hasattr(self.win, "_selected_jobs") else []
+        if jobs:
+            self.win._remove(jobs)
         self.delete_packages(self._selected_packages())
 
     def delete_packages(self, sel: list):
@@ -1261,58 +1335,66 @@ class LibraryPage(QWidget):
 
     # ------------------------------------------------------------------ uploading
     # ------------------------------------------------------------------ upload queue + line
-    def _add_line_row(self):
+    def _ensure_line(self):
+        """The one queue line (for encoding and uploading alike), at the bottom when first made."""
+        if self._line_item is not None:
+            return
         self._line_item = QListWidgetItem()
         self._line_item.setData(Qt.ItemDataRole.UserRole, theme.LINE_KEY)
         self._line_item.setSizeHint(QSize(100, theme.QueueLine.HEIGHT))
         self.local_list.addItem(self._line_item)
-        line = theme.QueueLine("upload")
-        line.set_state(self._line_state)
-        self.local_list.setItemWidget(self._line_item, line)
+        self.line = theme.QueueLine("queue")
+        self.line.set_state(self._line_state)
+        self.local_list.setItemWidget(self._line_item, self.line)
 
     def _set_line_state(self, state: str):
         self._line_state = state
         if self._line_item is not None:
-            self.local_list.itemWidget(self._line_item).set_state(state)
+            self.line.set_state(state)
 
     def _on_local_reordered(self):
         moved_line = self.local_list.last_moved is self._line_item
         self._sync_local_order()
+        if hasattr(self.win, "_sync_order"):
+            self.win._sync_order()               # the queue cards' order (and where the line is)
         if moved_line and self._line_state == "done":   # the finished (green) line moved: neutral again
             self._set_line_state("idle")
+        self._update_buttons()                  # Run Queue counts what's above the line
 
     def _sync_local_order(self):
-        """After a drag: the list is the new order (cards and the queue line)."""
-        order = []
-        for r in range(self.local_list.count()):
-            it = self.local_list.item(r)
-            if it is self._line_item:
-                order.append(theme.LINE_KEY)
-            else:
-                p = self._row_pkg(it)
-                if p is not None:
-                    order.append(p.name)
-        self._order = order
+        """The list is the order (queue cards, packages and the queue line)."""
+        self._order = self._list_keys()
+
+    def _list_keys(self) -> list:
+        lst = self.local_list
+        return [lst.item(r).data(Qt.ItemDataRole.UserRole) for r in range(lst.count())]
+
+    def place_line_under(self, item: QListWidgetItem | None):
+        """Put the queue line under this card (or at the bottom)."""
+        self._ensure_line()
+        lst = self.local_list
+        src = lst.row(self._line_item)
+        dest = lst.row(item) + 1 if item is not None and lst.row(item) >= 0 else lst.count()
+        lst.move_row(src, dest)
+        self._sync_local_order()
+        if hasattr(self.win, "_sync_order"):
+            self.win._sync_order()
 
     def _place_line(self, after: str | None):
-        """Put the upload queue line under the package ``after`` (or at the bottom)."""
-        order = [n for n in self._order if n != theme.LINE_KEY]
-        if after in order:
-            order.insert(order.index(after) + 1, theme.LINE_KEY)
-        else:
-            order.append(theme.LINE_KEY)
-        self._order = order
-        self.reload_local()
+        """Put the queue line under the package ``after`` (or at the bottom)."""
+        entry = self._rows.get(after) if after else None
+        self.place_line_under(entry[0] if entry else None)
 
     def _upload_range(self) -> list[str]:
-        """Package names the running queue may still take: from the one it continues from down to
-        the queue line (or a fixed list given by an older caller)."""
+        """Package names the running queue may still take: from the card it continues from (a package,
+        or the queue card of a movie still being encoded) down to the queue line (or a fixed list
+        given by an older caller)."""
         if self._up_explicit is not None:
             return list(self._up_explicit)
-        names = self._order
-        stop = names.index(theme.LINE_KEY) if theme.LINE_KEY in names else len(names)
-        start = names.index(self._up_anchor) if self._up_anchor in names[:stop] else 0
-        return [n for n in names[start:stop] if n != theme.LINE_KEY]
+        keys = self._list_keys()
+        stop = keys.index(theme.LINE_KEY) if theme.LINE_KEY in keys else len(keys)
+        start = keys.index(self._up_anchor) if self._up_anchor in keys[:stop] else 0
+        return [k for k in keys[start:stop] if isinstance(k, str) and k in self._rows]
 
     def _eligible(self, p: lib.Package) -> bool:
         if p.data.get("local_files_removed") or p.missing_files():
@@ -1324,7 +1406,8 @@ class LibraryPage(QWidget):
         self.upload_one(self._row_pkg(self.local_list.currentItem()) or next(iter(self._selected_packages()), None))
 
     def upload_one(self, p: lib.Package | None):
-        """Upload this movie now (▶ Upload, or a card's circling arrows); the line moves under it."""
+        """Upload this movie now (▶ Start on an encoded movie, or a card's circling arrows); the line
+        moves under it."""
         if p is None or self._uploading():
             return
         self._place_line(p.name)
@@ -1332,12 +1415,43 @@ class LibraryPage(QWidget):
         self._start_uploads()
 
     def upload_new(self):
-        """☰▶ Upload Queue: every movie not uploaded yet, from the top; the line moves to the bottom."""
+        """Every movie not uploaded yet, from the top; the line moves to the bottom."""
         if self._uploading():
             return
         self._place_line(None)
         self._up_anchor, self._up_first, self._up_explicit = None, None, None
         self._start_uploads()
+
+    def begin_pipeline(self, anchor=None) -> bool:
+        """Running the queue (MainWindow): upload what's above the line that isn't on the server yet, and
+        each movie the running encode finishes, as soon as it's there. ``anchor``: the card the run
+        starts at (a package name, or a queue card's key), None for the top. Without Bunny.net set up
+        nothing is uploaded: encoded movies stay Ready."""
+        if self._uploading():
+            return True
+        if not self._configured():
+            self.log("Bunny.net isn't set up (Settings → Bunny.net): movies are encoded and stay Ready.")
+            return False
+        self._up_anchor, self._up_first, self._up_explicit = anchor, None, None
+        return self._start_uploads(wait=True)
+
+    def package_encoded(self, job_key, name: str):
+        """A queue card became this package (its movie was just encoded): the run carries on from it,
+        and uploads it now if nothing else is uploading."""
+        if self._up_anchor == job_key:
+            self._up_anchor = name
+            if self._up_first is None and self._up_explicit is None:
+                self._up_first = name
+        self.kick()
+
+    def kick(self):
+        """The encodes moved on: take the next upload if none is running (or finish the run)."""
+        if self._up_active and self._upload_thread is None:
+            self._upload_next()
+
+    def _encoding(self) -> bool:
+        enc = getattr(self.win, "encoding", None)
+        return bool(enc and enc())
 
     def _enqueue(self, pkgs: list[lib.Package]):
         """Upload exactly these packages, in this order (kept for scripts and older callers)."""
@@ -1346,7 +1460,9 @@ class LibraryPage(QWidget):
         self._up_anchor, self._up_first, self._up_explicit = None, None, [p.name for p in pkgs]
         self._start_uploads()
 
-    def _start_uploads(self):
+    def _start_uploads(self, wait: bool = False) -> bool:
+        """Start the upload run. ``wait``: the queue is also encoding, so the run waits for each movie
+        it encodes rather than ending when nothing is left to upload yet."""
         s = self._settings()
         if not all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname")):
             if hasattr(self.win, "remind_credentials"):
@@ -1354,21 +1470,24 @@ class LibraryPage(QWidget):
             else:
                 QMessageBox.warning(self, "Bunny.net", "Set the storage zone, password and CDN hostname in "
                                     "Settings → Bunny.net first.")
-            return
+            return False
         by_name = {p.name: p for p in self.packages}
         todo = [by_name[n] for n in self._upload_range() if n in by_name and self._eligible(by_name[n])]
-        if not todo:
-            self.log("Nothing to upload between here and the queue line.")
-            return
+        if not todo and not (wait and self._encoding()):
+            if not wait:
+                self.log("Nothing to upload between here and the queue line.")
+            return False
         self._up_active, self._up_stopped = True, False
         self._up_tried, self._up_opts = set(), {}
         self._cancel.clear()
         self._run = {"total": len(todo), "done": 0, "errors": 0}
-        self.activity.emit(len(todo), 0.0)
+        if todo:
+            self.activity.emit(len(todo), 0.0)
+            self.log(f"Uploading {len(todo)} package{'s' if len(todo) > 1 else ''}…")
         self._set_line_state("running")
-        self.log(f"Uploading {len(todo)} package{'s' if len(todo) > 1 else ''}…")
         self._update_buttons()
         self._upload_next()
+        return True
 
     def _upload_next(self):
         """Start the next package between the current one and the queue line (asked about
@@ -1414,6 +1533,9 @@ class LibraryPage(QWidget):
             self._upload_thread.start()
             self._update_buttons()
             return
+        if self._encoding() and not self._cancel.is_set() and not self._up_stopped:
+            self._update_buttons()               # the next one is still being encoded: wait for it
+            return
         self._finish_uploads()
 
     def _finish_uploads(self):
@@ -1423,8 +1545,10 @@ class LibraryPage(QWidget):
         if self._run["total"]:
             self.activity_finished.emit(self._run["errors"], self._run["total"])
         self._run = {"total": 0, "done": 0, "errors": 0}
-        # Reached the queue line: it turns green until the next start (stopped: grey again).
-        self._set_line_state("idle" if stopped else "done")
+        # Reached the queue line: it turns green until the next start (stopped: grey again). While
+        # movies are still being encoded the line stays as it is (MainWindow sets it when they're done).
+        if not self._encoding():
+            self._set_line_state("idle" if stopped else "done")
         self._update_buttons()
         self.log("Uploads stopped." if stopped else "Uploads finished.")
 
@@ -1640,7 +1764,9 @@ class LibraryPage(QWidget):
             row.set_state(text + (f" · {speed}" if speed else "") + (f" · {left}" if left else ""), "running")
 
     def _on_uploaded(self, name: str, rec: dict):
-        self.log(f"✔ {name} is live: {rec.get('manifest_url')}")
+        self.log(f"✔ {name} is uploaded and linked: {rec.get('manifest_url')}")
+        if rec.get("remote_folder"):
+            self._just_uploaded.add(rec["remote_folder"])
         if not self.isVisible():                    # finished while you were on another tab
             self._unseen.add(name)
         self._run_step()
@@ -1692,6 +1818,7 @@ class LibraryPage(QWidget):
             return
         s = self._settings()
         if not all(s.get(k) for k in ("bunny_storage_zone", "bunny_storage_password", "bunny_cdn_hostname")):
+            self.server_empty.title.setText("Server not set up")
             self.server_empty.desc.setText("Bunny.net isn't set up yet. Add your storage zone, password and "
                                            "CDN hostname in Settings → Bunny.net.")
             self.server_stack.setCurrentIndex(0)
@@ -1718,10 +1845,12 @@ class LibraryPage(QWidget):
             self.checked_lbl.setText("Check failed")
             self.log(f"Server check failed: {err}")
             if self.server is None:
+                self.server_empty.title.setText("Server not reached")
                 self.server_empty.desc.setText(f"Couldn't reach the server:\n{err}")
         else:
             self.server = entries
             self.server_base = self._listing_base
+            self._just_uploaded -= {e.remote for e in entries}   # the listing sees them now
             self.server_checked_at = datetime.now()
             self.checked_lbl.setText(f"Checked {self.server_checked_at:%H:%M:%S}")
             self._render_server()
@@ -1776,6 +1905,7 @@ class LibraryPage(QWidget):
         self.server_count.setText(" · ".join(parts))
         self.server_count.setVisible(bool(n))
         if not n:
+            self.server_empty.title.setText("Empty folder")
             self.server_empty.desc.setText(
                 "This folder is empty." + (" The ↑ button goes back up." if self.server_base else "") +
                 " Movies you upload are put here.")
@@ -1861,6 +1991,7 @@ class LibraryPage(QWidget):
 
     def _folder_changed(self):
         """The storage zone or base folder changed: forget the old listing and list again."""
+        self._just_uploaded.clear()
         self.update_folder_label()
         self.reload_profiles()
         self.server = None

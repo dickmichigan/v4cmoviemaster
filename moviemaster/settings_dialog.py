@@ -703,7 +703,7 @@ class SettingsPage(QWidget):
         self.encrypt_encode.setToolTip("e.g. nght_f_th_lvng_dd_1968_1080p.mp4: lowercase, underscores for spaces\n"
                                        "(folder, videos, subtitles and JSON alike).\n"
                                        "Only the file names change: the title in the metadata and manifest stays "
-                                       "complete. (The Upload tab has its own toggle for uploads.)")
+                                       "complete. (The Library has its own toggle for uploads, under the list.)")
         self.encrypt_encode.setChecked(bool(self.s.get("shrink_filename_encode", True)))
         f.addRow("", self.encrypt_encode)
         self.delete_local = QCheckBox("Delete local encoded video/subtitle files after a successful upload")
@@ -1281,7 +1281,7 @@ class SettingsPage(QWidget):
         kl.addWidget(sh)
         kl.addWidget(QLabel("Account API key:"))
         f.addRow(key_lbl, _hinted(self.bunny_api, "Optional. Used only to clear the CDN cache when you remove or replace a movie on the server, so the old files stop playing straight away instead of when their cache runs out. This is your account's API key, not the storage password."))
-        self.auto_refresh = QCheckBox("Refresh the server list whenever the Upload tab is opened")
+        self.auto_refresh = QCheckBox("Refresh the server list whenever you come back to the Library")
         self.auto_refresh.setChecked(self.s.get("library_auto_refresh", True))
         f.addRow("", self.auto_refresh)
         test = QPushButton("Test connection")

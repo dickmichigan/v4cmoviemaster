@@ -19,7 +19,7 @@ from requests.adapters import HTTPAdapter
 from .config import BUNNY_REGIONS
 from .ffmpeg_tools import Cancelled, PauseGate
 
-UPLOAD_PAUSE = PauseGate()          # the Upload tab's Pause button: uploads hold between chunks
+UPLOAD_PAUSE = PauseGate()          # the Library's Pause button: uploads hold between chunks
 
 CHUNK = 1024 * 1024
 
@@ -53,7 +53,7 @@ class _ProgressFile:
         data = self._f.read(CHUNK)
         self._done += len(data)
         now = time.monotonic()
-        # progress at most ~10 times a second (each one is a repaint on the Upload tab)
+        # progress at most ~10 times a second (each one is a repaint in the Library)
         if self._on_progress and self._size and (now - self._last >= 0.1 or self._done >= self._size):
             self._last = now
             self._on_progress(self._done / self._size)

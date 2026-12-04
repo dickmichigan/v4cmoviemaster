@@ -142,7 +142,7 @@ class PauseGate:
                     pass
 
 
-ENCODE_PAUSE = PauseGate()          # the Encode tab's Pause button
+ENCODE_PAUSE = PauseGate()          # the Library's Pause button
 
 
 

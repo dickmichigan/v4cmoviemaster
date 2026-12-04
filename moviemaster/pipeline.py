@@ -1,6 +1,6 @@
 """The per-movie encode job: probe -> metadata -> encode x2 -> subtitles -> package folder.
 
-Uploading is a separate step (library.upload_package), started from the Library tab.
+Uploading is a separate step (library.upload_package): running the queue uploads each movie once it's encoded.
 """
 
 from __future__ import annotations
@@ -326,7 +326,6 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
                  "subtitle_edits": [sorted(s.get("_edits", ())) for s in subs]},
     )
     lib.write_package(work, data)
-    rep.log(f"Package ready: {work} ({len(outputs)} videos, {len(subs)} subtitles). "
-            f"Upload it from the Upload tab.")
+    rep.log(f"Package ready: {work} ({len(outputs)} videos, {len(subs)} subtitles).")
     rep.stage("Done", 1.0)
     return {"folder": str(work), "title": meta["title"], "year": meta["year"]}

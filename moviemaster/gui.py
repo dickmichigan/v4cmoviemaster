@@ -14,12 +14,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QEventLoop, QObject, QPoint, QSize, Qt, QThread, QTimer, Signal
 from html import escape
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
-    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
-    QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QListWidgetItem, QMainWindow, QMessageBox,
+    QPushButton, QScrollArea, QSizePolicy, QSpinBox,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from . import APP_NAME, __version__
@@ -51,7 +51,7 @@ def job_eta_text(job) -> str:
 ANALYZING, READY, BAD, RUNNING, DONE, FAILED, CANCELLED = (
     "analyzing", "ready", "bad", "running", "done", "failed", "cancelled")
 EDITABLE = {READY, FAILED, CANCELLED}
-STATE_PILL = {ANALYZING: ("info", "Analyzing"), READY: ("neutral", "Ready"), BAD: ("error", "Can't read"),
+STATE_PILL = {ANALYZING: ("info", "Analyzing"), READY: ("neutral", "Queued"), BAD: ("error", "Can't read"),
               RUNNING: ("running", "Working"), DONE: ("copy", "Encoded"), FAILED: ("error", "Failed"),
               CANCELLED: ("warn", "Cancelled")}
 
@@ -296,7 +296,7 @@ class JobItem(CardRow):
         j = self.job
         self.clear_btn.set_kind("cancel",
             "Cancel this encode (the queue moves on to the next movie)" if j.state == RUNNING else
-            "Clear from the list (the encoded movie is kept in the Upload tab)" if j.state == DONE else
+            "Clear from the list (the encoded movie is kept)" if j.state == DONE else
             "Clear from the list (no files are touched)")
         done = j.state == DONE and bool((j.result or {}).get("folder"))
         self.trash.set_kind("trash", "Delete the encoded movie from this PC, and clear it from the list" if done
@@ -327,7 +327,7 @@ class JobItem(CardRow):
         if j.state == RUNNING:
             self.title.set_editable(False, why_not="Can't rename while it's encoding")
         elif j.state == DONE:
-            self.title.set_editable(False, why_not="Encoded: rename it in the Upload tab")
+            self.title.set_editable(False, why_not="Encoded: rename it on its encoded card")
         else:
             self.title.set_editable(True, title_only)
         self.file.setText(Path(j.path).name)
@@ -939,7 +939,6 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self._keys_checking: set[str] = set()
-        self._unseen_done: set[int] = set()       # movies that finished while another tab was shown
         self._tool_states: dict[str, str] = {}
         self._bunny_shield = False
         self._admin_checked.connect(self._update_tool_pills)
@@ -997,32 +996,28 @@ class MainWindow(QMainWindow):
         ver_lbl.setToolTip(_upd.build_tooltip())
         tl.addWidget(ver_lbl)
         tl.addSpacing(18)
-        self.nav_encode = theme.NavButton("Encode")
-        self.nav_library = theme.NavButton("Upload")
-        # Each tab gets an (error) badge and a status badge: queue progress while busy, ✔ when done.
-        self.badges: list[tuple[theme.TabBadge, theme.TabBadge]] = []
-        self._badge_timers: list[QTimer] = []
-        for i, b in enumerate((self.nav_encode, self.nav_library)):
-            b.clicked.connect(lambda _=False, i=i: self.show_page(i))
-            tl.addWidget(b)
-            err, st = theme.TabBadge(20, "error"), theme.TabBadge(20)
-            st.pause_key = ("encode", "upload")[i]
-            b.add_badge(err)            # inside the tab button, red ! left of the status circle
-            b.add_badge(st)
-            self.badges.append((err, st))
-            tm = QTimer(self)
-            tm.setSingleShot(True)
-            tm.timeout.connect(lambda i=i: self._clear_badges(i, only_finished=True))
-            self._badge_timers.append(tm)
+        # One page: the Library (the queue and the encoded movies, and the server). Its tab gets an (error)
+        # badge and a status badge: queue progress while busy (encodes and uploads), ✔ when done.
+        self.nav_library = theme.NavButton("Library")
+        self.nav_library.clicked.connect(lambda: self.show_page(0))
+        tl.addWidget(self.nav_library)
+        err, st = theme.TabBadge(20, "error"), theme.TabBadge(20)
+        st.pause_key = "encode"
+        self.nav_library.add_badge(err)          # inside the tab button, red ! left of the status circle
+        self.nav_library.add_badge(st)
+        self.badges = [(err, st)]
+        self._badge_timer = QTimer(self)
+        self._badge_timer.setSingleShot(True)
+        self._badge_timer.timeout.connect(lambda: self._clear_badges(0, only_finished=True))
         self.nav_settings = theme.NavButton("Settings")
         self.update_badge = theme.TabBadge(20)          # up arrow: an update is waiting (Settings → Updates)
         self.nav_settings.add_badge(self.update_badge)
         # clicked while its page is still being built: the tab turns process yellow (see _build_settings_page)
         self._settings_building = False
-        self.nav_settings.clicked.connect(lambda: self.show_page(2))
+        self.nav_settings.clicked.connect(lambda: self.show_page(1))
         self.nav_settings.installEventFilter(self)   # hover: start building the page before the click
         tl.addWidget(self.nav_settings)
-        self.nav_encode.setChecked(True)
+        self.nav_library.setChecked(True)
         tl.addStretch(1)
         # The status pills (FFmpeg, OCR, OpenSubtitles, OMDb, Bunny.net) were replaced by one glowing
         # status dot; _update_tool_pills still works out each one's state (Settings' tabs and the
@@ -1032,186 +1027,33 @@ class MainWindow(QMainWindow):
         tl.addWidget(self.status_dot)
         root.addWidget(top)
 
-        # ---- body
-        split = QSplitter(Qt.Orientation.Horizontal)
-        split.setHandleWidth(10)
-        split.setChildrenCollapsible(False)
-        wrap = QWidget()
-        wl = QHBoxLayout(wrap)
-        wl.setContentsMargins(0, 12, 0, 12)
-        wl.addWidget(split)
+        # ---- body: the Library page (page 0) and Settings (page 1, built when first opened)
         self.pages = QStackedWidget()
-        self.pages.addWidget(wrap)
         self.library = LibraryPage(self)
         self.library.count_changed.connect(self._library_count)
         self.library.activity.connect(lambda n, p: self._badge_busy(1, n, p))
         self.library.activity_finished.connect(lambda errs, total: self._badge_finished(
             1, errs, f"{total - errs} of {total} uploaded" + (f", {errs} failed" if errs else "")))
         self.pages.addWidget(self.library)
-        self.settings_host = QWidget()           # page 2: Settings (built when first opened)
+        self.settings_host = QWidget()
         self.settings_lay = QVBoxLayout(self.settings_host)
         self.settings_lay.setContentsMargins(0, 0, 0, 0)
         self.settings_page = None
         self.pages.addWidget(self.settings_host)
         root.addWidget(self.pages, 1)
 
-        # left: queue
-        left = QFrame()
-        left.setObjectName("Panel")
-        ll = QVBoxLayout(left)
-        ll.setContentsMargins(12, 12, 12, 12)
-        ll.setSpacing(8)
-        lh = QHBoxLayout()
-        lh.addWidget(_label("Queue", "H2"))
-        self.count_lbl = _label("", "Badge")
-        lh.addWidget(self.count_lbl)
-        lh.addStretch(1)
-        self.del_sel_btn = QPushButton("Delete selection")       # only while several cards are selected
-        self.del_sel_btn.setObjectName("DeleteSel")
-        self.del_sel_btn.setToolTip("Remove the selected movies from the queue (one being encoded stays)")
-        self.del_sel_btn.clicked.connect(self.remove_selected)
-        self.del_sel_btn.hide()
-        lh.addWidget(self.del_sel_btn)
-        add_btn = QPushButton("Add files…")
-        add_btn.setObjectName("Flat")
-        add_btn.clicked.connect(self.browse)
-        lh.addWidget(add_btn)
-        self.preview_btn = QPushButton()               # ☰: hide / show the preview panel
-        self.preview_btn.setObjectName("Flat")
-        self.preview_btn.setIcon(theme.menu_icon(theme.MUTED, expanded=True))
-        self.preview_btn.setIconSize(QSize(30, 20))
-        self.preview_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.preview_btn.clicked.connect(lambda: self.set_preview_visible(not self.preview_panel.isVisible()))
-        lh.addWidget(self.preview_btn)
-        ll.addLayout(lh)
-
-        self.queue_stack = QStackedWidget()
-        empty = QFrame()
-        empty.setStyleSheet(f"QFrame {{ border: 2px dashed {theme.BORDER_HI}; border-radius: {theme.RADIUS_CARD}px;"
-                            f" background: {theme.PANEL_HI}; }} QLabel {{ border: none; }}")
-        el = QVBoxLayout(empty)
-        el.addStretch(1)
-        for text, name in (("Drop movies anywhere", "H2"),
-                           ("mkv · mp4 · m2ts · avi · mov · vob · or whole folders", "Muted")):
-            lb = _label(text, name)
-            lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            el.addWidget(lb)
-        browse = QPushButton("Browse…")
-        browse.clicked.connect(self.browse)
-        bl = QHBoxLayout()
-        bl.addStretch(1)
-        bl.addWidget(browse)
-        bl.addStretch(1)
-        el.addSpacing(6)
-        el.addLayout(bl)
-        el.addStretch(2)
-        self.queue_stack.addWidget(empty)
-        self.list = theme.ReorderList()            # cards and the queue line can be dragged
-        self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.list.setResizeMode(QListWidget.ResizeMode.Adjust)
-        theme.install_card_list(self.list)
-        self.list.currentRowChanged.connect(self._selection_changed)
-        self.list.itemDoubleClicked.connect(self._open_item)
-        self.list.reordered.connect(self._on_reordered)
-        self.list.itemSelectionChanged.connect(
-            lambda: self.del_sel_btn.setVisible(len(self._selected_jobs()) > 1))
+        # The queue cards live in the Library's list, with its encoded movies and its one queue line.
+        self.list = self.library.local_list
+        self.slow_box = self.library.speed_box
         self._subs_open = None                    # the queue card whose subtitle tracks are open (sub pill)
-        self._line_item = None                    # the queue line's row (created with the first movie)
-        self._line = None
-        self._line_at = None                      # how many movies sit above the line
         self._anchor = None                       # the movie the queue continues from
         self._anchor_pos = 0
+        self._line_at = None                      # how many queue cards sit above the line
         self._stopping = False
-        self.queue_stack.addWidget(self.list)
-        ll.addWidget(self.queue_stack, 1)
-
-        qb = QHBoxLayout()
-        qb.setSpacing(6)
-        # encode speed: a list that opens upwards (it sits at the bottom of the window)
-        self.slow_box = theme.DropUpCombo()
-        for key, label in enc.ENCODE_SPEEDS:
-            self.slow_box.addItem(label, key)
-        self.slow_box.setToolTip("Slow (default): x264's \"slower\" preset, two passes: the best quality.\n"
-                                 "Fast: the \"medium\" preset, about twice as fast, a slightly softer picture for the\n"
-                                 "same file size. Turbo: like Fast but one pass per video stream: quickest, and the\n"
-                                 "bitrate is spent less evenly (busy scenes get worse).\n"
-                                 "Applies to movies that start encoding after you change it.")
-        self.slow_box.setCurrentIndex(max(0, self.slow_box.findData(enc.encode_speed(self.settings))))
-        self.slow_box.currentIndexChanged.connect(lambda _i: self._speed_changed(self.slow_box.currentData()))
-        qb.addWidget(self.slow_box)
-        qb.addStretch(1)
-        ll.addLayout(qb)
-        run = QHBoxLayout()
-        self.cancel_btn = QPushButton("Stop")
-        self.cancel_btn.setObjectName("Danger")
-        self.cancel_btn.setIcon(theme.stop_icon())
-        self.cancel_btn.setIconSize(QSize(15, 15))
-        self.cancel_btn.setMinimumHeight(34)
-        self.cancel_btn.clicked.connect(self.stop)
-        self.cancel_btn.setEnabled(False)
-        self.pause_btn = theme.PauseButton("encoding")
-        self.pause_btn.toggled_pause.connect(self._pause_encoding)
-        self.pause_btn.setEnabled(False)
-        self.encode_btn = QPushButton("Encode")
-        self.encode_btn.setObjectName("GoSoft")
-        theme.go_icons(self.encode_btn, theme.play_icon, soft=True)
-        self.encode_btn.setIconSize(QSize(16, 16))
-        self.encode_btn.setMinimumHeight(34)
-        self.encode_btn.setToolTip("Encode the selected movie. The queue line moves under it: movies between\n"
-                                   "it and the line are encoded next.")
-        self.encode_btn.clicked.connect(lambda: self.start_single())
-        self.start_btn = QPushButton("Encode Queue")
-        self.start_btn.setObjectName("Go")
-        theme.go_icons(self.start_btn, theme.queue_icon, soft=False)
-        self.start_btn.setIconSize(QSize(18, 18))
-        self.start_btn.setMinimumHeight(34)
-        self.start_btn.setToolTip("Encode every Ready movie from the top. The queue line moves to the bottom.")
-        self.start_btn.clicked.connect(lambda: self.start())
-        run.addWidget(self.cancel_btn)
-        run.addWidget(self.pause_btn)
-        run.addWidget(self.encode_btn)
-        run.addWidget(self.start_btn, 1)                # takes what's left
-        self.encode_btn.setMinimumWidth(self.encode_btn.sizeHint().width() + 16)   # a little wider
-        ll.addLayout(run)
-        split.addWidget(left)
-
-        # right: preview + log
-        right = QFrame()
-        right.setObjectName("Panel")
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(12, 6, 12, 12)      # even margins: the tab content sits inset like a window
-        self.tabs = QTabWidget()
-        self.tabs.setObjectName("Inner")
+        self.list.currentRowChanged.connect(self._selection_changed)
+        # The preview panel is retired for now (it may come back): kept, hidden, never shown.
         self.preview = PreviewPanel(self)
-        self.preview.changed.connect(self._overrides_changed)
-        self.preview.apply_all.connect(self._apply_all)
-        self.preview.lookup.connect(self._lookup)
-        self.tabs.addTab(self.preview, "Preview")
-        self.log_view = QPlainTextEdit()
-        self.log_view.setReadOnly(True)
-        self.log_view.setMaximumBlockCount(20000)
-        f = self.log_view.font()
-        f.setFamily("Consolas")
-        self.log_view.setFont(f)
-        self.log_view.setObjectName("Log")
-        self.tabs.addTab(self.log_view, "Log")
-        rl.addWidget(self.tabs)
-        split.addWidget(right)
-        # The preview is about 40 % narrower than it used to be by default (≈ 39 % of the width), can be
-        # dragged much narrower (its defaults box goes one setting per row), and hidden with ☰. Both
-        # are remembered.
-        self.split, self.preview_panel = split, right
-        split.setStretchFactor(0, 1)
-        split.setStretchFactor(1, 1)
-        split.setSizes([800, 520])
-        split.splitterMoved.connect(lambda *_: self._split_save.start())
-        self._split_save = QTimer(self)
-        self._split_save.setSingleShot(True)
-        self._split_save.setInterval(500)
-        self._split_save.timeout.connect(self._save_split)
-        QTimer.singleShot(0, self._restore_split)
+        self.preview.hide()
 
         # drag & drop anywhere in the window
         self.overlay = DropOverlay(central)
@@ -1230,7 +1072,6 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         QApplication.instance().installEventFilter(self)
 
-        QShortcut(QKeySequence.StandardKey.Delete, self.list, activated=self.remove_selected)
         self._reload_presets()
         self._update_tool_pills()
         self._update_counts()
@@ -1238,51 +1079,67 @@ class MainWindow(QMainWindow):
         self.log_app("Ready. Drop movie files anywhere on the window.")
         QTimer.singleShot(400, self._first_run_ffmpeg_check)
         QTimer.singleShot(700, self.check_bunny)       # the status dot (and the launch reminder) follow it
+        QTimer.singleShot(900, self.library.auto_refresh)   # the server list, straight away
         self._init_updates()
 
     # ------------------------------------------------------------------ pages
+    @property
+    def _line_item(self):
+        """The queue line's row: the Library's one line (for encodes and uploads alike)."""
+        lib_ = getattr(self, "library", None)
+        return lib_._line_item if lib_ is not None else None
+
     def show_page(self, i: int):
+        """0: the Library, 1: Settings."""
         cur = self.pages.currentIndex()
-        if cur == 2 and i != 2 and not self._leave_settings():
+        if cur == 1 and i != 1 and not self._leave_settings():
             self.nav_settings.setChecked(True)      # stay: the click toggled the other tab button
-            for n, b in enumerate((self.nav_encode, self.nav_library)):
-                b.setChecked(False)
+            self.nav_library.setChecked(False)
             return
-        if i == 2 and cur != 2:
+        if i == 1 and cur != 1:
             self._ensure_settings_page(clicked=True)
         self.pages.setCurrentIndex(i)
-        self.nav_encode.setChecked(i == 0)
-        self.nav_library.setChecked(i == 1)
-        self.nav_settings.setChecked(i == 2)
-        if i < 2:
-            self._clear_badges(i, only_finished=True)
-        if i == 1 and self.settings.get("library_auto_refresh", True):
-            self.library.auto_refresh()
-        self._pulse_unseen(i)
+        self.nav_library.setChecked(i == 0)
+        self.nav_settings.setChecked(i == 1)
+        if i == 0:
+            self._clear_badges(0, only_finished=True)
+            if cur != 0:
+                if self.settings.get("library_auto_refresh", True):
+                    self.library.auto_refresh()
+                QTimer.singleShot(120, self.library.pulse_unseen)
 
-    # ------------------------------------------------------------------ tab badges
+    # ------------------------------------------------------------------ tab badge
     def _badge_busy(self, i: int, remaining: int, progress: float):
-        err, st = self.badges[i]
+        """Progress of the encodes (i = 0) or the uploads (i = 1): the Library tab's one badge shows
+        both together, weighted by the number of movies."""
+        total = len(self._encode_run()) if i == 0 else self.library._run.get("total", 0)
+        self._activity[i] = (max(1, total), progress, max(0, remaining))
+        err, st = self.badges[0]
         if st.state != "busy":
             err.clear()
-            self._badge_timers[i].stop()
-        st.set_busy(remaining, progress)
-        total = len(self._encode_run()) if i == 0 else self.library._run.get("total", 0)
-        self._activity[i] = (max(1, total), progress)
+            self._badge_timer.stop()
+        runs = [a for a in self._activity if a]
+        files = sum(a[0] for a in runs)
+        st.set_busy(sum(a[2] for a in runs), sum(a[0] * a[1] for a in runs) / files if files else 0.0)
         self._update_taskbar()
 
     def _badge_finished(self, i: int, errors: int, tip: str):
-        err, st = self.badges[i]
-        st.set_done(tip)
         self._activity[i] = None
+        self._run_errors = getattr(self, "_run_errors", 0) + errors
+        self._run_tips = getattr(self, "_run_tips", []) + [tip]
         self._taskbar_errors = self._taskbar_errors or bool(errors)
+        if any(self._activity):                 # the other half (encodes / uploads) is still going
+            self._update_taskbar()
+            return
+        err, st = self.badges[0]
+        st.set_done(" · ".join(self._run_tips))
+        if self._run_errors:
+            err.set_done(f"{self._run_errors} failed. See the log.")
+        self._run_errors, self._run_tips = 0, []
         self._update_taskbar()
-        if not any(self._activity):
-            self.request_attention()               # the bar filled up: flash until the app is focused
-        if errors:
-            err.set_done(f"{errors} failed. See the log.")
-        if self.pages.currentIndex() == i:          # already looking at it: clear after a moment
-            self._badge_timers[i].start(4000)
+        self.request_attention()                   # the bar filled up: flash until the app is focused
+        if self.pages.currentIndex() == 0:         # already looking at it: clear after a moment
+            self._badge_timer.start(4000)
 
     # ------------------------------------------------------------------ taskbar progress
     def _update_taskbar(self):
@@ -1294,8 +1151,8 @@ class MainWindow(QMainWindow):
             self._taskbar = TaskbarProgress(int(self.winId()), self)
         runs = [a for a in self._activity if a]
         if runs:
-            files = sum(n for n, _ in runs)
-            frac = sum(n * p for n, p in runs) / files
+            files = sum(a[0] for a in runs)
+            frac = sum(a[0] * a[1] for a in runs) / files
             (self._taskbar.error if self._taskbar_errors else self._taskbar.set)(frac)
         elif self._taskbar_errors and not self.isActiveWindow():
             self._taskbar.error(1.0)
@@ -1328,7 +1185,6 @@ class MainWindow(QMainWindow):
                 continue
             if item.sizeHint().height() != h:
                 item.setSizeHint(QSize(100, h))
-        self.list.doItemsLayout()
         lib = getattr(self, "library", None)
         for lst in (getattr(lib, "local_list", None), getattr(lib, "server_list", None)):
             if lst is not None:
@@ -1358,7 +1214,7 @@ class MainWindow(QMainWindow):
                 if j.state in (READY, ANALYZING, RUNNING) and j not in self._run_jobs:
                     self._run_jobs.append(j)
             self._run_jobs = [j for j in self._run_jobs if j.state not in (READY, ANALYZING) or j in rng]
-        return [j for j in self._run_jobs if j in self.jobs]
+        return [j for j in self._run_jobs if j in self.jobs or j.state == DONE]   # (encoded: now packages)
 
     def _update_encode_badge(self):
         if self.thread is None:
@@ -1371,8 +1227,9 @@ class MainWindow(QMainWindow):
         self._badge_busy(0, len(run) - finished, (finished + running) / len(run))
 
     def _library_count(self, not_uploaded: int):
-        self.nav_library.setToolTip(f"{not_uploaded} encoded movie(s) waiting to be uploaded"
-                                    if not_uploaded else "Encoded movies and the server")
+        self.nav_library.setToolTip(f"The queue, the encoded movies and the server ({not_uploaded} encoded "
+                                    "movie(s) not uploaded yet)" if not_uploaded else
+                                    "The queue, the encoded movies and the server")
 
     # ------------------------------------------------------------------ ffmpeg
     def _ffmpeg_ok(self) -> bool:
@@ -1429,7 +1286,7 @@ class MainWindow(QMainWindow):
         t = ev.type()
         if t not in _DRAG_EVENTS:                 # fast exit: this filter sees every event in the app
             if t == QEvent.Type.Enter and obj is getattr(self, "nav_settings", None) \
-                    and self.pages.currentIndex() != 2:
+                    and self.pages.currentIndex() != 1:
                 QTimer.singleShot(0, self._ensure_settings_page)
             return False
         if t in _DRAG_EVENTS:
@@ -1480,19 +1337,20 @@ class MainWindow(QMainWindow):
         self.app_log.append(line)
         if len(self.app_log) > 6000:              # a long session: keep the recent part
             del self.app_log[:1000]
-        if self.preview.job is None:
-            self.log_view.appendPlainText(line)
+        self.library.log(msg)
 
     def log_job(self, job: Job, msg: str):
+        """A movie's own log (kept with it), and the Library's log, with the movie's name in front."""
         msg = self._redact(msg)
         ts = datetime.now().strftime("%H:%M:%S")
         lines = [f"[{ts}] {ln}" for ln in (msg.splitlines() or [""])]
         job.log.extend(lines)
-        if len(job.log) > 25000:                  # (the view keeps 20000 lines anyway)
+        if len(job.log) > 25000:
             del job.log[:5000]
-        if self.preview.job is job:
-            for ln in lines:
-                self.log_view.appendPlainText(ln)
+        # (ffmpeg command lines stay in the movie's own log: they'd flood the shared one)
+        shown = "\n".join(ln for ln in msg.splitlines() if not ln.lstrip().startswith("ffmpeg "))
+        if shown.strip():
+            self.library.log(f"{self._meta_title(job)}: {shown}")
 
     SHORT_NAMES = {"Subtitle OCR": "OCR", "Bunny.net": "Bunny", "OpenSubtitles": "OpenSubs"}
 
@@ -1820,25 +1678,8 @@ class MainWindow(QMainWindow):
 
     PREVIEW_SHARE = 0.39             # default preview width, as a share of the Encode page
 
-    def _restore_split(self):
-        total = sum(self.split.sizes()) or self.split.width()
-        if total <= 0:
-            return
-        saved = self.settings.get("preview_width")
-        pw = int(saved) if isinstance(saved, (int, float)) and saved > 0 else int(total * self.PREVIEW_SHARE)
-        pw = max(self.preview_panel.minimumSizeHint().width(), min(pw, total - 360))
-        self.split.setSizes([total - pw, pw])
-        self.set_preview_visible(False)                 # the preview always starts hidden; the button shows it
-
-    def _save_split(self):
-        if self.preview_panel.isVisible() and self.preview_panel.width() > 0:
-            self.settings["preview_width"] = self.preview_panel.width()
-            save_settings(self.settings)
-
     def set_preview_visible(self, on: bool):
-        self.preview_panel.setVisible(bool(on))
-        self.preview_btn.setToolTip("Hide the preview (more room for the queue)" if on else "Show the preview")
-        self.preview_btn.setIcon(theme.menu_icon(theme.MUTED, expanded=bool(on)))   # one neutral colour, open or hidden
+        """(The preview panel is retired for now: nothing to show.)"""
 
     def _fit_to_screen(self):
         """Open at 1320x820 at most, but never bigger than the desktop's free area (taskbar excluded)."""
@@ -1864,38 +1705,91 @@ class MainWindow(QMainWindow):
             save_settings(self.settings)
 
     def _update_counts(self):
-        n = len(self.jobs)
-        done = sum(1 for j in self.jobs if j.state == DONE)
-        ready = sum(1 for j in self.jobs if j.state in (READY, ANALYZING))
-        self.count_lbl.setText(f"{n} file{'s' if n != 1 else ''}" + (f" · {done} done" if done else "")
-                               if n else "")
-        self.count_lbl.setVisible(bool(n))
-        self.queue_stack.setCurrentIndex(1 if n else 0)
         running = self.thread is not None
-        cur = self._current_job()
-        self.encode_btn.setEnabled(not running and cur is not None
-                                   and cur.state in (READY, ANALYZING, FAILED, CANCELLED, DONE))
-        self.start_btn.setEnabled(not running and ready > 0)
-        self.start_btn.setText("Encoding…" if running else (f"Encode Queue ({ready})" if ready else "Encode Queue"))
-        self.cancel_btn.setEnabled(running)
-        self.pause_btn.setEnabled(running)
-        if not running and self.pause_btn.paused:      # the run ended: nothing left paused
-            self.pause_btn.set_paused(False)
-            ff.ENCODE_PAUSE.resume()
         if JobItem.queue_busy != running:
             JobItem.queue_busy = running
             for _item, w in self._items.values():
                 w.refresh()
-        if self._line_item is not None:
-            # Nothing queued: hide the queue line (and reset it to neutral) rather than removing its row.
-            # Taking the list's last row out crashed PySide6 (removing the last movie closed the app).
-            row = self.list.row(self._line_item)
-            if not n and not self.list.isRowHidden(row):
-                self.list.setRowHidden(row, True)
-                if self._line is not None:
-                    self._line.set_state("idle")
-            elif n and self.list.isRowHidden(row):
-                self.list.setRowHidden(row, False)
+        self.library.update_counts()
+        self.update_run_buttons()
+
+    def encoding(self) -> bool:
+        """The encode worker is running (the upload run waits for the movies it encodes)."""
+        return self.thread is not None
+
+    def update_run_buttons(self):
+        """Start / Run Queue / Stop / Pause, under the Library's list: one queue for encodes and uploads."""
+        L = getattr(self, "library", None)
+        if L is None or not hasattr(L, "upload_new_btn"):
+            return
+        enc_busy, up_busy = self.thread is not None, L._uploading()
+        busy = enc_busy or up_busy
+        cur = L.local_list.currentItem()
+        job = self._job_of(cur)
+        pkg = L._row_pkg(cur)
+        can = (job is not None and job.state in (READY, ANALYZING, FAILED, CANCELLED)) or \
+              (pkg is not None and not pkg.missing_files() and not pkg.data.get("local_files_removed"))
+        L.upload_btn.setEnabled(not busy and can)
+        L.upload_btn.setToolTip("Upload the selected movie (it's encoded already). The queue line moves under it."
+                                if pkg is not None else
+                                "Encode the selected movie, then upload it. The queue line moves under it.")
+        keys = L._list_keys()                  # what's above the queue line
+        above = keys[:keys.index(theme.LINE_KEY)] if theme.LINE_KEY in keys else keys
+        todo = sum(1 for j in self.jobs if id(j) in above and j.state in (READY, ANALYZING))
+        if L._configured():
+            todo += sum(1 for p in L.packages if p.name in above and not p.upload
+                        and not p.missing_files() and not p.data.get("local_files_removed"))
+        L.upload_new_btn.setEnabled(not busy and todo > 0)
+        L.upload_new_btn.setText("Running…" if busy else
+                                 (f"Run Queue ({todo})" if todo else "Run Queue"))
+        L.stop_btn.setEnabled(busy)
+        L.pause_btn.setEnabled(busy)
+        if not busy and L.pause_btn.paused:         # the run ended: nothing left paused
+            L.pause_btn.set_paused(False)
+            self.pause_all(False)
+
+    def start_selected(self):
+        """▶ Start: the selected movie. A queue card is encoded and then uploaded; an encoded movie is
+        uploaded. The queue line moves under it."""
+        L = self.library
+        cur = L.local_list.currentItem() or next(iter(L.local_list.selectedItems()), None)
+        job, pkg = self._job_of(cur), L._row_pkg(cur)
+        if job is not None:
+            self.start_single(job)
+            if self.thread is not None:
+                L.begin_pipeline(anchor=id(job))
+        elif pkg is not None:
+            L.upload_one(pkg)
+        self._update_counts()
+
+    def run_queue(self):
+        """☰▶ Run Queue: every movie above the line from the top, each encoded and then uploaded (encoded
+        movies not on the server yet are uploaded). The queue line moves to the bottom."""
+        L = self.library
+        if self.thread is not None or L._uploading():
+            return
+        L.place_line_under(None)
+        self.start()
+        L.begin_pipeline(anchor=None)
+        self._update_counts()
+
+    def stop_all(self):
+        """Stop: the encode and the upload running now are cancelled, and the queue stops."""
+        self.stop()
+        self.library.stop_uploads()
+        if self.library.pause_btn.paused:
+            self.library.pause_btn.set_paused(False)
+            self.pause_all(False)
+
+    def pause_all(self, on: bool):
+        """Pause / resume the queue: the encode and the upload alike."""
+        if on != ff.ENCODE_PAUSE.paused:
+            self._pause_encoding(on)
+        from .bunny import UPLOAD_PAUSE
+        if on != UPLOAD_PAUSE.paused:
+            self.library._pause_uploads(on)
+        theme.set_queue_paused("encode", on)
+        theme.set_queue_paused("upload", on)
 
     LOADING_PILLS = ("72", "54", "104")       # widths (px) of the stand-ins: a video, the subs, the metadata
 
@@ -1937,8 +1831,10 @@ class MainWindow(QMainWindow):
             self.add_files(paths)
 
     def add_files(self, paths: list[str], pulse: bool = False):
-        """Queue ``paths``. ``pulse``: draw attention to the new cards (files dropped on the window)."""
+        """Queue ``paths``: their cards go into the Library's list, above the queue line. ``pulse``: draw
+        attention to the new cards (files dropped on the window)."""
         self.show_page(0)
+        self.library._ensure_line()
         existing = {j.path for j in self.jobs if j.state not in (DONE, FAILED, CANCELLED)}
         added = []
         for p in paths:
@@ -1964,8 +1860,6 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, id(job))
             item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
-            if self._line_item is None:              # the neutral queue line, at the bottom by default
-                self._place_line(None)
             self.list.insertItem(self.list.row(self._line_item), item)   # new movies go above the line
             self.list.setItemWidget(item, w)
             self._items[id(job)] = (item, w)
@@ -1979,6 +1873,7 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(60, lambda a=list(added): self._pulse_jobs(a, scroll=True))
             if self.list.currentRow() < 0 or len(added) == len(self.jobs):
                 self.list.setCurrentRow(self._row_of(added[0]))
+            self.list._sync_cards()
         self._update_counts()
 
     def _analyze(self, job: Job):
@@ -2192,16 +2087,25 @@ class MainWindow(QMainWindow):
                      f"per-stream bitrate/channel/volume/DRC edits were replaced.")
 
     def _show_warnings(self, job: Job):
-        """Warning pill on a queue card: select that movie and point at its warnings."""
-        if not self.preview_panel.isVisible():
-            self.set_preview_visible(True)          # the pill points into the preview: show it
-        if job not in self.jobs:
+        """Warning pill on a queue card: what the warnings are (the preview that listed them is retired)."""
+        if job not in self.jobs or job.analysis is None:
             return
         row = self._row_of(job)
         if self.list.currentRow() != row:
             self.list.setCurrentRow(row)
-        self.tabs.setCurrentIndex(0)
-        self.preview.scroll_to_warnings()
+        try:
+            warns = an.build_preview(job.analysis, self.settings, job.preset_name, job.overrides,
+                                     job.video_streams, job.sub_streams).warnings
+        except Exception as e:
+            warns = [("error", str(e))]
+        if not warns:
+            return
+        from html import escape
+        icon = {"error": "✘", "warn": "⚠"}
+        text = "<br><br>".join(f"{icon.get(str(k).lower(), 'ℹ')} {escape(str(t))}" for k, t in warns)
+        box = QMessageBox(QMessageBox.Icon.Warning, "Warnings", f"<b>{escape(self._meta_title(job))}</b><br><br>"
+                          + text, parent=self)
+        box.exec()
 
     def dup_pref_changed(self, key: str, value: str):
         if self.settings_page is not None:
@@ -2216,8 +2120,6 @@ class MainWindow(QMainWindow):
         row = self._row_of(job)
         if self.list.currentRow() != row:
             self.list.setCurrentRow(row)
-        if self.preview_panel.isVisible() and self.tabs.currentIndex() == 0:
-            self.preview.focus_stream(kind, n)
         if kind == "video":
             self._bitrate_menu(job, n)
         else:
@@ -2507,15 +2409,11 @@ class MainWindow(QMainWindow):
     def _selection_changed(self, row: int):
         item = self.list.item(row) if row >= 0 else None
         if item is not None and item is self._line_item:
-            return                                # the queue line: keep showing the last movie
+            return
         job = self._job_of(item)
         if self._subs_open is not None and self._subs_open is not job:
-            self._close_subs()                    # another movie selected: its open subtitle tracks fold up
+            self._close_subs()                    # another card selected: its open subtitle tracks fold up
         self._update_counts()
-        self.preview.show_job(job)
-        self.log_view.clear()
-        self.log_view.setPlainText("\n".join(job.log if job else self.app_log))
-        self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
 
     def _queue_range(self) -> list[Job]:
         """The movies the running queue may still pick: from the one it continues from down to the
@@ -2561,10 +2459,7 @@ class MainWindow(QMainWindow):
         return self._job_of(self.list.currentItem())
 
     def _on_reordered(self):
-        self._sync_order()
-        # the finished (green) line moved somewhere else: it's an ordinary queue line again
-        if self.list.last_moved is self._line_item and self._line is not None and self._line.state == "done":
-            self._line.set_state("idle")
+        self.library._on_local_reordered()
 
     def _sync_order(self):
         """The list (after a drag, add or remove) is the truth: rebuild the queue order and the
@@ -2585,24 +2480,14 @@ class MainWindow(QMainWindow):
 
     def _place_line(self, after: Job | None):
         """Put the queue line under ``after`` (or at the bottom)."""
-        if self._line_item is None:
-            self._line = theme.QueueLine("encode")
-            self._line_item = QListWidgetItem()
-            self._line_item.setData(Qt.ItemDataRole.UserRole, theme.LINE_KEY)
-            self._line_item.setSizeHint(QSize(100, theme.QueueLine.HEIGHT))
-            self.list.addItem(self._line_item)
-            self.list.setItemWidget(self._line_item, self._line)
-        src = self.list.row(self._line_item)
-        dest = self._row_of(after) + 1 if after is not None else self.list.count()
-        self.list.move_row(src, dest)
-        self._sync_order()
+        entry = self._items.get(id(after)) if after is not None else None
+        self.library.place_line_under(entry[0] if entry else None)
 
     def _set_line_state(self, state: str):
-        if self._line is not None:
-            self._line.set_state(state)
+        self.library._set_line_state(state)
 
     def delete_job_output(self, job: Job):
-        """A finished card's trash can: delete the encoded movie (the Upload tab's confirmation), then clear the card."""
+        """A finished card's trash can: delete the encoded movie (with confirmation), then clear the card."""
         folder = (job.result or {}).get("folder")
         if job.state != DONE or not folder:
             return
@@ -2637,9 +2522,6 @@ class MainWindow(QMainWindow):
         if self.thread is not None or not any(j.state in (READY, ANALYZING) for j in self.jobs):
             return
         self._place_line(None)
-        for j in [j for j in self.jobs if j.state == DONE]:   # finished movies stay below the line
-            self.list.move_row(self._row_of(j), self.list.count())
-        self._sync_order()
         with self._lock:
             self._anchor, self._anchor_pos = None, 0
         self._check_duplicates([j for j in self.jobs if j.state == READY])
@@ -2684,8 +2566,7 @@ class MainWindow(QMainWindow):
 
     def stop(self):
         self._stopping = True
-        if self.pause_btn.paused:                      # stopping ends the pause too
-            self.pause_btn.set_paused(False)
+        if ff.ENCODE_PAUSE.paused:                     # stopping ends the pause too
             ff.ENCODE_PAUSE.resume()
         if self.worker:
             self.worker.stop_after_current = True
@@ -2722,24 +2603,25 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, job: Job, result: dict):
         job.state, job.status, job.progress, job.result = DONE, "Done", 1.0, result
-        self.log_job(job, f"✔ {result['title']} ({result['year']}) encoded → {result['folder']}. "
-                          f"Upload it from the Upload tab.")
-        self.library.reload_local()
-        self._refresh_job(job)
-        if self.pages.currentIndex() != 0:          # finished while you were on another tab
-            self._unseen_done.add(id(job))
-        self._retire(job)
+        self.log_job(job, f"✔ {result['title']} ({result['year']}) encoded → {result['folder']}")
+        entry = self._items.get(id(job))
+        row = self.list.row(entry[0]) if entry else 0
+        with self._lock:                          # the queue continues at that slot
+            if job in self.jobs and self._anchor is job:
+                self._anchor, self._anchor_pos = None, self.jobs.index(job)
+        # The encoded movie's card takes the queue card's place; the queue card goes.
+        self.library.reload_local(at={result["folder"]: row})
+        self._remove([job], keep_selection=True)
+        pkg = next((p for p in self.library.packages
+                    if Path(p.folder).resolve() == Path(result["folder"]).resolve()), None)
+        if pkg is not None:
+            new = self.library._rows.get(pkg.name)
+            if new is not None and not self.list.selectedItems():
+                self.list.setCurrentItem(new[0])
+            if not self.isActiveWindow() or self.pages.currentIndex() != 0:
+                self.library._unseen.add(pkg.name)
+            self.library.package_encoded(id(job), pkg.name)
         self._update_encode_badge()
-
-    def _pulse_unseen(self, i: int):
-        """Back on a tab: pulse the cards that finished while you were away from it."""
-        if i == 0:
-            seen = [j for j in self.jobs if id(j) in self._unseen_done]
-            self._unseen_done.clear()
-            if seen:
-                QTimer.singleShot(120, lambda s=seen: self._pulse_jobs(s, scroll=True))
-        elif i == 1:
-            QTimer.singleShot(120, self.library.pulse_unseen)
 
     def _pulse_jobs(self, jobs: list, scroll: bool = False):
         """Pulse these movies' queue cards (neutral), scrolling the first into view."""
@@ -2752,21 +2634,6 @@ class MainWindow(QMainWindow):
                 self.list.scrollToItem(entry[0])
                 first = False
             theme.pulse(entry[1], theme.NEUTRAL_PULSE)
-
-    def _retire(self, job: Job):
-        """A finished movie goes to the bottom of the queue, below the queue line, out of the way of
-        what's still to encode. The running queue carries on from the slot it left."""
-        with self._lock:
-            if job not in self.jobs:
-                return
-            idx = self.jobs.index(job)
-            if self._anchor is job:              # the queue continues at that slot, now the next movie
-                self._anchor, self._anchor_pos = None, idx
-        src = self._row_of(job)
-        if src < 0 or src == self.list.count() - 1:
-            return
-        self.list.move_row(src, self.list.count())
-        self._sync_order()
 
     def _on_failed(self, job: Job, err: str):
         job.state = CANCELLED if err == "Cancelled" else FAILED
@@ -2783,10 +2650,11 @@ class MainWindow(QMainWindow):
         self.worker = None
         # Reached the queue line: it turns green until the next start, but only if something was
         # actually encoded. (Stopped, or everything skipped / cancelled / failed: back to grey.)
-        encoded = any(j.state == DONE for j in self._run_jobs if j in self.jobs)
-        self._set_line_state("done" if encoded and not self._stopping else "idle")
-        self.log_app("Queue stopped." if self._stopping else "Queue finished.")
-        run = [j for j in self._run_jobs if j in self.jobs]
+        encoded = any(j.state == DONE for j in self._run_jobs)
+        if not self.library._uploading():          # (uploads still going: the upload run sets the line)
+            self._set_line_state("done" if encoded and not self._stopping else "idle")
+        self.log_app("Encoding stopped." if self._stopping else "Encoding finished.")
+        run = list(self._run_jobs)
         if run:
             failed = sum(1 for j in run if j.state == FAILED)
             done = sum(1 for j in run if j.state == DONE)
@@ -2794,22 +2662,23 @@ class MainWindow(QMainWindow):
         else:
             self._clear_badges(0)
         self._update_counts()
-        for j in self.jobs:
-            if self.preview.job is j:
-                self.preview.refresh()
+        self.library.kick()                        # uploads waiting for encodes: on, or finished
 
     def _selected_jobs(self) -> list[Job]:
         items = sorted(self.list.selectedItems(), key=self.list.row)
         return [j for j in (self._job_of(i) for i in items) if j is not None]
 
-    def _remove(self, jobs: list[Job]):
+    def _remove(self, jobs: list[Job], keep_selection: bool = False):
         for j in jobs:
-            if j.state == RUNNING:
+            if j.state == RUNNING or id(j) not in self._items:
                 continue
+            if self._subs_open is j:
+                self._close_subs()
             item, _w = self._items.pop(id(j))
             self.list.takeItem(self.list.row(item))
         self._sync_order()
-        self._selection_changed(self.list.currentRow())
+        if not keep_selection:
+            self._selection_changed(self.list.currentRow())
         self._update_counts()
 
     def remove_selected(self):
@@ -3032,8 +2901,8 @@ class MainWindow(QMainWindow):
 
     def open_settings(self, tab: str | None = None):
         """Show the Settings tab (optionally at one section, e.g. from a status pill)."""
-        self.show_page(2)
-        if tab and self.pages.currentIndex() == 2 and self.settings_page is not None:
+        self.show_page(1)
+        if tab and self.pages.currentIndex() == 1 and self.settings_page is not None:
             self.settings_page.show_tab(tab)
 
     def _apply_settings(self, new: dict):
@@ -3082,8 +2951,6 @@ class MainWindow(QMainWindow):
             if self.robert is not None:
                 self.robert.restyle()
             self.titlebar.restyle()
-            theme.go_icons(self.encode_btn, theme.play_icon, soft=True)
-            theme.go_icons(self.start_btn, theme.queue_icon, soft=False)
             theme.go_icons(self.library.upload_btn, theme.play_icon, soft=True)
             theme.go_icons(self.library.upload_new_btn, theme.queue_icon, soft=False)
             self._update_tool_pills()
@@ -3337,11 +3204,11 @@ class MainWindow(QMainWindow):
             self.pool.shutdown(wait=False, cancel_futures=True)
             e.accept()
             return
-        if self.pages.currentIndex() == 2 and not self._leave_settings():
+        if self.pages.currentIndex() == 1 and not self._leave_settings():
             e.ignore()
             return
-        if self.pages.currentIndex() != 2 and self.settings_page is not None and self.settings_page.is_dirty():
-            self.show_page(2)
+        if self.pages.currentIndex() != 1 and self.settings_page is not None and self.settings_page.is_dirty():
+            self.show_page(1)
             if not self._leave_settings():
                 e.ignore()
                 return
