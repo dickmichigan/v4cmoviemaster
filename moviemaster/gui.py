@@ -148,6 +148,7 @@ class JobItem(CardRow):
     volume_changed = Signal(object, float) # job, volume boost in dB (the card's volume pill)
     channels_changed = Signal(object, int) # job, audio channels (0 = the most the source has, up to 5.1)
     meta_clicked = Signal(object)          # job: the metadata pill (search OMDb with the card's title)
+    advanced_clicked = Signal(object)      # job: the round gear pill (advanced encode settings)
     VOLUME_STEPS = (-6.0, -3.0, 0.0, 3.0, 6.0, 9.0, 12.0)
     queue_busy = False                     # set by the window: no single encode while a queue runs
 
@@ -202,6 +203,11 @@ class JobItem(CardRow):
         self.ch = Pill("Stereo", "audio", small=True, clickable=True)
         self.ch.clicked.connect(self._channels_menu)
         self.ch.right_clicked.connect(lambda: self.ch.isEnabled() and self.channels_changed.emit(self.job, 0))
+        # the round gear pill, first on the pill row: opens the card's advanced encode settings
+        self.adv = theme.RoundPill("encode", "Advanced encode settings: bitrate (VBR) or Constant Quality (RF) "
+                                             "for each video stream")
+        self.adv.clicked.connect(lambda: self.advanced_clicked.emit(self.job))
+        self.adv.hide()
         self.pills_lay.addWidget(self.vol)
         self.pills_lay.addWidget(self.ch)
         self.pills_lay.addStretch(1)
@@ -222,6 +228,15 @@ class JobItem(CardRow):
         self.subs_lay.setSpacing(4)
         self.subs_box.hide()
         lay.addWidget(self.subs_box)
+        # the gear pill opens this, always under the subtitle tracks when both are open
+        self.adv_box = QFrame()
+        self.adv_box.setObjectName("CardSubs")
+        self.adv_box.setStyleSheet(theme.sub_panel_qss())
+        self.adv_lay = QVBoxLayout(self.adv_box)
+        self.adv_lay.setContentsMargins(0, 0, 0, 0)
+        self.adv_lay.setSpacing(4)
+        self.adv_box.hide()
+        lay.addWidget(self.adv_box)
         self._summary_key = None
         self.setFixedHeight(self.ROW_HEIGHT)
         self.refresh()
@@ -340,11 +355,17 @@ class JobItem(CardRow):
         self.state_slot.addWidget(Pill(text, kind, small=True, tooltip=j.error or ""))
         if summary is not None and summary != self._summary_key:
             self._summary_key = summary
-            for w in (self.vol, self.ch):          # kept: put back after the video pills
+            for w in (self.adv, self.vol, self.ch):          # kept: put back after the video pills
                 self.pills_lay.removeWidget(w)
             _clear_layout(self.pills_lay)
             n_video = 0
             audio_in = False
+
+            if any(k == "encode" for k, _t in summary):     # the gear pill: always first on the row
+                self.pills_lay.addWidget(self.adv)
+                self.adv.show()
+            else:
+                self.adv.hide()
 
             def add_audio():
                 self.pills_lay.addWidget(self.vol)
@@ -368,8 +389,9 @@ class JobItem(CardRow):
                     sp = Pill(t[:-2] if edited else t, "ready_soft" if k == "sub" else k, small=True,
                               clickable=True, edited=edited)
                     sp.setToolTip("No subtitle track chosen: click to add one" if t == "no subs" else
-                                  ("Bitrate changed for this stream. " if edited else "")
-                                  + "Click to change this stream's bitrate" if k == "encode" else
+                                  ("Changed for this stream. " if edited else "")
+                                  + ("Constant Quality: click to change the RF" if " RF " in t else
+                                     "Click to change this stream's bitrate") if k == "encode" else
                                   "Click to edit the subtitle tracks")
                     sp.clicked.connect(lambda j=self.job, tg=target: self.stream_clicked.emit(j, *tg))
                     sp.right_clicked.connect(lambda j=self.job, tg=target: self.stream_reset.emit(j, *tg))
@@ -1057,6 +1079,7 @@ class MainWindow(QMainWindow):
         self.list = self.library.local_list
         self.slow_box = self.library.speed_box
         self._subs_open = None                    # the queue card whose subtitle tracks are open (sub pill)
+        self._adv_open = None                     # the queue card whose advanced settings are open (gear pill)
         self._anchor = None                       # the movie the queue continues from
         self._anchor_pos = 0
         self._line_at = None                      # how many queue cards sit above the line
@@ -1867,6 +1890,7 @@ class MainWindow(QMainWindow):
             w = JobItem(job)
             w.warnings_clicked.connect(self._show_warnings)
             w.stream_clicked.connect(self._show_stream)
+            w.advanced_clicked.connect(self._toggle_adv)
             w.stream_reset.connect(self._reset_stream)
             w.remove_clicked.connect(lambda j: self._remove([j]))
             w.cancel_clicked.connect(self.cancel_job)
@@ -2139,7 +2163,11 @@ class MainWindow(QMainWindow):
         if self.list.currentRow() != row:
             self.list.setCurrentRow(row)
         if kind == "video":
-            self._bitrate_menu(job, n)
+            found = self._video_pill_stream(job, n)
+            if found is not None and enc.is_cq(found[1]):
+                self._rf_menu(job, n)
+            else:
+                self._bitrate_menu(job, n)
         else:
             self._toggle_subs(job)
 
@@ -2151,7 +2179,7 @@ class MainWindow(QMainWindow):
         if kind == "video":
             found = self._video_pill_stream(job, n)
             if found is not None:
-                self._set_stream_bitrate(job, found[0], None)
+                self._set_stream_edits(job, found[0], video_bitrate_kbps=None, rate_mode=None, rf=None)
             return
         a = job.analysis
         job.sub_streams = an.default_sub_streams(a) + [dict(st) for st in a.auto_subs] if a.auto_subs else None
@@ -2228,12 +2256,182 @@ class MainWindow(QMainWindow):
             job.video_streams = an.default_video_streams(self.settings, job.preset_name)
         if not (0 <= idx < len(job.video_streams)):
             return
+        self._set_stream_edits(job, idx, video_bitrate_kbps=None if kbps is None else int(kbps))
+
+    def _set_stream_edits(self, job: Job, idx: int, **vals):
+        """Edits on one video stream (a value of None: back to the preset's)."""
+        if job not in self.jobs or job.state not in EDITABLE:
+            return
+        if job.video_streams is None:
+            job.video_streams = an.default_video_streams(self.settings, job.preset_name)
+        if not (0 <= idx < len(job.video_streams)):
+            return
         edits = job.video_streams[idx].setdefault("edits", {})
-        if kbps is None:
-            edits.pop("video_bitrate_kbps", None)
-        else:
-            edits["video_bitrate_kbps"] = int(kbps)
+        for k, v in vals.items():
+            if v is None:
+                edits.pop(k, None)
+            else:
+                edits[k] = v
         self._overrides_changed(job)
+        if self._adv_open is job:
+            self._fill_adv(job)
+
+    def _set_rate_mode(self, job: Job, idx: int, cq: bool):
+        """VBR (a bitrate) or Constant Quality (an RF) for one video stream."""
+        self._set_stream_edits(job, idx, rate_mode="cq" if cq else None)
+
+    def _rf_menu(self, job: Job, n: int):
+        """A Constant Quality stream's pill: its RF on a slider, right under the pill."""
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QMenu, QWidgetAction
+        found = self._video_pill_stream(job, n)
+        if found is None:
+            return
+        idx, v, _default = found
+        editable = job.state in EDITABLE
+        m = QMenu(self)
+        head = m.addAction(f"{v.get('label', 'Video')} · Constant Quality")
+        head.setEnabled(False)
+        sl = theme.RfSlider(enc.stream_rf(v), enc.RF_MIN, enc.RF_MAX, enc.RF_DEFAULT, m)
+        sl.setEnabled(editable)
+        picked = {"rf": enc.stream_rf(v)}
+        sl.changed.connect(lambda rf: picked.update(rf=rf))
+        wa = QWidgetAction(m)
+        wa.setDefaultWidget(sl)
+        m.addAction(wa)
+        m.addSeparator()
+        vbr = m.addAction("Use a bitrate (VBR) instead")
+        vbr.setEnabled(editable)
+        vbr.triggered.connect(lambda: self._set_rate_mode(job, idx, False))
+        if not editable:
+            note = m.addAction("Can't change it while it's encoding or once it's encoded")
+            note.setEnabled(False)
+        m.exec(QCursor.pos())
+        if editable and picked["rf"] != enc.stream_rf(v) and job.state in EDITABLE:
+            self._set_stream_edits(job, idx, rf=None if picked["rf"] == enc.RF_DEFAULT else int(picked["rf"]))
+
+    # ------------------------------------------------------------------ advanced settings on the card
+    def _toggle_adv(self, job: Job):
+        if self._adv_open is job:
+            self._close_adv()
+            return
+        self._close_adv()
+        if job.analysis is None or id(job) not in self._items:
+            return
+        self._adv_open = job
+        self._items[id(job)][1].adv.set_edited(True)       # thick outline while open
+        self._fill_adv(job)
+
+    def _close_adv(self):
+        job, self._adv_open = self._adv_open, None
+        if job is None or id(job) not in self._items:
+            return
+        _item, w = self._items[id(job)]
+        w.adv_box.hide()
+        w.adv.set_edited(False)
+        self._fit_card(job)
+
+    def _fit_card(self, job: Job):
+        """The card's height: its rows, plus the subtitle tracks and advanced settings when open."""
+        if id(job) not in self._items:
+            return
+        item, w = self._items[id(job)]
+        h = JobItem.ROW_HEIGHT
+        if self._subs_open is job:
+            h += w.subs_lay.sizeHint().height() + 6
+        if self._adv_open is job:
+            h += w.adv_lay.sizeHint().height() + 6
+        w.setFixedHeight(h)
+        item.setSizeHint(QSize(100, h))
+
+    def _fill_adv(self, job: Job):
+        from PySide6.QtWidgets import QButtonGroup, QMenu
+        item, w = self._items[id(job)]
+        _clear_layout(w.adv_lay)
+        w.adv_box.hide()                     # rebuilt hidden, then measured (as the subtitle panel)
+        w.adv_box.setStyleSheet(theme.sub_panel_qss())
+        editable = job.state in EDITABLE
+        src = job.analysis.source if job.analysis else None
+        vs = an.resolve_video_streams(self.settings, job.preset_name, job.overrides, job.video_streams, src)
+        w.adv_lay.addSpacing(8)
+        rule = QFrame()
+        rule.setObjectName("SubRule")
+        rule.setFixedHeight(2)
+        w.adv_lay.addWidget(rule)
+        w.adv_lay.addSpacing(10)
+        head = QHBoxLayout()
+        head.addWidget(_label("ADVANCED VIDEO", "Section"))
+        head.addStretch(1)
+        if not editable:
+            head.addWidget(_label("locked while encoding / encoded", "Faint"))
+        w.adv_lay.addLayout(head)
+        probe = QPushButton("Constant Quality", w.adv_box)   # the boxes match the buttons' height
+        probe.hide()
+        probe.setObjectName("SubBtn")
+        probe.ensurePolished()
+        btn_h = probe.sizeHint().height()
+        probe.setParent(None)
+        probe.deleteLater()
+        for n in range(len(vs)):
+            found = self._video_pill_stream(job, n)
+            if found is None:
+                continue
+            idx, v, default = found
+            cq = enc.is_cq(v)
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            name = _label(v.get("label", f"Video {n + 1}"), "SubInfo")
+            name.setFixedSize(70, btn_h)
+            name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            row.addWidget(name)
+            group = QButtonGroup(w.adv_box)
+            for text, on, tip in (("Bitrate (VBR)", False, "A target bitrate: predictable file sizes"),
+                                  ("Constant Quality", True, "An RF: the same look all through, the size varies")):
+                b = QPushButton(text)
+                b.setObjectName("SubSeg")
+                b.setCheckable(True)
+                b.setChecked(on == cq)
+                b.setEnabled(editable)
+                b.setToolTip(tip)
+                b.clicked.connect(lambda _=False, i=idx, c=on, cur=cq: c != cur and self._set_rate_mode(job, i, c))
+                group.addButton(b)
+                row.addWidget(b)
+            if cq:
+                sl = theme.RfSlider(enc.stream_rf(v), enc.RF_MIN, enc.RF_MAX, enc.RF_DEFAULT, w.adv_box, width=150)
+                sl.layout().setContentsMargins(6, 0, 0, 0)
+                sl.setEnabled(editable)
+                sl.changed.connect(lambda rf, i=idx: self._set_stream_edits(
+                    job, i, rf=None if rf == enc.RF_DEFAULT else int(rf)))
+                row.addWidget(sl, 1)
+            else:
+                cur = int(v["video_bitrate_kbps"])
+                bb = QPushButton(f"{cur}k" + ("  (default)" if cur == default else ""))
+                bb.setObjectName("SubBtn")
+                bb.setProperty("menu", True)
+                bb.setEnabled(editable)
+                bb.setToolTip("This stream's video bitrate")
+                bm = QMenu(bb)
+                lo, hi = default * 0.4, default * 2.0
+                for b in sorted({x for x in self.BITRATE_LADDER if lo <= x <= hi} | {default, cur}, reverse=True):
+                    bm.addAction(f"{b}k" + ("  (default)" if b == default else "") + ("   ✓" if b == cur else ""),
+                                 lambda b=b, i=idx, d=default: self._set_stream_bitrate(job, i, None if b == d else b))
+                bb.setMenu(bm)
+                row.addWidget(bb)
+                row.addStretch(1)
+            w.adv_lay.addLayout(row)
+        w.adv_lay.addSpacing(8)
+        bottom = QHBoxLayout()
+        bottom.addWidget(_label("Right-click a video pill to put it back to the preset's", "Faint"))
+        bottom.addStretch(1)
+        done = QPushButton("Done")
+        done.setObjectName("SubDone")
+        done.clicked.connect(self._close_adv)
+        bottom.addWidget(done)
+        w.adv_lay.addLayout(bottom)
+        w.adv_box.show()
+        w.adv_box.adjustSize()
+        self._fit_card(job)
+        QTimer.singleShot(0, lambda: self.list.scrollToItem(item))
 
     SUB_LANGS = ("eng", "spa", "fre", "ger", "ita", "por", "dut", "swe", "nor", "dan", "fin", "pol", "rus",
                  "jpn", "kor", "chi", "ara", "hin", "tur", "gre", "heb", "cze", "hun", "rum", "und")
@@ -2254,8 +2452,7 @@ class MainWindow(QMainWindow):
             return
         item, w = self._items[id(job)]
         w.subs_box.hide()
-        w.setFixedHeight(JobItem.ROW_HEIGHT)
-        item.setSizeHint(QSize(100, JobItem.ROW_HEIGHT))
+        self._fit_card(job)
 
     def _sub_streams_of(self, job: Job) -> list:
         if job.sub_streams is None:
@@ -2376,9 +2573,7 @@ class MainWindow(QMainWindow):
         w.subs_lay.addLayout(bottom)
         w.subs_box.show()
         w.subs_box.adjustSize()
-        h = JobItem.ROW_HEIGHT + w.subs_lay.sizeHint().height() + 6
-        w.setFixedHeight(h)
-        item.setSizeHint(QSize(100, h))
+        self._fit_card(job)
         QTimer.singleShot(0, lambda: self.list.scrollToItem(item))
 
     def _sub_set(self, job: Job, idx: int, vals: dict):
@@ -2431,6 +2626,8 @@ class MainWindow(QMainWindow):
         job = self._job_of(item)
         if self._subs_open is not None and self._subs_open is not job:
             self._close_subs()                    # another card selected: its open subtitle tracks fold up
+        if self._adv_open is not None and self._adv_open is not job:
+            self._close_adv()                     # (and its advanced settings)
         self._update_counts()
 
     def _queue_range(self) -> list[Job]:
@@ -2550,6 +2747,7 @@ class MainWindow(QMainWindow):
 
     def _start_worker(self):
         self._close_subs()                      # no editing a card's subtitles while the queue runs
+        self._close_adv()
         self._stopping = False
         self._set_line_state("running")
         self.thread = QThread()
@@ -2692,6 +2890,8 @@ class MainWindow(QMainWindow):
                 continue
             if self._subs_open is j:
                 self._close_subs()
+            if self._adv_open is j:
+                self._close_adv()
             item, _w = self._items.pop(id(j))
             self.list.takeItem(self.list.row(item))
         self._sync_order()

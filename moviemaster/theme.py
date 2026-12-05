@@ -13,7 +13,7 @@ from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QRec
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
                            QPolygonF, QRegion)
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QGraphicsEffect, QListWidget, QPushButton, QHBoxLayout, QLabel, QLayout, QLineEdit,
-                               QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget)
+                               QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
 
 # ---------------------------------------------------------------- palette
 from . import palette as _palette                        # the raw data, kept importable from here
@@ -1078,6 +1078,91 @@ class LoadingPill(Pill):
         p.end()
 
 
+class RoundPill(Pill):
+    """A small round pill with a gear (a card's advanced encode settings). Thick outline
+    while its panel is open."""
+
+    def __init__(self, kind: str = "encode", tooltip: str = "", small: bool = True):
+        super().__init__("", kind, tooltip, small=small, clickable=True)
+        self.setFixedWidth(self.height())
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fg = QColor(PILLS["neutral"][0])
+        m = __import__("re").search(r"color: (#[0-9a-fA-F]{6})", self.styleSheet())
+        if m:
+            fg = QColor(m.group(1))
+        import math
+        s = self.height()
+        c = QPointF(s / 2, s / 2)
+        outer, inner, hole = s * 0.37, s * 0.27, s * 0.11
+        gear = QPainterPath()
+        teeth = 8
+        pts = []
+        for i in range(teeth * 4):                 # each tooth: up the flank, across the top, down again
+            a = 2 * math.pi * i / (teeth * 4) - math.pi / 2
+            r = outer if i % 4 in (1, 2) else inner
+            pts.append(QPointF(c.x() + r * math.cos(a), c.y() + r * math.sin(a)))
+        gear.addPolygon(QPolygonF(pts))
+        gear.closeSubpath()
+        gear.addEllipse(c, hole, hole)             # the hole in the middle (odd-even fill)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(fg)
+        p.drawPath(gear)
+        p.end()
+
+
+class RfSlider(QWidget):
+    """Constant Quality's RF on a slider, with its value and what it means (in a menu or a panel).
+    ``changed(rf)`` fires when it's let go (or moved with the keys / wheel), ``moved`` while dragging."""
+    changed = Signal(int)
+    moved = Signal(int)
+
+    def __init__(self, rf: int, lo: int, hi: int, default: int, parent: QWidget | None = None, width: int = 220):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QSlider
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 6, 12, 6)
+        lay.setSpacing(2)
+        top = QHBoxLayout()
+        self.value = QLabel()
+        self.value.setStyleSheet(f"color: {PILLS['encode'][0]}; font-weight: 700;")
+        top.addWidget(self.value)
+        top.addStretch(1)
+        self.note = QLabel()
+        self.note.setStyleSheet(f"color: {MUTED}; font-size: 8pt;")
+        top.addWidget(self.note)
+        lay.addLayout(top)
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(lo, hi)
+        self.slider.setValue(rf)
+        self.slider.setPageStep(2)
+        self.slider.setMinimumWidth(width)
+        self.slider.setInvertedAppearance(True)       # better quality (lower RF) to the right, as in HandBrake
+        self.slider.setToolTip("Constant Quality: lower RF looks better and makes a bigger file")
+        lay.addWidget(self.slider)
+        ends = QHBoxLayout()
+        for t, al in (("Smaller file", Qt.AlignmentFlag.AlignLeft), ("Better quality", Qt.AlignmentFlag.AlignRight)):
+            lb = QLabel(t)
+            lb.setStyleSheet(f"color: {FAINT}; font-size: 7pt;")
+            lb.setAlignment(al)
+            ends.addWidget(lb, 1)
+        lay.addLayout(ends)
+        self._default = default
+        self.slider.valueChanged.connect(self._show)
+        self.slider.valueChanged.connect(lambda v: self.moved.emit(v))
+        self.slider.valueChanged.connect(lambda v: None if self.slider.isSliderDown() else self.changed.emit(v))
+        self.slider.sliderReleased.connect(lambda: self.changed.emit(self.slider.value()))
+        self._show(rf)
+
+    def _show(self, v: int):
+        self.value.setText(f"RF {v}" + ("  (default)" if v == self._default else ""))
+        self.note.setText("very high quality" if v <= 18 else "high quality" if v <= 21 else
+                          "good quality" if v <= 24 else "smaller, softer" if v <= 27 else "small, soft")
+
+
 class PillRow(QWidget):
     """A wrapping row of pills that keeps its own height in sync with its width.
 
@@ -1366,6 +1451,11 @@ QPushButton#SubRemove {{ padding: 0; min-width: 26px; max-width: 26px; min-heigh
     font-size: 12pt; font-weight: 600; color: {MUTED}; }}
 QPushButton#SubRemove:hover {{ color: {DANGER_TEXT}; background: rgba({fr},{fg},{fb},0.18); border-color: rgba({fr},{fg},{fb},0.6); }}
 QPushButton#SubRemove:disabled {{ color: {FAINT}; }}
+QPushButton#SubSeg {{ background: {BUTTON}; border: 1px solid {BUTTON_BORDER}; border-radius: {RADIUS}px;
+    color: {MUTED}; padding: 3px 10px; font-weight: 600; }}
+QPushButton#SubSeg:hover {{ background: {BUTTON_HOVER}; border-color: {BUTTON_BORDER_HOVER}; color: {TEXT}; }}
+QPushButton#SubSeg:checked {{ color: {ACCENT_HI}; background: rgba({ar},{ag},{ab},0.16); border: 1px solid rgba({ar},{ag},{ab},0.7); }}
+QPushButton#SubSeg:disabled {{ color: {FAINT}; border-color: {BORDER}; background: {PANEL_HI}; }}
 QLabel#SubInfo {{ background: transparent; border: 1px solid {BUTTON_BORDER}; border-radius: {RADIUS}px;
     padding: 0 10px; color: {MUTED}; }}
 QLabel#SubMain {{ color: {ACCENT_HI}; background: rgba({ar},{ag},{ab},0.16); border: 1px solid rgba({ar},{ag},{ab},0.7);

@@ -88,6 +88,13 @@ def planned_upload_segments(versions: list[dict]) -> list[tuple[str, float]]:
     return [(label, 0.98 * w / total) for label, w in segs] + [("Subtitles & manifest", 0.02)]
 
 
+def _rate_text(v: dict, plan=None) -> str:
+    """How a stream's video is rated, for the log: "3200k", or "RF 22" (Constant Quality)."""
+    if enc.is_cq(v):
+        return f"RF {enc.stream_rf(v)} (constant quality)"
+    return f"{(plan.video_kbps if plan else v['video_bitrate_kbps']):.0f}k"
+
+
 def job_names(job: Job, settings: dict, meta: dict | None = None) -> dict:
     """The names a job's files get (see library.make_names). Without ``meta``, from what the
     analysis found so far: used to spot duplicates before encoding."""
@@ -170,7 +177,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
     (work / lib.PACKAGE_FILE).unlink(missing_ok=True)
     rep.log(f"Working folder: {work}")
     o = job.overrides or {}
-    rep.log(f"Adjustments: video {', '.join(str(v['video_bitrate_kbps']) + 'k' for v in versions)}, "
+    rep.log(f"Adjustments: video {', '.join(_rate_text(v) for v in versions)}, "
             f"audio {enc.CHANNEL_CHOICES.get(int(versions[0]['audio_channels']), '?')}, "
             f"volume {float(o.get('volume_db', 0)):+g} dB, DRC "
             f"{str(versions[0]['drc']) + ':1' if versions[0]['drc'] > 1 else 'off'}")
@@ -194,7 +201,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
         dst = work / f"{fname}.mp4"
         plan = enc.plan_version(srcinfo, v, has_zscale)
         rep.log(f"{v.get('label')}: encode -> {dst.name} {plan.width}x{plan.height} "
-                f"{float(srcinfo.fps):.3f} fps CFR, {plan.video_kbps:.0f}k video + "
+                f"{float(srcinfo.fps):.3f} fps CFR, {_rate_text(v, plan)} video + "
                 f"{plan.audio_kbps:.0f}k AAC, projected {plan.projected_gib:.2f} GiB")
         for r in plan.reasons:
             rep.log("  " + r)
@@ -212,7 +219,7 @@ def process(job: Job, settings: dict, rep: Reporter, cancel: threading.Event) ->
             how = ("Fast encoding (medium quality)" if speed == "fast" else "Turbo encoding") + ": "
             how += ("NVENC (NVIDIA GPU)" if vv.get("encoder") == "h264_nvenc"
                     else f'x264 "{enc.X264_PRESET_TURBO if speed == "turbo" else enc.X264_PRESET_FAST}"')
-            how += ", two passes" if speed == "fast" else ", single pass"
+            how += ", two passes" if speed == "fast" and not enc.is_cq(vv) else ", single pass"
             if vv.get("encoder") != "h264_nvenc":
                 how += " (GPU Acceleration is off)" if not want_gpu else " (no NVENC GPU found)"
             rep.log("  " + how)

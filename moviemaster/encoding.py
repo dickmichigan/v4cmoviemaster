@@ -354,6 +354,22 @@ def encode_speed(settings: dict) -> str:
     return "slow" if settings.get("slow_encoding", True) else "fast"
 
 
+# Constant Quality (HandBrake's "RF"): x264's CRF, NVENC's CQ. Lower is better looking and bigger.
+RF_DEFAULT = 22
+RF_MIN, RF_MAX = 14, 32
+
+
+def is_cq(v: dict) -> bool:
+    return v.get("rate_mode") == "cq"
+
+
+def stream_rf(v: dict) -> int:
+    try:
+        return max(RF_MIN, min(RF_MAX, int(v.get("rf", RF_DEFAULT))))
+    except (TypeError, ValueError):
+        return RF_DEFAULT
+
+
 def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, plan: Plan,
                    passlog: str, slow: bool = True, turbo: bool = False) -> list[tuple[list[str], float, str]]:
     """Return [(argv, progress_weight, label)]."""
@@ -363,19 +379,23 @@ def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, p
     common_out = ["-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]
 
     br = int(v.get("video_bitrate_kbps", 3200))
+    cq = is_cq(v)                            # Constant Quality: an RF, not a bitrate (always one pass)
+    rf = stream_rf(v)
     vargs = []
     if plan.filters:
         vargs += ["-vf", ",".join(plan.filters)]
     vargs += ["-fps_mode", "cfr", "-r", str(src.fps)]
     if v.get("encoder", "libx264") == "h264_nvenc":
-        vargs += ["-c:v", "h264_nvenc", "-preset", NVENC_PRESET if slow else NVENC_PRESET_FAST, "-tune", "hq", "-rc", "vbr",
-                  "-b:v", f"{br}k", "-maxrate", f"{br * 2}k", "-bufsize", f"{br * 2}k",
-                  "-profile:v", "high"]
-        if v.get("two_pass", True):
+        vargs += ["-c:v", "h264_nvenc", "-preset", NVENC_PRESET if slow else NVENC_PRESET_FAST, "-tune", "hq", "-rc", "vbr"]
+        vargs += (["-cq", str(rf), "-b:v", "0"] if cq else
+                  ["-b:v", f"{br}k", "-maxrate", f"{br * 2}k", "-bufsize", f"{br * 2}k"])
+        vargs += ["-profile:v", "high"]
+        if v.get("two_pass", True) and not cq:
             vargs += ["-multipass", "fullres"]
     else:
-        vargs += ["-c:v", "libx264", "-preset", X264_PRESET if slow else X264_PRESET_TURBO if turbo else X264_PRESET_FAST,
-                  "-b:v", f"{br}k", "-profile:v", "high"]
+        vargs += ["-c:v", "libx264", "-preset", X264_PRESET if slow else X264_PRESET_TURBO if turbo else X264_PRESET_FAST]
+        vargs += ["-crf", str(rf)] if cq else ["-b:v", f"{br}k"]
+        vargs += ["-profile:v", "high"]
     extra = (v.get("extra_video_args") or "").strip()
     if extra:
         from .ffmpeg_tools import split_args
@@ -390,7 +410,7 @@ def build_commands(ffmpeg: str, src_path: str, dst: str, src: Source, v: dict, p
         aargs += ["-c:a", "aac", "-b:a", f"{int(plan.audio_kbps)}k", "-ac", str(plan.audio_channels_out)]
 
     tail = ["-movflags", "+faststart", "-f", "mp4", dst]    # = HandBrake's "Web Optimized"
-    if v.get("two_pass", True) and v.get("encoder", "libx264") == "libx264":
+    if v.get("two_pass", True) and v.get("encoder", "libx264") == "libx264" and not cq:
         p1 = [ffmpeg, "-i", src_path, "-map", f"0:{src.v_index}", *vargs,
               "-pass", "1", "-passlogfile", passlog, "-an", "-sn", "-dn", "-f", "null", os.devnull]
         p2 = [ffmpeg, "-i", src_path, *maps, *vargs, "-pass", "2", "-passlogfile", passlog,

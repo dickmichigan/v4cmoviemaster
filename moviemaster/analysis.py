@@ -68,7 +68,7 @@ def default_overrides(settings: dict, preset_name: str) -> dict:
 # Edits are per stream and never touch the preset; the bottom "defaults" zone (job.overrides)
 # still applies to every stream except where a stream overrides the same setting.
 
-VIDEO_FIELDS = ("max_height", "video_bitrate_kbps", "encoder", "two_pass",
+VIDEO_FIELDS = ("max_height", "video_bitrate_kbps", "rate_mode", "rf", "encoder", "two_pass",
                 "audio_bitrate_kbps", "audio_channels", "drc", "volume_db")
 RESOLUTIONS = [2160, 1440, 1080, 720, 576, 480, 360]
 CUSTOM_BITRATES = {2160: (12000, 256), 1440: (6000, 192), 1080: (3200, 192), 720: (1600, 128),
@@ -667,7 +667,8 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
     for vp in vps:
         if vp.plan:
             edited = bool(vp.version.get("_edits"))
-            summary.append((ENCODE, f"{vp.label} {vp.plan.video_kbps:.0f}k" + (" *" if edited else "")))
+            rate = (f"RF {enc.stream_rf(vp.version)}" if enc.is_cq(vp.version) else f"{vp.plan.video_kbps:.0f}k")
+            summary.append((ENCODE, f"{vp.label} {rate}" + (" *" if edited else "")))
     if sps:
         summary.append((SUB, f"{len(sps)} sub{'s' if len(sps) > 1 else ''}"))
     else:
