@@ -502,15 +502,16 @@ class SettingsPage(QWidget):
         self.update_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         v.addWidget(self.update_status)
         self.notify_updates2 = QCheckBox("Show a badge on the Settings tab when an update is waiting")
-        self.notify_updates2.setToolTip("The same setting as in General. The app never pops up about updates; "
-                                        "you check here whenever you like.")
+        self.notify_updates2.setToolTip("The same setting as in General: the up-arrow badge while an update "
+                                        "is waiting.")
         self.notify_updates2.setChecked(self.s.get("notify_updates", True))
         v.addWidget(self.notify_updates2)
-        self.update_on_launch = QCheckBox("Update on launch")
-        self.update_on_launch.setToolTip("When a new version is out, install it as the app starts, then open it. "
-                                         "Only while nothing is queued or running; never asks or pops up.")
-        self.update_on_launch.setChecked(self.s.get("update_on_launch", True))
-        v.addWidget(self.update_on_launch)
+        self.update_prompt = QCheckBox("Ask me when an update is available")
+        self.update_prompt.setToolTip("When a new version is out, a popup offers to update and restart the app "
+                                      "(once per version, and only while nothing is running). It never updates "
+                                      "without asking.")
+        self.update_prompt.setChecked(self.s.get("update_prompt", True))
+        v.addWidget(self.update_prompt)
         v.addWidget(_section_label("CHANGELOG"))
         from PySide6.QtWidgets import QTextBrowser
         self.changelog = QTextBrowser()
@@ -732,8 +733,8 @@ class SettingsPage(QWidget):
         self.speed_mb.setChecked(self.s.get("speed_in_megabytes", False))
         f.addRow("", self.speed_mb)
         self.notify_updates = QCheckBox("Show a badge on the Settings tab when an update is waiting")
-        self.notify_updates.setToolTip("The same setting as in Updates. The app never pops up about updates; "
-                                       "check for them in Settings → Updates.")
+        self.notify_updates.setToolTip("The same setting as in Updates: the up-arrow badge while an update is "
+                                       "waiting. (Settings → Updates also has \"Ask me when an update is available\".)")
         self.notify_updates.setChecked(self.s.get("notify_updates", True))
         f.addRow("", self.notify_updates)
         # duplicates: what to do without asking (the duplicate dialog's "Always" boxes set these too)
@@ -1411,7 +1412,7 @@ class SettingsPage(QWidget):
             "gpu_acceleration": self.gpu_accel.isChecked(),
             "speed_in_megabytes": self.speed_mb.isChecked(),
             "notify_updates": self.notify_updates.isChecked(),
-            "update_on_launch": self.update_on_launch.isChecked(),
+            "update_prompt": self.update_prompt.isChecked(),
             **{k: c.currentData() for k, c in self.dup_combos.items()},
             "extract_subtitles": self.extract_subs.isChecked(),
             "include_sidecar_subtitles": self.sidecar_subs.isChecked(),

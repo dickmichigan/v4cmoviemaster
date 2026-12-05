@@ -3311,36 +3311,22 @@ class MainWindow(QMainWindow):
         self._show_update_state()
         if manual and info.available:
             self.install_update()                 # you asked: offer it right away
-        elif getattr(self, "_startup_check", False) and info.available and self._may_update_on_launch():
-            self._auto_update(info)
+        elif info.available and self._may_prompt_update(info):
+            self._prompted_update = info.remote_sha or info.remote_version   # asked once per new version
+            self.install_update()                 # found on its own: ask (it never installs by itself)
         self._startup_check = False
 
-    # Update on launch (Settings → Updates, on by default): a new version found by the startup check
-    # is installed straight away, but only while the app is idle (nothing queued, running or
-    # unsaved), and never twice in a row. No questions, no popups: a throbber on the Settings tab.
+    # A new version found by a background check (at startup, then now and then) is offered in a
+    # popup: "Update and restart" or "Not now". Never installed without asking; asked once per new
+    # version, and only while nothing is running (otherwise the badge on Settings waits for you).
     def _idle_for_update(self) -> bool:
         return not self.jobs and not self._busy_work()
 
-    def _may_update_on_launch(self) -> bool:
-        return (self.settings.get("update_on_launch", True) and os.environ.get("V4C_JUST_UPDATED") != "1"
-                and self._idle_for_update())
-
-    def _auto_update(self, info):
-        self._updating = self._auto_updating = True
-        v = info.remote_version or "the new version"
-        self.update_badge.set_busy(0, 0.0)
-        self.update_badge.setToolTip(f"Updating to {v}…")
-        if self.settings_page is not None:
-            self.settings_page.set_update_busy(f"Updating to {v}…")
-        self.log_app(f"Update on launch: installing {v}…")
-
-        def work():
-            from . import updater
-            try:
-                self._update_sig.installed.emit(updater.apply(info=info), "")
-            except Exception as e:
-                self._update_sig.installed.emit("", str(e))
-        threading.Thread(target=work, daemon=True, name="update-on-launch").start()
+    def _may_prompt_update(self, info) -> bool:
+        key = info.remote_sha or info.remote_version
+        return (self.settings.get("update_prompt", True) and os.environ.get("V4C_JUST_UPDATED") != "1"
+                and getattr(self, "_prompted_update", None) != key and not self._busy_work()
+                and self.isVisible() and QApplication.activeModalWidget() is None)
 
     def _busy_work(self) -> list[str]:
         """What an update restart would interrupt."""
@@ -3367,8 +3353,9 @@ class MainWindow(QMainWindow):
         v = info.remote_version
         heading = f"Update to version {escape(v)} and restart?" if v and v != __version__ else \
             "Install the update and restart?"
-        text = (f"<b>{heading}</b><br><br>{info.behind} change{'s' if info.behind != 1 else ''} since this "
-                "copy. The changelog is in Settings → Updates.")
+        text = (f"<b>{heading}</b><br><br>A new version of V4C Movie Master is available. Updating downloads "
+                f"and installs it, then restarts the app ({info.behind} change{'s' if info.behind != 1 else ''} "
+                "since this copy; the changelog is in Settings → Updates).")
         busy = self._busy_work()
         if busy:
             text += ("<br><br><span style='color:%s'>⚠ Restarting will stop:</span><br>" % theme.PILLS["warn"][0]
