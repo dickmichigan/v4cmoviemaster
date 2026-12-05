@@ -2276,9 +2276,29 @@ class MainWindow(QMainWindow):
         if self._adv_open is job:
             self._fill_adv(job)
 
+    def _stream_base(self, job: Job, idx: int, key: str):
+        """Stream ``idx``'s ``key`` as the preset (and the movie's defaults) would have it, without this
+        stream's own edit of it: what an edit back to it is the same as."""
+        src = job.analysis.source if job.analysis else None
+        plain = copy.deepcopy(job.video_streams if job.video_streams is not None
+                              else an.default_video_streams(self.settings, job.preset_name))
+        if 0 <= idx < len(plain):
+            plain[idx].get("edits", {}).pop(key, None)
+        v = next((v for v in an.resolve_video_streams(self.settings, job.preset_name, job.overrides, plain, src)
+                  if v["_stream"] == idx), {})
+        return v.get(key)
+
+    def _rf_default(self, job: Job, idx: int) -> int:
+        return enc.stream_rf({"rf": self._stream_base(job, idx, "rf") or enc.RF_DEFAULT})
+
+    def _set_rf(self, job: Job, idx: int, rf: int):
+        self._set_stream_edits(job, idx, rf=None if int(rf) == self._rf_default(job, idx) else int(rf))
+
     def _set_rate_mode(self, job: Job, idx: int, cq: bool):
-        """VBR (a bitrate) or Constant Quality (an RF) for one video stream."""
-        self._set_stream_edits(job, idx, rate_mode="cq" if cq else None)
+        """VBR (a bitrate) or Constant Quality (an RF) for one video stream (the preset's way: no edit)."""
+        want = "cq" if cq else "vbr"
+        base = "cq" if self._stream_base(job, idx, "rate_mode") == "cq" else "vbr"
+        self._set_stream_edits(job, idx, rate_mode=None if want == base else want)
 
     def _rf_menu(self, job: Job, n: int):
         """A Constant Quality stream's pill: its RF on a slider, right under the pill."""
@@ -2292,7 +2312,7 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         head = m.addAction(f"{v.get('label', 'Video')} · Constant Quality")
         head.setEnabled(False)
-        sl = theme.RfSlider(enc.stream_rf(v), enc.RF_MIN, enc.RF_MAX, enc.RF_DEFAULT, m)
+        sl = theme.RfSlider(enc.stream_rf(v), enc.RF_MIN, enc.RF_MAX, self._rf_default(job, idx), m)
         sl.setEnabled(editable)
         picked = {"rf": enc.stream_rf(v)}
         sl.changed.connect(lambda rf: picked.update(rf=rf))
@@ -2308,7 +2328,7 @@ class MainWindow(QMainWindow):
             note.setEnabled(False)
         m.exec(QCursor.pos())
         if editable and picked["rf"] != enc.stream_rf(v) and job.state in EDITABLE:
-            self._set_stream_edits(job, idx, rf=None if picked["rf"] == enc.RF_DEFAULT else int(picked["rf"]))
+            self._set_rf(job, idx, picked["rf"])
 
     # ------------------------------------------------------------------ advanced settings on the card
     def _toggle_adv(self, job: Job):
@@ -2397,11 +2417,11 @@ class MainWindow(QMainWindow):
                 group.addButton(b)
                 row.addWidget(b)
             if cq:
-                sl = theme.RfSlider(enc.stream_rf(v), enc.RF_MIN, enc.RF_MAX, enc.RF_DEFAULT, w.adv_box, width=150)
+                sl = theme.RfSlider(enc.stream_rf(v), enc.RF_MIN, enc.RF_MAX, self._rf_default(job, idx), w.adv_box,
+                                    width=150)
                 sl.layout().setContentsMargins(6, 0, 0, 0)
                 sl.setEnabled(editable)
-                sl.changed.connect(lambda rf, i=idx: self._set_stream_edits(
-                    job, i, rf=None if rf == enc.RF_DEFAULT else int(rf)))
+                sl.changed.connect(lambda rf, i=idx: self._set_rf(job, i, rf))
                 row.addWidget(sl, 1)
             else:
                 cur = int(v["video_bitrate_kbps"])

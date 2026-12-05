@@ -940,7 +940,8 @@ class SettingsPage(QWidget):
         right.setSpacing(6)
         help_ = QLabel(
             "Every output is .mp4 · H.264 · constant frame rate · AAC. Video and audio are always "
-            "re-encoded at the bitrates below, even when the source already matches. Each movie can still "
+            "re-encoded at the bitrates (or Constant Quality RF) below, even when the source already matches. "
+            "The Encode speed (Slow / Fast / Turbo) still sets how hard the encoder works, for either. Each movie can still "
             "add, remove or tweak streams in its preview.")
         help_.setWordWrap(True)
         help_.setStyleSheet(f"color: {theme.mix(theme.FAINT, theme.MUTED, 0.3)}; font-size: 8.5pt;")
@@ -976,6 +977,7 @@ class SettingsPage(QWidget):
                 "max_width": _spin(320, 7680, 2), "max_height": _spin(240, 4320, 2),
                 "encoder": QComboBox(), "two_pass": QCheckBox("Two-pass"),
                 "video_bitrate_kbps": _spin(100, 100000, 100, " kbps"),
+                "rate_mode": QComboBox(), "rf": _spin(enc.RF_MIN, enc.RF_MAX, 1),
                 "audio_bitrate_kbps": _choice(enc.audio_bitrate_items()),
                 "audio_channels": _choice([(t, k) for k, t in enc.CHANNEL_CHOICES.items()]),
                 "extra_video_args": QLineEdit(),
@@ -984,6 +986,14 @@ class SettingsPage(QWidget):
             e["encoder"].addItem("x264 (CPU)", "libx264")
             e["encoder"].addItem("NVENC (NVIDIA GPU)", "h264_nvenc")
             e["encoder"].setToolTip("x264: best quality per bitrate, slower. NVENC: much faster on an NVIDIA GPU.")
+            e["rate_mode"].addItem("Bitrate (VBR)", "vbr")
+            e["rate_mode"].addItem("Constant Quality (RF)", "cq")
+            e["rate_mode"].setToolTip("Bitrate: a target bitrate, so predictable file sizes (two-pass on Slow).\n"
+                                      "Constant Quality: an RF, the same look all through; the size follows the "
+                                      "movie. One pass on every speed (x264 CRF, or NVENC CQ on Fast/Turbo).")
+            e["rf"].setPrefix("RF ")
+            e["rf"].setToolTip("Constant Quality: lower looks better and makes a bigger file (HandBrake's RF). "
+                               f"{enc.RF_DEFAULT}-23 suits most movies.")
             e["extra_video_args"].setPlaceholderText("optional, e.g. -tune film")
             e["_target"].setStyleSheet(f"color: {theme.MUTED}")
             res = QHBoxLayout()
@@ -1008,6 +1018,14 @@ class SettingsPage(QWidget):
             g.addWidget(QLabel("Video encoder:"), r, 0)
             g.addLayout(enc_row, r, 1, 1, 3)
             r += 1
+            rate_row = QHBoxLayout()
+            rate_row.setSpacing(8)
+            rate_row.addWidget(e["rate_mode"])
+            rate_row.addWidget(e["rf"])
+            rate_row.addStretch(1)
+            g.addWidget(QLabel("Rate control:"), r, 0)
+            g.addLayout(rate_row, r, 1, 1, 3)
+            r += 1
             g.addWidget(QLabel("Video bitrate:"), r, 0)
             g.addWidget(e["video_bitrate_kbps"], r, 1)
             g.addWidget(QLabel("AAC audio:"), r, 2)
@@ -1024,6 +1042,7 @@ class SettingsPage(QWidget):
             g.addWidget(QLabel("Extra x264/NVENC args:"), r, 0)
             g.addWidget(e["extra_video_args"], r, 1, 1, 3)
             e["video_bitrate_kbps"].valueChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
+            e["rate_mode"].currentIndexChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
             e["audio_bitrate_kbps"].currentIndexChanged.connect(lambda _=0, e=e: self._update_size_labels(e))
             right.addWidget(box)
             e["_box"] = box
@@ -1041,6 +1060,14 @@ class SettingsPage(QWidget):
     def _update_size_labels(e: dict):
         def size(kbps):
             return f"{kbps_to_gib(kbps, 3600):.2f} GiB/hour · {kbps_to_gib(kbps, 7200):.2f} GiB per 2 h movie"
+        cq = e["rate_mode"].currentData() == "cq"
+        e["rf"].setEnabled(cq)
+        e["two_pass"].setVisible(not cq)               # Constant Quality is always one pass
+        e["two_pass"].setToolTip("Two passes (on Slow): the bitrate spent where the movie needs it")
+        e["video_bitrate_kbps"].setEnabled(not cq)
+        if cq:
+            e["_target"].setText("Encoded size: follows the movie (Constant Quality)")
+            return
         target = e["video_bitrate_kbps"].value() + int(e["audio_bitrate_kbps"].currentData() or 0)
         e["_target"].setText(f"Encoded size: {target} kbps total = {size(target)}")
 
@@ -1069,6 +1096,8 @@ class SettingsPage(QWidget):
                     "max_width": e["max_width"].value(), "max_height": e["max_height"].value(),
                     "encoder": e["encoder"].currentData(),
                     "two_pass": e["two_pass"].isChecked(),
+                    "rate_mode": e["rate_mode"].currentData(),
+                    "rf": e["rf"].value(),
                     "video_bitrate_kbps": e["video_bitrate_kbps"].value(),
                     "audio_bitrate_kbps": int(e["audio_bitrate_kbps"].currentData()),
                     "audio_channels": int(e["audio_channels"].currentData()),
@@ -1097,6 +1126,8 @@ class SettingsPage(QWidget):
             e["max_height"].setValue(int(v["max_height"]))
             e["encoder"].setCurrentIndex(max(0, e["encoder"].findData(v["encoder"])))
             e["two_pass"].setChecked(bool(v["two_pass"]))
+            e["rate_mode"].setCurrentIndex(max(0, e["rate_mode"].findData(v.get("rate_mode", "vbr"))))
+            e["rf"].setValue(enc.stream_rf(v))
             e["video_bitrate_kbps"].setValue(int(v["video_bitrate_kbps"]))
             _select(e["audio_bitrate_kbps"], int(v["audio_bitrate_kbps"]),
                     lambda val: (f"{val} kbps", val))

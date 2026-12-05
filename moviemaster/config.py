@@ -64,11 +64,13 @@ REMOVED_VERSION_KEYS = ("allow_copy", "max_total_kbps",   # stream-copy feature,
                         "x264_preset")                       # now the Encode tab's "Slow encoding" box
 
 
-def _version(label, w, h, vk, ak, encoder="libx264"):
+def _version(label, w, h, vk, ak, encoder="libx264", rf=None):
     return {
         "label": label, "suffix": label,
         "max_width": w, "max_height": h,
         "encoder": encoder, "two_pass": True,
+        # "vbr": the video bitrate below; "cq": Constant Quality at this RF (x264 CRF / NVENC CQ, one pass)
+        "rate_mode": "cq" if rf else "vbr", "rf": rf or 22,
         "video_bitrate_kbps": vk, "audio_bitrate_kbps": ak,
         "audio_channels": 0,        # 0 = match the source (up to 5.1), never upmixed
         "extra_video_args": "",
@@ -76,6 +78,7 @@ def _version(label, w, h, vk, ak, encoder="libx264"):
 
 
 BASIC_PRESET = "Basic - one 1080p stream, stereo, no subtitles (x264)"
+CQ_PRESET = "1080p + 720p - Constant Quality RF 23 (x264)"
 
 
 def _basic_version():
@@ -93,6 +96,11 @@ DEFAULT_PRESETS = [
                   _version("720p", 1280, 720, 1600, 128, "h264_nvenc")]},
     # one video + stereo audio stream, no subtitle tracks (and no OpenSubtitles lookups)
     {"name": BASIC_PRESET, "subtitles": False, "versions": [_basic_version()]},
+    # the same look all through the movie at RF 23; the file size follows the movie (the bitrates are
+    # only used for a rough guess). Fast and Turbo still run on NVENC (its CQ) when they can.
+    {"name": CQ_PRESET,
+     "versions": [_version("1080p", 1920, 1080, 3200, 192, rf=23),
+                  _version("720p", 1280, 720, 1600, 128, rf=23)]},
 ]
 
 
