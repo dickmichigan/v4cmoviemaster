@@ -30,7 +30,8 @@ from . import ffmpeg_tools as ff
 from . import theme
 from .eta import Eta
 from .config import get_preset, load_settings, save_settings
-from .pipeline import Job, Reporter, encode_segments, process
+from .pipeline import (ENCODE_SHARE, Job, Reporter, combine_segments, encode_segments, planned_upload_segments,
+                       process)
 from .library_view import LibraryPage
 from .settings_dialog import SettingsPage
 from .streams_view import StreamsController
@@ -136,6 +137,7 @@ class Worker(QObject):
 # ============================================================================ queue item
 class JobItem(CardRow):
     ROW_HEIGHT = 125
+    share = 1.0                            # the encode's share of the bar (less when the run uploads it too)
     warnings_clicked = Signal(object)      # job
     stream_clicked = Signal(object, str, int)   # job, "video" / "sub", stream number
     stream_reset = Signal(object, str, int)     # right-clicked: that stream back to its default
@@ -330,7 +332,7 @@ class JobItem(CardRow):
         _clear_layout(self.state_slot)
         kind, text = STATE_PILL.get(j.state, ("neutral", j.state))
         if j.state == RUNNING:
-            self.bar.set_progress(j.progress)
+            self.bar.set_progress(j.progress * self.share)
             text = f"{j.status} · {self.bar.segment_progress()[1] * 100:.0f}%"   # % of the current step
             left = job_eta_text(j)
             if left:
@@ -393,7 +395,7 @@ class JobItem(CardRow):
         self.set_failed(j.state in (FAILED, BAD))  # failed (or unreadable): red
         self.set_running(j.state == RUNNING)     # processing: the in-progress colour
         self.bar.setVisible(j.state in (RUNNING, DONE, FAILED, CANCELLED) and j.progress > 0)
-        self.bar.set_progress(j.progress, failed=j.state in (FAILED, CANCELLED))
+        self.bar.set_progress(j.progress * self.share, failed=j.state in (FAILED, CANCELLED))
 
 
 # ============================================================================ preview panel
@@ -1813,12 +1815,19 @@ class MainWindow(QMainWindow):
             return [("error", "preview error")]
 
     def _segments_for(self, job: Job):
+        """The card's bar: the encode's steps, then (with Bunny.net set up, so running the queue uploads
+        it) the upload's, as one bar the encoded movie's card carries on."""
         try:
-            return encode_segments(an.resolve_video_streams(self.settings, job.preset_name, job.overrides,
-                                                            job.video_streams,
-                                                            job.analysis.source if job.analysis else None))
+            versions = an.resolve_video_streams(self.settings, job.preset_name, job.overrides, job.video_streams,
+                                                job.analysis.source if job.analysis else None)
         except Exception:
             return None
+        entry = self._items.get(id(job))
+        uploads = bool(getattr(self, "library", None) and self.library._configured())
+        if entry:
+            entry[1].share = ENCODE_SHARE if uploads else 1.0
+        segs = encode_segments(versions)
+        return combine_segments(segs, planned_upload_segments(versions)) if uploads else segs
 
     def _refresh_job(self, job: Job, summary=True, preview=True):
         entry = self._items.get(id(job))

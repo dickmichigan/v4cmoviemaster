@@ -65,6 +65,29 @@ def encode_segments(versions: list[dict]) -> list[tuple[str, float]]:
     return segs + [("Subtitles", W_SUBS + W_PACK)]
 
 
+# Running the queue, one bar covers the whole trip: the encode fills the first ENCODE_SHARE of it and
+# the upload the rest (the queue card hands its bar on to the encoded movie's card).
+ENCODE_SHARE = 0.72
+
+
+def combine_segments(encode: list[tuple[str, float]], upload: list[tuple[str, float]]) -> list[tuple[str, float]]:
+    """One bar's segments: the encode's, scaled to ENCODE_SHARE, then the upload's, scaled to the rest."""
+    def scaled(segs, share):
+        total = sum(max(w, 0.0) for _, w in segs) or 1.0
+        return [(label, share * max(w, 0.0) / total) for label, w in segs]
+    return scaled(encode, ENCODE_SHARE) + scaled(upload, 1.0 - ENCODE_SHARE)
+
+
+def planned_upload_segments(versions: list[dict]) -> list[tuple[str, float]]:
+    """Before a movie is encoded: its upload's segments, guessed from the versions' bitrates (the
+    encoded card's own segments, from the real file sizes, come out almost the same)."""
+    segs = [(f"Upload {v.get('label', f'video {i + 1}')}",
+             float(v.get("video_bitrate_kbps") or 2000) + float(v.get("audio_bitrate_kbps") or 128))
+            for i, v in enumerate(versions)]
+    total = sum(w for _, w in segs) or 1.0
+    return [(label, 0.98 * w / total) for label, w in segs] + [("Subtitles & manifest", 0.02)]
+
+
 def job_names(job: Job, settings: dict, meta: dict | None = None) -> dict:
     """The names a job's files get (see library.make_names). Without ``meta``, from what the
     analysis found so far: used to spot duplicates before encoding."""

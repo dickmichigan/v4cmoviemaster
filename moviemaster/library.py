@@ -1148,62 +1148,79 @@ class ServerCatalog:
         return len(self.movies), sum(self.movies.values())
 
 
+def _server_entry(bunny: BunnyStorage, settings: dict, base: str, name: str, local_by_name: dict) -> ServerEntry:
+    """One movie folder on the server: its files, its manifest, and whether the app made it."""
+    remote = "/".join(p for p in (base, name) if p)
+    e = ServerEntry(name, remote)
+    try:
+        listing = bunny.list_dir(remote)
+        e.files = [o for o in listing if not o.get("IsDirectory")
+                   and o.get("ObjectName") != BunnyStorage.FOLDER_MARKER]     # (never shown or counted)
+        if any(o.get("ObjectName") == BunnyStorage.FOLDER_MARKER for o in listing if not o.get("IsDirectory")):
+            e.app_folder = bunny.folder_is_app_made(remote)
+            e.bad_marker = not e.app_folder
+        e.subdir_names = [str(o.get("ObjectName", "")) for o in listing if o.get("IsDirectory")]
+        e.subdirs = len(e.subdir_names)
+        names = {f.get("ObjectName") for f in e.files}
+        pkg = local_by_name.get(name)
+        if pkg is not None:
+            e.local_title, e.local_year = pkg.title, pkg.year
+        candidates = [(pkg.upload or {}).get("manifest_file")] if pkg is not None else []
+        candidates += [manifest_name(settings, pkg)] if pkg else []
+        candidates += [settings.get("manifest_filename", "movie.json"), "movie.json"]
+        mname = next((c for c in candidates if c and c in names), None)
+        if mname is not None:
+            raw = bunny.get_bytes(f"{remote}/{mname}")
+            if raw:
+                try:
+                    e.manifest = json.loads(raw.decode("utf-8"))
+                except ValueError:
+                    e.error = f"{mname} isn't valid JSON"
+            e.manifest_url = bunny.public_url(f"{remote}/{mname}")
+        else:
+            # No manifest under the expected name: look at the folder's .json files ("Title Year.json"
+            # first) and take the first one shaped like the app's manifest; never just any .json.
+            jsons = sorted((n for n in names if n and n.lower().endswith(".json")),
+                           key=lambda n: (re.fullmatch(r".+ \d{4}( \(\d+\))?\.json", n) is None, n.lower()))
+            for n in jsons[:6]:
+                raw = bunny.get_bytes(f"{remote}/{n}", max_bytes=1_000_000)
+                try:
+                    data = json.loads(raw.decode("utf-8")) if raw else None
+                except ValueError:
+                    continue
+                if _looks_like_app_manifest(n, data):
+                    e.manifest, e.manifest_url = data, bunny.public_url(f"{remote}/{n}")
+                    break
+    except Exception as ex:      # one bad folder shouldn't hide the rest
+        e.error = str(ex)
+    return e
+
+
+def _local_by_name(local: list[Package] | None) -> dict:
+    out = {p.name: p for p in (local or [])}
+    for p in local or []:                       # also the folder it was uploaded as (shrunk / copy names)
+        rf = (p.upload or {}).get("remote_folder")
+        if rf:
+            out.setdefault(rf.rstrip("/").rsplit("/", 1)[-1], p)
+    return out
+
+
+def check_folder(settings: dict, remote: str, local: list[Package] | None = None) -> ServerEntry:
+    """Just this one server folder (e.g. a movie that was just uploaded), as list_server sees it."""
+    remote = remote.strip("/")
+    base, _, name = remote.rpartition("/")
+    return _server_entry(BunnyStorage(settings), settings, base, name, _local_by_name(local))
+
+
 def list_server(settings: dict, local: list[Package] | None = None) -> list[ServerEntry]:
     """Every movie folder under the base path, with its files and (if present) its manifest."""
     bunny = BunnyStorage(settings)
     base = settings.get("bunny_base_path", "").strip("/")
     folders = [o["ObjectName"] for o in bunny.list_dir(base) if o.get("IsDirectory")]
-    local_by_name = {p.name: p for p in (local or [])}
-    for p in local or []:                       # also the folder it was uploaded as (shrunk / copy names)
-        rf = (p.upload or {}).get("remote_folder")
-        if rf:
-            local_by_name.setdefault(rf.rstrip("/").rsplit("/", 1)[-1], p)
+    local_by_name = _local_by_name(local)
 
     def one(name: str) -> ServerEntry:
-        remote = "/".join(p for p in (base, name) if p)
-        e = ServerEntry(name, remote)
-        try:
-            listing = bunny.list_dir(remote)
-            e.files = [o for o in listing if not o.get("IsDirectory")
-                       and o.get("ObjectName") != BunnyStorage.FOLDER_MARKER]     # (never shown or counted)
-            if any(o.get("ObjectName") == BunnyStorage.FOLDER_MARKER for o in listing if not o.get("IsDirectory")):
-                e.app_folder = bunny.folder_is_app_made(remote)
-                e.bad_marker = not e.app_folder
-            e.subdir_names = [str(o.get("ObjectName", "")) for o in listing if o.get("IsDirectory")]
-            e.subdirs = len(e.subdir_names)
-            names = {f.get("ObjectName") for f in e.files}
-            pkg = local_by_name.get(name)
-            if pkg is not None:
-                e.local_title, e.local_year = pkg.title, pkg.year
-            candidates = [(pkg.upload or {}).get("manifest_file")] if pkg is not None else []
-            candidates += [manifest_name(settings, pkg)] if pkg else []
-            candidates += [settings.get("manifest_filename", "movie.json"), "movie.json"]
-            mname = next((c for c in candidates if c and c in names), None)
-            if mname is not None:
-                raw = bunny.get_bytes(f"{remote}/{mname}")
-                if raw:
-                    try:
-                        e.manifest = json.loads(raw.decode("utf-8"))
-                    except ValueError:
-                        e.error = f"{mname} isn't valid JSON"
-                e.manifest_url = bunny.public_url(f"{remote}/{mname}")
-            else:
-                # No manifest under the expected name: look at the folder's .json files ("Title Year.json"
-                # first) and take the first one shaped like the app's manifest; never just any .json.
-                jsons = sorted((n for n in names if n and n.lower().endswith(".json")),
-                               key=lambda n: (re.fullmatch(r".+ \d{4}( \(\d+\))?\.json", n) is None, n.lower()))
-                for n in jsons[:6]:
-                    raw = bunny.get_bytes(f"{remote}/{n}", max_bytes=1_000_000)
-                    try:
-                        data = json.loads(raw.decode("utf-8")) if raw else None
-                    except ValueError:
-                        continue
-                    if _looks_like_app_manifest(n, data):
-                        e.manifest, e.manifest_url = data, bunny.public_url(f"{remote}/{n}")
-                        break
-        except Exception as ex:      # one bad folder shouldn't hide the rest
-            e.error = str(ex)
-        return e
+        return _server_entry(bunny, settings, base, name, local_by_name)
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         entries = list(pool.map(one, folders))

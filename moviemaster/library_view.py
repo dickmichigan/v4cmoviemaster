@@ -24,6 +24,7 @@ from .bunny import UPLOAD_PAUSE, BunnyStorage
 from .config import save_settings
 from . import theme
 from .eta import Eta
+from .pipeline import ENCODE_SHARE, combine_segments, encode_segments
 from .theme import CardRow, Pill, Spinner
 
 
@@ -89,6 +90,18 @@ def upload_segments(pkg: lib.Package) -> list[tuple[str, float]]:
     segs = [(name, 0.98 * sz / total) for name, sz in files if name in vids]
     subs = sum(sz for name, sz in files if name not in vids)
     return segs + [("Subtitles & manifest", 0.98 * subs / total + 0.02)]
+
+
+def package_segments(pkg: lib.Package) -> list[tuple[str, float]]:
+    """The whole run on one bar: the encode's steps (done: green), then the upload's, the same bar
+    its queue card had while encoding."""
+    versions = [{"label": v.get("label")} for v in pkg.data.get("videos", [])]
+    return combine_segments(encode_segments(versions), upload_segments(pkg))
+
+
+def upload_bar(p: float) -> float:
+    """Where an upload's progress ``p`` (0..1) sits on the whole run's bar."""
+    return ENCODE_SHARE + (1.0 - ENCODE_SHARE) * max(0.0, min(1.0, p))
 
 
 # ============================================================================ list rows
@@ -236,6 +249,7 @@ class PackageRow(_Row):
     on_cancel = None                # set by LibraryPage: cancel this package's running upload
     queue_busy = False              # an upload queue is running: no single uploads
     uploading_name = None           # the package being uploaded right now (its trash becomes an X)
+    run_done = False                # uploaded in this run: its bar stays full until it goes to the Trash
     on_rename = None                # set by LibraryPage: called with (package, new title)
 
     def __init__(self, pkg: lib.Package):
@@ -296,18 +310,22 @@ class PackageRow(_Row):
             self.set_state("Queued for upload", "neutral")
             self.spinner.stop()
             self.bar.show()
-            self.bar.set_progress(0.0)
+            self.bar.set_progress(upload_bar(0.0))   # the encode's part of the bar: done
             return
         if self.upload_progress is not None:
-            self.bar.set_progress(self.upload_progress)
+            self.bar.set_progress(upload_bar(self.upload_progress))
             step, frac = self.bar.segment_progress()
             self.set_state(f"{step} · {frac * 100:.0f}%", "running")
             self.spinner.start()
             self.bar.show()
-            self.bar.set_progress(self.upload_progress)
             return
         self.spinner.stop()
-        self.bar.hide()
+        if self.run_done:                        # uploaded this run: the full bar until it goes to the Trash
+            self.bar.set_segments(package_segments(p))
+            self.bar.set_progress(1.0)
+            self.bar.show()
+        else:
+            self.bar.hide()
         linked = False
         listed = server is not None
         up_remote = (up or {}).get("remote_folder", "")
@@ -884,6 +902,7 @@ class _Signals(QObject):
     log = Signal(str)
     progress = Signal(str, float)            # package folder name, 0..1
     uploaded = Signal(str, object)           # package folder name, upload record
+    upload_checked = Signal(str, object)     # package folder name, its server folder (ServerEntry) or None
     failed = Signal(str, str)
     uploads_finished = Signal()
     server_listed = Signal(object, object)   # entries | None, error | None
@@ -1069,6 +1088,7 @@ class LibraryPage(QWidget):
         self.sig.log.connect(self.log)
         self.sig.progress.connect(self._on_progress)
         self.sig.uploaded.connect(self._on_uploaded)
+        self.sig.upload_checked.connect(self._on_upload_checked)
         self.sig.failed.connect(self._on_failed)
         self.sig.uploads_finished.connect(self._on_uploads_finished)
         self.sig.server_listed.connect(self._on_server_listed)
@@ -1084,6 +1104,7 @@ class LibraryPage(QWidget):
         self.server_base = ""                 # base path of the last listing
         self._just_uploaded: set[str] = set()  # remote folders uploaded since the last listing
         self._finished: set[str] = set()        # packages just uploaded (going to the Trash Cache)
+        self._waiting: set[str] = set()         # encoded this run, waiting for their upload ("Queued for upload")
         self._etas: dict[str, Eta] = {}       # package name -> time left of its running upload
 
         outer = QVBoxLayout(self)
@@ -1509,6 +1530,34 @@ class LibraryPage(QWidget):
                 self._finished.discard(name)
                 if not server_issue(live[remote]):
                     self.finish_to_trash(name)
+                else:
+                    self._run_done(name, False)
+
+    def _run_done(self, name: str, on: bool):
+        entry = self._rows.get(name)
+        if entry is not None:
+            entry[1].run_done = on
+            entry[1].refresh(self._server_state())
+
+    def _check_uploaded(self, name: str, remote: str):
+        """Just uploaded: look at its server folder straight away (one small listing, not the whole
+        server), so a good upload goes to the Trash Cache the moment it's done."""
+        settings, local = dict(self._settings()), list(self.packages)
+
+        def work():
+            try:
+                e = lib.check_folder(settings, remote, local)
+            except Exception:
+                e = None                         # the server listing decides instead
+            self.sig.upload_checked.emit(name, e)
+        threading.Thread(target=work, daemon=True, name="upload-check").start()
+
+    def _on_upload_checked(self, name: str, e):
+        if name not in self._finished or e is None:
+            return
+        if not server_issue(e):
+            self._finished.discard(name)
+            self.finish_to_trash(name)
 
     def finish_to_trash(self, name: str):
         """A movie finished the queue (encoded and uploaded): its card pulses green for a second, then
@@ -1857,6 +1906,10 @@ class LibraryPage(QWidget):
             self._up_anchor = name
             if self._up_first is None and self._up_explicit is None:
                 self._up_first = name
+        p = next((x for x in self.packages if x.name == name), None)
+        if self._up_active and p is not None and self._eligible(p) and PackageRow.uploading_name != name:
+            self._waiting.add(name)                 # its bar: the encode's part done, the upload's to come
+            self._set_progress(name, 0.0)
         self.kick()
 
     def kick(self):
@@ -1928,6 +1981,7 @@ class LibraryPage(QWidget):
             if self._run["done"] + 1 > self._run["total"]:
                 self._run["total"] = self._run["done"] + 1      # a card dragged into the queue
             self._upload_queue = [p]
+            self._waiting.discard(p.name)
             PackageRow.uploading_name = p.name       # its card's trash can becomes an X (cancel)
             self._set_progress(p.name, 0.0)
             settings = dict(s)
@@ -1956,6 +2010,9 @@ class LibraryPage(QWidget):
     def _finish_uploads(self):
         stopped = self._cancel.is_set() or self._up_stopped
         self._up_active = False
+        for name in self._waiting:                  # never got their turn (stopped): Ready again
+            self._set_progress(name, None)
+        self._waiting.clear()
         self._up_explicit = None
         if self._run["total"]:
             self.activity_finished.emit(self._run["errors"], self._run["total"])
@@ -2094,7 +2151,7 @@ class LibraryPage(QWidget):
         entry = self._rows.get(name)
         if entry:
             if p is not None:
-                entry[1].bar.set_segments(upload_segments(entry[1].pkg))
+                entry[1].bar.set_segments(package_segments(entry[1].pkg))
             entry[1].upload_progress = p
             entry[1].refresh(self._server_state())
 
@@ -2163,7 +2220,7 @@ class LibraryPage(QWidget):
             r = self._run
             if r["total"]:
                 self.activity.emit(r["total"] - r["done"], (r["done"] + p) / r["total"])
-            row.bar.set_progress(p)
+            row.bar.set_progress(upload_bar(p))
             row.bar.show()
             row.spinner.start()
             step, frac = row.bar.segment_progress()
@@ -2174,7 +2231,10 @@ class LibraryPage(QWidget):
         self.log(f"✔ {name} is uploaded and linked: {rec.get('manifest_url')}")
         if rec.get("remote_folder"):
             self._just_uploaded.add(rec["remote_folder"])
-        self._finished.add(name)                 # off to the Trash Cache once the server listing verifies it
+        self._finished.add(name)                 # off to the Trash Cache once its server folder checks out
+        self._run_done(name, True)               # the bar stays full until then
+        if rec.get("remote_folder"):
+            self._check_uploaded(name, rec["remote_folder"])
         if not self.isVisible():                    # finished while you were on another tab
             self._unseen.add(name)
         self._run_step()
