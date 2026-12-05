@@ -2,6 +2,29 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.4.5 (Lil' Robert · 2026-12-05)
+
+- **Constant Quality**: video streams can be encoded at a constant quality (RF, as in HandBrake)
+  instead of a bitrate. The new gear pill on a queue card opens **Advanced video**, under the subtitle
+  tracks, where each stream switches between Bitrate (VBR) and Constant Quality with an RF slider. A
+  CQ stream's pill reads "1080p RF 23" and opens the slider when clicked.
+- **Constant Quality presets**: Settings → Encoding presets has a Rate control setting for each
+  version, and a new built-in preset, *1080p + 720p - Constant Quality RF 23 (x264)*. Slow, Fast and
+  Turbo keep their speed with Constant Quality (one pass instead of two), and Fast and Turbo still use
+  NVENC on an NVIDIA GPU.
+- **Size estimates**: a queue card's video pills show about how big each file will be ("1080p 3200k
+  ~2.84 GiB"); the encoded card shows the real size.
+- **One progress bar per movie**: a single bar covers the whole run, encoding then uploading, and
+  carries on from the queue card to the encoded card. Encodes keep going while earlier movies upload.
+- **Straight to the Trash Cache**: a finished movie flashes and goes to the Trash Cache as soon as its
+  upload checks out on the server.
+- **Retry failed uploads**: when files don't upload, the others are kept on the server and the card
+  shows a red pill such as "720p Upload Failed - Retry?" or "2 Files Failed Upload - Retry?". Click it
+  to send just the missing files. Failed uploads now stay marked as failed.
+- **Updates ask first**: the app no longer installs updates by itself on launch. When a new version is
+  out it offers to update and restart (Settings → Updates → *Ask me when an update is available*).
+- UI adjustments.
+
 ## 1.3.0 (Lil' Robert · 2026-12-04)
 
 - **One Library page**: the Encode and Upload tabs are now a single list. Dropped movies and encoded
