@@ -1202,11 +1202,11 @@ def pill_row(pills: list[tuple[str, str]], small: bool = False) -> QWidget:
 
 # ============================================================================ progress widgets
 class SegmentedProgress(QWidget):
-    """A thick progress bar split into task segments (e.g. 1080p pass 1 | pass 2 | 720p … | subs).
+    """A thick progress bar, drawn as one piece, that knows its tasks (e.g. 1080p | 720p | subs | upload).
 
     ``set_segments([(label, weight), …])`` defines the tasks; ``set_progress(p)`` takes the overall
-    0..1 progress. Finished segments turn green, the active one fills in caramel with a pulsing
-    gradient sweeping across it, and hovering shows which task is which.
+    0..1 progress. It fills in caramel with a pulsing gradient sweeping across it and turns green when
+    done; hovering shows the task it's on, and ``segment_progress()`` how far into it.
     """
 
     GAP = 6
@@ -1290,20 +1290,22 @@ class SegmentedProgress(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        gap = self.GAP if len(self._segs) > 1 else 0
+        # Drawn as one bar: the segments only name the steps (the tooltip, a card's "720p · 62%").
+        segs = [("", 0.0, 1.0)]
+        gap = 0
         r = h / 2
-        usable = max(1.0, w - gap * (len(self._segs) - 1))
+        usable = max(1.0, w)
         # Every segment gets at least a short pill (tiny steps like "Analyze" would otherwise be dots);
         # the space for that comes proportionally out of the bigger segments.
-        min_w = min(h * 4.0, usable / max(1, len(self._segs)))
-        raw = [usable * (b - a) for _l, a, b in self._segs]
+        min_w = min(h * 4.0, usable / max(1, len(segs)))
+        raw = [usable * (b - a) for _l, a, b in segs]
         small = sum(min_w for x_ in raw if x_ < min_w)
         big = sum(x_ for x_ in raw if x_ >= min_w) or 1.0
         scale = max(0.0, (usable - small) / big)
         widths = [min_w if x_ < min_w else x_ * scale for x_ in raw]
         x = 0.0
         p.setPen(Qt.PenStyle.NoPen)
-        for (_label, a, b), sw in zip(self._segs, widths):
+        for (_label, a, b), sw in zip(segs, widths):
             p.setBrush(QColor(TRACK))
             p.drawRoundedRect(QRectF(x, 0, sw, h), r, r)
             if self._p > a:

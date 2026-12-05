@@ -79,6 +79,11 @@ def _even(x: float) -> int:
     return max(2, int(round(x / 2)) * 2)
 
 
+def size_text(n: float) -> str:
+    """A file size as the cards show it: "2.06 GiB", "850 MiB" (Explorer's "GB" / "MB")."""
+    return f"{n / 2**30:.2f} GiB" if n >= 2**30 else f"{n / 2**20:.0f} MiB"
+
+
 def default_video_streams(settings: dict, preset_name: str) -> list[dict]:
     return [{"preset_index": i, "edits": {}}
             for i in range(len(get_preset(settings, preset_name)["versions"][:2]))]
@@ -667,7 +672,10 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
     for vp in vps:
         if vp.plan:
             edited = bool(vp.version.get("_edits"))
-            rate = (f"RF {enc.stream_rf(vp.version)}" if enc.is_cq(vp.version) else f"{vp.plan.video_kbps:.0f}k")
+            if enc.is_cq(vp.version):            # Constant Quality: the size depends on the movie
+                rate = f"RF {enc.stream_rf(vp.version)}"
+            else:                                # the bitrate, and about how big the file comes out
+                rate = f"{vp.plan.video_kbps:.0f}k ~{size_text(vp.plan.projected_gib * 2**30)}"
             summary.append((ENCODE, f"{vp.label} {rate}" + (" *" if edited else "")))
     if sps:
         summary.append((SUB, f"{len(sps)} sub{'s' if len(sps) > 1 else ''}"))

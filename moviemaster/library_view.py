@@ -250,6 +250,7 @@ class PackageRow(_Row):
     queue_busy = False              # an upload queue is running: no single uploads
     uploading_name = None           # the package being uploaded right now (its trash becomes an X)
     run_done = False                # uploaded in this run: its bar stays full until it goes to the Trash
+    upload_errors: dict = {}        # package name -> why its last upload failed (kept until it's tried again)
     on_rename = None                # set by LibraryPage: called with (package, new title)
 
     def __init__(self, pkg: lib.Package):
@@ -348,6 +349,9 @@ class PackageRow(_Row):
             self.set_state("On server (not from here)", "info",
                            "A folder with this name exists on the server, but this package wasn't uploaded "
                            "from this PC. Uploading replaces the files.")
+        elif p.name in PackageRow.upload_errors:
+            self.set_state("Upload failed", "error", PackageRow.upload_errors[p.name] +
+                           "\nRunning the queue (or Start) tries again.")
         else:
             self.set_state("Ready", "neutral", "Encoded and ready: running the queue uploads it")
         if not linked:
@@ -1982,6 +1986,7 @@ class LibraryPage(QWidget):
                 self._run["total"] = self._run["done"] + 1      # a card dragged into the queue
             self._upload_queue = [p]
             self._waiting.discard(p.name)
+            PackageRow.upload_errors.pop(p.name, None)   # trying again
             PackageRow.uploading_name = p.name       # its card's trash can becomes an X (cancel)
             self._set_progress(p.name, 0.0)
             settings = dict(s)
@@ -2247,10 +2252,9 @@ class LibraryPage(QWidget):
         self.log(f"✘ {name}: {err}")
         self._run_step(error=err != "Cancelled")
         self._upload_queue = [p for p in self._upload_queue if p.name != name]
+        if err != "Cancelled":
+            PackageRow.upload_errors[name] = err      # the card keeps saying so (refreshes included)
         self._set_progress(name, None)
-        entry = self._rows.get(name)
-        if entry and err != "Cancelled":
-            entry[1].set_state("Upload failed", "error", err)
 
     def _run_step(self, error: bool = False):
         r = self._run
