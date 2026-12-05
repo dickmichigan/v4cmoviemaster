@@ -369,6 +369,16 @@ def manifest_values(pkg: Package, bunny: BunnyStorage, remote: str, mname: str,
     return values
 
 
+class UploadFailed(Exception):
+    """Some of a movie's files didn't upload (the others did, and stay on the server for a retry).
+    ``failed``: the local file names that failed ("manifest" for the manifest)."""
+
+    def __init__(self, failed: list[str], errors: list[str]):
+        self.failed, self.errors = failed, errors
+        why = "; ".join(dict.fromkeys(errors))
+        super().__init__(f"{len(failed)} file(s) didn't upload: {', '.join(failed)} ({why})")
+
+
 def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
                    on_progress: Callable[[float], None], cancel: threading.Event,
                    compress: bool = False, copy: int = 0, replacing: bool = False) -> dict:
@@ -380,6 +390,10 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
     if missing:
         raise FileNotFoundError("Files missing from the package folder: " + ", ".join(missing))
     bunny = BunnyStorage(settings)
+    partial = pkg.data.get("upload_partial")         # a retry: the files that made it last time stay
+    if partial:
+        compress, copy = bool(partial.get("compress")), int(partial.get("copy") or 0)
+        replacing = bool(partial.get("replacing"))
     names = upload_names(pkg, compress, copy)
     renamed = names is not pkg.data.get("names")
     rename = renamer(pkg.data.get("names") or {}, names) if renamed else (lambda n: n)
@@ -398,22 +412,48 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
                                   **({"copy_n": names["copy_n"]} if names.get("copy_n") else {})}
     pkg.save()
     log(f"Uploading {pkg.display} → {remote}/")
+    have: dict = {}                    # a retry: what's really in the folder now (name -> size)
+    if partial and partial.get("remote_folder") == remote:
+        try:
+            have = {o.get("ObjectName"): int(o.get("Length") or 0) for o in bunny.list_dir(remote)
+                    if not o.get("IsDirectory")}
+        except Exception:
+            have = {}
     current = None
+    failed: list[str] = []
+    errors: list[str] = []
     try:
         for f in files:
             if cancel.is_set():
                 raise ff.Cancelled()
             size = f.stat().st_size
             start = done
+            rname = rename(f.name)
+            if partial and have.get(rname) == size and rname in (partial.get("urls") or {}):
+                urls[rname] = partial["urls"][rname]          # sent last time, still there: kept
+                done += size
+                on_progress(0.98 * done / total)
+                log(f"  {rname}: already on the server")
+                continue
 
             def prog(p, start=start, size=size):
                 on_progress(0.98 * (start + p * size) / total)
 
-            rname = current = rename(f.name)
-            urls[rname] = bunny.upload_file(str(f), f"{remote}/{rname}", prog, cancel,
-                                            MIME.get(f.suffix.lower(), "application/octet-stream"))
+            current = rname
+            try:
+                urls[rname] = bunny.upload_file(str(f), f"{remote}/{rname}", prog, cancel,
+                                                MIME.get(f.suffix.lower(), "application/octet-stream"))
+                log(f"  {rname} ({size / 2**20:.1f} MiB) → {urls[rname]}")
+            except ff.Cancelled:
+                raise
+            except Exception as e:                   # this file failed: carry on with the others
+                failed.append(f.name)
+                errors.append(str(e))
+                log(f"  ✘ {rname}: {e}")
+            current = None
             done += size
-            log(f"  {rname} ({size / 2**20:.1f} MiB) → {urls[rname]}")
+        if failed:                         # keep what made it; the card offers to retry the rest
+            raise UploadFailed(failed, errors)
 
         values = manifest_values(pkg, bunny, remote, mname, settings.get("preferred_audio_language") or "eng",
                                  rename, names.get("slug") if renamed else None)
@@ -421,9 +461,23 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
         mpath = pkg.folder / mname
         mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
         current = mname
-        bunny.upload_file(str(mpath), f"{remote}/{mname}", None, cancel, "application/json")
+        try:
+            bunny.upload_file(str(mpath), f"{remote}/{mname}", None, cancel, "application/json")
+        except ff.Cancelled:
+            raise
+        except Exception as e:
+            log(f"  ✘ manifest: {e}")
+            raise UploadFailed(["manifest"], [str(e)])
         log(f"  manifest → {values['manifest_url']}")
+    except UploadFailed as e:          # some files are up: remember them (and the names) for the retry
+        pkg.data["upload_partial"] = {"remote_folder": remote, "urls": urls, "failed": e.failed,
+                                      "error": "; ".join(dict.fromkeys(e.errors)), "compress": bool(compress),
+                                      "copy": int(copy), "replacing": bool(replacing), "at": _now()}
+        pkg.save()
+        raise
     except BaseException:
+        if partial:                  # a retry stopped: what the earlier attempt sent stays for the next
+            raise
         if not replacing:            # a new folder: take back what this attempt put there
             _undo_partial_upload(bunny, settings, remote, list(urls) + ([current] if current else []), log)
             pkg.data.pop("upload_attempt", None)
@@ -443,6 +497,7 @@ def upload_package(pkg: Package, settings: dict, log: Callable[[str], None],
     on_progress(1.0)
 
     pkg.data.pop("upload_attempt", None)
+    pkg.data.pop("upload_partial", None)
     pkg.data["upload"] = {
         "uploaded_at": _now(), "remote_folder": remote, "manifest_url": values["manifest_url"],
         "manifest_file": mname, "urls": urls, "cdn_hostname": settings.get("bunny_cdn_hostname", ""),

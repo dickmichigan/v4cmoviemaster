@@ -92,6 +92,17 @@ def upload_segments(pkg: lib.Package) -> list[tuple[str, float]]:
     return segs + [("Subtitles & manifest", 0.98 * subs / total + 0.02)]
 
 
+def failed_upload_text(pkg: lib.Package, failed: list[str]) -> str:
+    """ "1080p Upload Failed", "Subs Upload Failed", "Manifest Upload Failed", or "2 Files Failed Upload"."""
+    if len(failed) != 1:
+        return f"{len(failed)} Files Failed Upload"
+    name = failed[0]
+    if name == "manifest":
+        return "Manifest Upload Failed"
+    label = next((v.get("label") for v in pkg.data.get("videos", []) if v.get("filename") == name), None)
+    return f"{label or ('Subs' if name.lower().endswith('.vtt') else name)} Upload Failed"
+
+
 def package_segments(pkg: lib.Package) -> list[tuple[str, float]]:
     """The whole run on one bar: the encode's steps (done: green), then the upload's, the same bar
     its queue card had while encoding."""
@@ -251,6 +262,7 @@ class PackageRow(_Row):
     uploading_name = None           # the package being uploaded right now (its trash becomes an X)
     run_done = False                # uploaded in this run: its bar stays full until it goes to the Trash
     upload_errors: dict = {}        # package name -> why its last upload failed (kept until it's tried again)
+    on_retry = None                 # set by LibraryPage: called with the package (its red "Retry?" pill)
     on_rename = None                # set by LibraryPage: called with (package, new title)
 
     def __init__(self, pkg: lib.Package):
@@ -294,6 +306,14 @@ class PackageRow(_Row):
         if n:
             pills.append(("ready_faint", f"{n} sub{'s' if n > 1 else ''}", package_has_opensubs(p)))
         self.set_pills(pills)
+        part = p.data.get("upload_partial") if not p.upload else None
+        if part and part.get("failed") and not self._active():   # some files didn't upload: offer a retry
+            retry = Pill(failed_upload_text(p, part["failed"]) + " - Retry?", "error", small=True, clickable=True)
+            retry.setToolTip("These didn't upload: " + ", ".join(part["failed"]) +
+                             (f"\n{part['error']}" if part.get("error") else "") +
+                             "\nClick to upload them again (the files that made it stay on the server).")
+            retry.clicked.connect(lambda pkg=p: PackageRow.on_retry and PackageRow.on_retry(pkg))
+            self.pills.insertWidget(self.pills.count() - 1, retry)       # before the stretch
 
         up = p.upload
         missing = p.missing_files() if not p.data.get("local_files_removed") else []
@@ -349,9 +369,10 @@ class PackageRow(_Row):
             self.set_state("On server (not from here)", "info",
                            "A folder with this name exists on the server, but this package wasn't uploaded "
                            "from this PC. Uploading replaces the files.")
-        elif p.name in PackageRow.upload_errors:
-            self.set_state("Upload failed", "error", PackageRow.upload_errors[p.name] +
-                           "\nRunning the queue (or Start) tries again.")
+        elif p.name in PackageRow.upload_errors or (p.data.get("upload_partial") or {}).get("failed"):
+            why = PackageRow.upload_errors.get(p.name) or p.data["upload_partial"].get("error") or ""
+            self.set_state("Upload failed", "error", why + "\nClick Retry? on the card, or run the queue, "
+                                                         "to try again.")
         else:
             self.set_state("Ready", "neutral", "Encoded and ready: running the queue uploads it")
         if not linked:
@@ -1173,6 +1194,7 @@ class LibraryPage(QWidget):
         lb.setSpacing(6)
         PackageRow.compress_upload = bool(self._settings().get("shrink_filename_upload", True))
         PackageRow.on_trash = lambda p: self.delete_packages([p])
+        PackageRow.on_retry = self.upload_one         # a red "… Upload Failed - Retry?" pill
         PackageRow.on_cancel = lambda p: self.cancel_current_upload()
         ServerRow.on_trash = self._trash_server
         ServerRow.on_rename = self.rename_server_movie
@@ -1976,7 +1998,11 @@ class LibraryPage(QWidget):
             if p is None or name in self._up_tried or not self._eligible(p):
                 continue
             self._up_tried.add(name)
-            opts = self._resolve_upload_duplicates([p], s)
+            part = p.data.get("upload_partial")
+            if part and not p.upload:       # a retry: same folder and names, no "already on the server?"
+                opts = {name: (bool(part.get("compress")), int(part.get("copy") or 0), bool(part.get("replacing")))}
+            else:
+                opts = self._resolve_upload_duplicates([p], s)
             if name not in opts:               # cancelled at the duplicate question
                 self._run_step()
                 continue
