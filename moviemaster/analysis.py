@@ -672,8 +672,8 @@ def build_preview(a: Analysis, settings: dict, preset_name: str, overrides: dict
     for vp in vps:
         if vp.plan:
             edited = bool(vp.version.get("_edits"))
-            if enc.is_cq(vp.version):            # Constant Quality: the size depends on the movie (no guess yet)
-                rate = f"RF {enc.stream_rf(vp.version)} ~?? GiB"
+            if enc.is_cq(vp.version):            # Constant Quality: the size depends on the movie (no estimate)
+                rate = f"RF {enc.stream_rf(vp.version)}"
             else:                                # the bitrate, and about how big the file comes out
                 rate = f"{vp.plan.video_kbps:.0f}k ~{size_text(vp.plan.projected_gib * 2**30)}"
             summary.append((ENCODE, f"{vp.label} {rate}" + (" *" if edited else "")))

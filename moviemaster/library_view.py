@@ -272,7 +272,7 @@ class PackageRow(_Row):
         self.trash = theme.TrashButton("Delete this encoded movie from this PC (the server isn't touched)")
         self.trash.set_kind("cancel", "Delete this encoded movie from this PC (the server isn't touched)")
         self.trash.clicked.connect(self._trash_clicked)
-        self.bar_box.addWidget(self.trash)      # right of the progress bar's percentage
+        self.icons.addWidget(self.trash)        # bottom-left corner, as on the queue cards
         self.pkg = pkg
         self.upload_progress: float | None = None
         self.refresh(None)

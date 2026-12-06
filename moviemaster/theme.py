@@ -1097,7 +1097,7 @@ class RoundPill(Pill):
         import math
         s = self.height()
         c = QPointF(s / 2, s / 2)
-        outer, inner, hole = s * 0.37, s * 0.27, s * 0.11
+        outer, inner, hole = s * 0.29, s * 0.21, s * 0.085
         gear = QPainterPath()
         teeth = 8
         pts = []

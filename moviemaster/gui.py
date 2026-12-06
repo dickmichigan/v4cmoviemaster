@@ -211,13 +211,14 @@ class JobItem(CardRow):
         self.pills_lay.addWidget(self.vol)
         self.pills_lay.addWidget(self.ch)
         self.pills_lay.addStretch(1)
-        # bottom row: the progress bar, with the X right of its percentage (clears the card, or cancels
-        # a running encode)
+        # bottom row: the X in the bottom-left corner (clears the card, or cancels a running encode),
+        # then the progress bar and its percentage
         self.clear_btn = theme.TrashButton("Clear from the list")
         self.clear_btn.set_kind("cancel", "Clear from the list")
         self.clear_btn.clicked.connect(self._clear_clicked)
-        bar_box.addWidget(self.bar, 1)
         bar_box.addWidget(self.clear_btn)
+        bar_box.addSpacing(4)
+        bar_box.addWidget(self.bar, 1)
         lay.addLayout(bar_box)
         # the subtitle pill opens this: the movie's subtitle tracks, editable right on the card
         self.subs_box = QFrame()
