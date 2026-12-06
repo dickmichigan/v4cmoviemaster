@@ -93,7 +93,8 @@ legend{font:700 17px "Barlow Condensed",sans-serif;padding:0 6px}
       <div><label for="str">Darkness: <span id="strV">50</span></label><input type="range" id="str" min="0" max="100" value="50"></div>
       <div><label class="chk"><input type="checkbox" id="desk" checked>Straighten tilted pages</label>
         <label class="chk"><input type="checkbox" id="spk" checked>Remove specks</label>
-        <label class="chk"><input type="checkbox" id="edge" checked>Clear dark edges and shadows</label></div>
+        <label class="chk"><input type="checkbox" id="edge" checked>Clear dark edges and shadows</label>
+        <label class="chk"><input type="checkbox" id="crop" checked>Trim extra white space</label></div>
     </div>
   </section>
 
@@ -278,6 +279,23 @@ function clearEdges(ink, w, h) {
   for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (m[y * bw + x]) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < bh && xx >= 0 && xx < bw && den[yy * bw + xx] > 0.2) g[yy * bw + xx] = 1; }
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (g[((y / B) | 0) * bw + ((x / B) | 0)]) ink[y * w + x] = 0;
 }
+// Bounding box of real content: rows/columns with steady ink, ignoring lone specks; null if not worth cropping.
+function inkBox(ink, w, h) {
+  const rows = new Float32Array(h), cols = new Float32Array(w);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (ink[y * w + x]) { rows[y]++; cols[x]++; }
+  const span = (a, thr) => {
+    const r = Math.max(2, Math.round(a.length / 200)); let first = -1, last = -1;
+    for (let i = 0; i < a.length; i++) { let t = 0; for (let k = Math.max(0, i - r); k <= Math.min(a.length - 1, i + r); k++) t += a[k]; if (t / (2 * r + 1) > thr) { if (first < 0) first = i; last = i; } }
+    return [first, last];
+  };
+  const [y0, y1] = span(rows, Math.max(1.5, w * 0.003)), [x0, x1] = span(cols, Math.max(1.5, h * 0.003));
+  if (y0 < 0 || x0 < 0) return null;
+  const m = Math.round(Math.max(w, h) * 0.025);
+  const x = Math.max(0, x0 - m), y = Math.max(0, y0 - m), bw = Math.min(w, x1 + m + 1) - x, bh = Math.min(h, y1 + m + 1) - y;
+  if (bw < w * 0.08 || bh < h * 0.05) return null;           // only a stray mark: keep the full page
+  if (bw * bh > w * h * 0.93) return null;                   // barely any margin to win
+  return {x, y, w: bw, h: bh};
+}
 function findSkew(n, w, h) {
   const step = Math.max(1, Math.round(w / 700)), pts = [];
   for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) if (n[y * w + x] < 140) pts.push(x, y);
@@ -328,7 +346,11 @@ function cleanPage(c) {
   }
   for (let i = 0, j = 0; i < px.length; i++, j += 4) { d[j] = d[j+1] = d[j+2] = px[i]; d[j+3] = 255; }
   ctx.putImageData(im, 0, 0);
-  return {canvas: o, angle};
+  const box = $('crop').checked ? inkBox(ink, w, h) : null;
+  if (!box) return {canvas: o, angle};
+  const cc = document.createElement('canvas'); cc.width = box.w; cc.height = box.h;
+  cc.getContext('2d').drawImage(o, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
+  return {canvas: cc, angle, cropped: true};
 }
 let cleanTimer;
 function reclean() {
@@ -343,7 +365,7 @@ function drawPages() {
     const d = document.createElement('div'); d.className = 'pg';
     const img = document.createElement('img'); img.alt = (view === 'cln' ? 'Cleaned' : 'Original') + ' page ' + (i + 1);
     img.src = p.canvas.toDataURL('image/jpeg', 0.7); d.append(img);
-    const tag = document.createElement('em'); tag.textContent = (i + 1) + ' / ' + list.length + (view === 'cln' && p.angle ? ' · straightened ' + p.angle.toFixed(1) + '°' : '');
+    const tag = document.createElement('em'); tag.textContent = (i + 1) + ' / ' + list.length + (view === 'cln' && p.angle ? ' · straightened ' + p.angle.toFixed(1) + '°' : '') + (view === 'cln' && p.cropped ? ' · trimmed' : '');
     d.append(tag); box.append(d);
   });
 }
@@ -351,7 +373,7 @@ $('vCln').onclick = () => { view = 'cln'; $('vCln').setAttribute('aria-pressed',
 $('vOrig').onclick = () => { view = 'orig'; $('vOrig').setAttribute('aria-pressed', 'true'); $('vCln').setAttribute('aria-pressed', 'false'); drawPages(); };
 $('rot').onclick = () => { srcPages = srcPages.map(p => ({canvas: rotateCanvas(p.canvas, 90)})); reclean(); };
 $('str').oninput = () => { $('strV').textContent = $('str').value; reclean(); };
-['mode','desk','spk','edge'].forEach(id => $(id).onchange = reclean);
+['mode','desk','spk','edge','crop'].forEach(id => $(id).onchange = reclean);
 
 /* ---------- 3. data ---------- */
 const PARTY = [['name','Name'],['address','Street address'],['city_state_zip','City, state, ZIP'],['phone','Phone / contact']];
@@ -565,9 +587,19 @@ async function buildForm() {
 }
 async function saveFile(bytes, name, btn) {
   const blob = new Blob([bytes], {type: 'application/pdf'});
-  if (downloads) { await downloads.save({filename: name, data: blob}); st('st4', 'Saved ' + name + '.'); return; }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
-  st('st4', 'Downloading ' + name + '. If nothing happens, this viewer blocks downloads.');
+  if (downloads) {
+    try { await downloads.save({filename: name, data: blob}); st('st4', 'Saved ' + name + '. Open it from your downloads to view or print.'); }
+    catch (e) { st('st4', e && e.code === 'declined' ? 'Download cancelled.' : 'Could not save: ' + ((e && e.message) || e), true); }
+    return;
+  }
+  // Standalone (outside Claude): hand the PDF straight to the phone's share sheet, or open it in a new tab.
+  const f = new File([blob], name, {type: 'application/pdf'});
+  if (navigator.canShare && navigator.canShare({files: [f]}) && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    try { await navigator.share({files: [f], title: name}); st('st4', 'Opened ' + name + '.'); return; } catch (e) { if (e && e.name === 'AbortError') { st('st4', ''); return; } }
+  }
+  const url = URL.createObjectURL(blob), tab = window.open(url, '_blank');
+  if (!tab) { const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); }
+  st('st4', 'Opened ' + name + '.');
 }
 $('dlForm').onclick = async () => {
   const b = $('dlForm'); busy(b, true, 'Building…'); st('st4', '');
