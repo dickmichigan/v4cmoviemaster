@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BOL Cleaner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a dispatcher's tool: plain, quick, sure-footed on a phone in a truck cab.
+   IDEA: a carbon-copy freight form on a clipboard: ruled boxes, stencilled labels.
+   PICTURE: the cleaned page itself, large, with original/cleaned toggle.
+   COLOUR and TYPE: paper white, carbon ink, safety orange accent; Barlow Condensed labels, Barlow body.
+   LAYOUT: one column of numbered steps, full-width bands, widening to two columns for the form. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f3ef,#121314);--card:light-dark(#fff,#1c1d1f);--ink:light-dark(#141414,#ecebe6);--mute:light-dark(#5d5b56,#a4a29c);--rule:light-dark(#cfccc4,#3a3b3e);--acc:#d9480f;--acc2:light-dark(#fff1ea,#3a1d10)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
+h1,h2,.lab{font-family:"Barlow Condensed",Barlow,sans-serif}
+header{background:var(--ink);color:var(--bg);padding:18px max(5vw,16px) 16px}
+header h1{margin:0;font-size:34px;line-height:1.05;letter-spacing:.01em}
+header p{margin:4px 0 0;color:light-dark(#d8d6cf,#4a4945);max-width:60ch}
+main{max-width:1000px;margin:0 auto;padding:0 max(4vw,12px) 40px}
+.step{background:var(--card);border:1.5px solid var(--rule);border-radius:10px;margin-top:16px;padding:16px}
+.step h2{margin:0 0 10px;font-size:22px;display:flex;align-items:center;gap:10px}
+.step h2 b{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--acc);color:#fff;font-size:16px}
+.drop{display:grid;place-items:center;gap:6px;border:2px dashed var(--rule);border-radius:10px;padding:26px 12px;text-align:center;cursor:pointer;min-height:140px}
+.drop.on{border-color:var(--acc);background:var(--acc2)}
+.drop strong{font-size:18px}.drop span{color:var(--mute);font-size:14px}
+input,select,textarea,button{font:inherit;font-size:16px;color:var(--ink)}
+input[type=text],select,textarea{width:100%;padding:9px 10px;border:1.5px solid var(--rule);border-radius:7px;background:var(--card);min-height:44px}
+textarea{min-height:76px;resize:vertical}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,.drop:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+button{min-height:44px;padding:8px 16px;border-radius:7px;border:1.5px solid var(--ink);background:var(--card);cursor:pointer;font-weight:600}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:7px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-width:84px}.seg button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+.pages{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 0 8px}
+.pg{flex:0 0 100%;scroll-snap-align:start;position:relative;background:#fff;border:1px solid var(--rule);border-radius:6px;overflow:hidden}
+.pg img{display:block;width:100%;height:auto}
+.pg em{position:absolute;top:6px;right:6px;background:#141414;color:#fff;font-style:normal;font-size:13px;padding:2px 8px;border-radius:20px}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px;margin-top:10px}
+.ctl label,.f label{display:block;font-size:13px;color:var(--mute);font-weight:600;margin-bottom:3px}
+input[type=range]{width:100%;height:44px;accent-color:var(--acc)}
+.status{margin:10px 0 0;font-size:15px;color:var(--mute);min-height:1.5em}.status.err{color:#c92a2a}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px}
+fieldset{border:1.5px solid var(--rule);border-radius:8px;margin:0;padding:10px 12px 12px}
+legend{font:700 17px "Barlow Condensed",sans-serif;padding:0 6px}
+.f{margin-top:8px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.item{border:1.5px solid var(--rule);border-radius:8px;padding:10px;margin-top:10px;position:relative}
+.item .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.item .x{position:absolute;top:6px;right:6px;min-height:36px;padding:4px 10px;font-size:14px}
+.item h3{margin:0;font:700 16px "Barlow Condensed",sans-serif}
+.chk{display:flex;gap:8px;align-items:center;min-height:44px;font-size:15px}
+.chk input{width:22px;height:22px;accent-color:var(--acc)}
+.hide{display:none!important}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.busy{display:inline-block;width:16px;height:16px;border:2.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-3px;margin-right:6px}
+@keyframes sp{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.busy{animation:none}}
+@media(min-width:700px){.pg{flex-basis:calc(50% - 6px)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>BOL Cleaner</h1>
+  <p>Fix a bad bill of lading scan, rebuild it as a clean form you can edit, and print it in black and white.</p>
+</header>
+<main>
+  <section class="step" id="s1">
+    <h2><b>1</b>Add the scan</h2>
+    <label class="drop" id="drop" tabindex="0">
+      <strong>Tap to pick a photo or PDF</strong>
+      <span>Take a photo, or pick a JPG, PNG or PDF. Multi-page PDFs work.</span>
+      <input type="file" id="file" accept="image/*,application/pdf" class="hide">
+    </label>
+    <p class="status" id="st1" role="status"></p>
+  </section>
+
+  <section class="step hide" id="s2">
+    <h2><b>2</b>Clean up</h2>
+    <div class="row">
+      <div class="seg" role="group" aria-label="Show"><button id="vCln" aria-pressed="true">Cleaned</button><button id="vOrig" aria-pressed="false">Original</button></div>
+      <button id="rot">Rotate 90°</button>
+    </div>
+    <div class="pages" id="pages"></div>
+    <div class="ctl">
+      <div><label for="mode">Output style</label>
+        <select id="mode"><option value="bw">Crisp black and white</option><option value="gray">Clean grayscale</option></select></div>
+      <div><label for="str">Darkness: <span id="strV">50</span></label><input type="range" id="str" min="0" max="100" value="50"></div>
+      <div><label class="chk"><input type="checkbox" id="desk" checked>Straighten tilted pages</label>
+        <label class="chk"><input type="checkbox" id="spk" checked>Remove specks</label>
+        <label class="chk"><input type="checkbox" id="edge" checked>Clear dark edges and shadows</label></div>
+    </div>
+  </section>
+
+  <section class="step hide" id="s3">
+    <h2><b>3</b>Read and check the details</h2>
+    <div class="row">
+      <button class="pri" id="read">Read it with Claude</button>
+      <button id="manual">Fill in myself</button>
+    </div>
+    <p class="status" id="st3" role="status"></p>
+    <form id="form" class="hide" autocomplete="off">
+      <div class="grid" id="fs"></div>
+      <fieldset style="margin-top:14px"><legend>Items</legend>
+        <div id="items"></div>
+        <div class="row" style="margin-top:10px"><button type="button" id="addItem">Add item</button></div>
+        <div class="two" style="margin-top:6px">
+          <div class="f"><label for="total_pieces">Total pieces</label><input type="text" id="total_pieces" data-k="total_pieces" inputmode="numeric"></div>
+          <div class="f"><label for="total_weight">Total weight</label><input type="text" id="total_weight" data-k="total_weight"></div>
+        </div>
+        <p class="note">Leave totals blank to add up the items.</p>
+      </fieldset>
+      <p class="note">Check every number against the original before you print. Claude can misread a smudged digit.</p>
+    </form>
+  </section>
+
+  <section class="step hide" id="s4">
+    <h2><b>4</b>Get the PDF</h2>
+    <label class="chk"><input type="checkbox" id="incScan" checked>Add the cleaned scan as extra pages</label>
+    <div class="row" style="margin-top:6px">
+      <button class="pri" id="dlForm">Download editable PDF</button>
+      <button id="dlScan">Cleaned scan only</button>
+    </div>
+    <p class="status" id="st4" role="status"></p>
+    <p class="note">The rebuilt form uses fillable text fields, so you can still fix any box in Acrobat, Preview or a phone PDF app. Black lines on white, no shading, so it prints sharp on any printer.</p>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const st = (id, msg, err) => { const e = $(id); e.textContent = msg || ''; e.classList.toggle('err', !!err); };
+const busy = (btn, on, label) => { btn.disabled = on; if (on) { btn.dataset.l = btn.textContent; btn.innerHTML = '<span class="busy"></span>' + label; } else if (btn.dataset.l) btn.textContent = btn.dataset.l; };
+const MAXPX = 2200;
+let srcPages = [];   // {canvas} original renders
+let cleaned = [];    // {canvas, angle}
+let view = 'cln', fileBase = 'bol';
+let sampleFn = null, downloads = null;
+
+/* ---------- 1. load ---------- */
+const drop = $('drop'), file = $('file');
+drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); } });
+['dragenter','dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('on'); }));
+['dragleave','drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('on'); }));
+drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) load(f); });
+file.addEventListener('change', () => { if (file.files[0]) load(file.files[0]); file.value = ''; });
+
+async function load(f) {
+  fileBase = (f.name || 'bol').replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_').slice(0, 40) || 'bol';
+  st('st1', 'Opening ' + f.name + '…');
+  try {
+    srcPages = /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name) ? await loadPdf(f) : [await loadImg(f)];
+    if (!srcPages.length) throw new Error('No pages found');
+    st('st1', srcPages.length + (srcPages.length > 1 ? ' pages' : ' page') + ' loaded from ' + f.name);
+    ['s2','s3','s4'].forEach(s => $(s).classList.remove('hide'));
+    await reclean();
+    $('s2').scrollIntoView({behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
+  } catch (e) { st('st1', 'Could not open that file: ' + (e.message || e), true); }
+}
+function fitCanvas(w, h) { const s = Math.min(1, MAXPX / Math.max(w, h)); const c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s); return c; }
+async function loadImg(f) {
+  const bmp = await createImageBitmap(f, {imageOrientation: 'from-image'}).catch(() => null);
+  let img = bmp;
+  if (!img) { img = new Image(); img.src = URL.createObjectURL(f); await img.decode(); }
+  const c = fitCanvas(img.width, img.height), x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+  return {canvas: c};
+}
+async function loadPdf(f) {
+  if (!window.pdfjsLib) throw new Error('PDF reader did not load. Check your connection and reload.');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const doc = await pdfjsLib.getDocument({data: new Uint8Array(await f.arrayBuffer()), isEvalSupported: false}).promise;
+  const out = [], n = Math.min(doc.numPages, 12);
+  for (let i = 1; i <= n; i++) {
+    st('st1', 'Reading page ' + i + ' of ' + n + '…');
+    const p = await doc.getPage(i), v1 = p.getViewport({scale: 1});
+    const sc = Math.min(4, MAXPX / Math.max(v1.width, v1.height)), vp = p.getViewport({scale: sc});
+    const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    await p.render({canvasContext: x, viewport: vp}).promise;
+    out.push({canvas: c});
+  }
+  return out;
+}
+
+/* ---------- 2. clean ---------- */
+function grayOf(c) {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, g = new Float32Array(c.width * c.height);
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = 0.299 * d[j] + 0.587 * d[j+1] + 0.114 * d[j+2];
+  return g;
+}
+// Divide out uneven lighting: block max as paper estimate, smoothed, bilinear.
+function flatten(g, w, h) {
+  const B = 32, bw = Math.ceil(w / B), bh = Math.ceil(h / B), m = new Float32Array(bw * bh);
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+    const v = [];
+    for (let y = by * B; y < Math.min(h, by * B + B); y += 2) for (let x = bx * B; x < Math.min(w, bx * B + B); x += 2) v.push(g[y * w + x]);
+    v.sort((a, b) => a - b); m[by * bw + bx] = v[Math.floor(v.length * 0.9)] || 255;
+  }
+  // blocks far darker than typical paper are solid ink or off-page: fill them from paper neighbours
+  const gp = Float32Array.from(m).sort()[Math.floor(m.length * 0.5)], hole = new Uint8Array(bw * bh);
+  for (let i = 0; i < m.length; i++) hole[i] = m[i] < gp * 0.6 ? 1 : 0;
+  for (let it = 0; it < 60; it++) {
+    let left = 0; const nh = hole.slice();
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) { const i = y * bw + x; if (!hole[i]) continue;
+      let t = 0, n = 0; for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) { const xx = x + dx, yy = y + dy; if (xx >= 0 && xx < bw && yy >= 0 && yy < bh && !hole[yy * bw + xx]) { t += m[yy * bw + xx]; n++; } }
+      if (n) { m[i] = t / n; nh[i] = 0; } else left++; }
+    hole.set(nh); if (!left) break;
+  }
+  for (let i = 0; i < m.length; i++) if (hole[i]) m[i] = gp;
+  const s = new Float32Array(bw * bh);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) { // 3x3 median: smooth without bleeding light across edges
+    const v = []; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < bh && xx >= 0 && xx < bw) v.push(m[yy * bw + xx]); }
+    v.sort((p, q) => p - q); s[y * bw + x] = v[v.length >> 1];
+  }
+  const o = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const fy = Math.min(bh - 1, Math.max(0, y / B - .5)), y0 = Math.floor(fy), y1 = Math.min(bh - 1, y0 + 1), ty = fy - y0;
+    for (let x = 0; x < w; x++) {
+      const fx = Math.min(bw - 1, Math.max(0, x / B - .5)), x0 = Math.floor(fx), x1 = Math.min(bw - 1, x0 + 1), tx = fx - x0;
+      const bg = (s[y0*bw+x0]*(1-tx)+s[y0*bw+x1]*tx)*(1-ty) + (s[y1*bw+x0]*(1-tx)+s[y1*bw+x1]*tx)*ty;
+      o[y * w + x] = Math.min(255, g[y * w + x] / Math.max(bg, 30) * 255);
+    }
+  }
+  return o;
+}
+function boxBlur(n, w, h) { // 3x3 mean, cuts scanner grain before thresholding
+  const t = new Float32Array(w * h), o = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; t[i] = (n[x ? i - 1 : i] + n[i] + n[x < w - 1 ? i + 1 : i]) / 3; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; o[i] = (t[y ? i - w : i] + t[i] + t[y < h - 1 ? i + w : i]) / 3; }
+  return o;
+}
+function otsu(a) {
+  const hist = new Float64Array(256); for (let i = 0; i < a.length; i += 2) hist[a[i] | 0]++;
+  let tot = 0, sum = 0; for (let i = 0; i < 256; i++) { tot += hist[i]; sum += i * hist[i]; }
+  let wB = 0, sB = 0, best = 0, th = 170;
+  for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = tot - wB; if (!wF) break; sB += t * hist[t];
+    const d = sB / wB - (sum - sB) / wF, v = wB * wF * d * d; if (v > best) { best = v; th = t; } }
+  return Math.max(120, Math.min(235, th));
+}
+// Ink blobs touching the image border are scanner bed, shadow or page edge: drop them (only within a thin margin band).
+function despeckle(ink, w, h) { // drop ink blobs smaller than a period
+  const min = Math.max(4, Math.round((w / 850) ** 2 * 6)), seen = new Uint8Array(w * h), st = [], blob = [];
+  for (let s0 = 0; s0 < ink.length; s0++) {
+    if (!ink[s0] || seen[s0]) continue;
+    st.push(s0); seen[s0] = 1; blob.length = 0;
+    while (st.length) { const i = st.pop(), x = i % w; blob.push(i);
+      for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < ink.length && ink[j] && !seen[j]) { seen[j] = 1; if (blob.length < min) st.push(j); else { st.length = 0; break; } } }
+    if (blob.length < min) for (const i of blob) ink[i] = 0;
+  }
+}
+function clearEdges(ink, w, h) {
+  const st = [];
+  const bd = Math.round(Math.min(w, h) * 0.035);
+  const push = i => { const x = i % w, y = (i / w) | 0; if (ink[i] === 1 && (x < bd || y < bd || x >= w - bd || y >= h - bd)) { ink[i] = 2; st.push(i); } };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (st.length) { const i = st.pop(), x = i % w; if (x) push(i - 1); if (x < w - 1) push(i + 1); if (i >= w) push(i - w); if (i < w * (h - 1)) push(i + w); }
+  for (let i = 0; i < ink.length; i++) if (ink[i] === 2) ink[i] = 0;
+  // then dense dark blocks connected to the border (shadows, scanner lid), grown by one block
+  const B = Math.max(8, Math.round(Math.min(w, h) / 70)), bw = Math.ceil(w / B), bh = Math.ceil(h / B), den = new Float32Array(bw * bh);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (ink[y * w + x]) den[((y / B) | 0) * bw + ((x / B) | 0)]++;
+  for (let i = 0; i < den.length; i++) den[i] /= B * B;
+  const m = new Uint8Array(bw * bh), q = [];
+  const add = i => { if (!m[i] && den[i] > 0.55) { m[i] = 1; q.push(i); } };
+  for (let x = 0; x < bw; x++) { add(x); add((bh - 1) * bw + x); }
+  for (let y = 0; y < bh; y++) { add(y * bw); add(y * bw + bw - 1); }
+  while (q.length) { const i = q.pop(), x = i % bw; if (x) add(i - 1); if (x < bw - 1) add(i + 1); if (i >= bw) add(i - bw); if (i < bw * (bh - 1)) add(i + bw); }
+  const g = m.slice();
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (m[y * bw + x]) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < bh && xx >= 0 && xx < bw && den[yy * bw + xx] > 0.2) g[yy * bw + xx] = 1; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (g[((y / B) | 0) * bw + ((x / B) | 0)]) ink[y * w + x] = 0;
+}
+function findSkew(n, w, h) {
+  const step = Math.max(1, Math.round(w / 700)), pts = [];
+  for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) if (n[y * w + x] < 140) pts.push(x, y);
+  if (pts.length < 400) return 0;
+  let best = 0, bestV = -1;
+  for (let a = -7; a <= 7.001; a += 0.25) {
+    const r = a * Math.PI / 180, sn = Math.sin(r), cs = Math.cos(r), bins = new Float32Array(Math.ceil((h + w) / step) + 4), off = w * Math.abs(sn);
+    for (let i = 0; i < pts.length; i += 2) bins[Math.floor((pts[i+1] * cs - pts[i] * sn + off) / step) + 1]++;
+    let v = 0; for (let i = 1; i < bins.length; i++) { const d = bins[i] - bins[i-1]; v += d * d; }
+    if (v > bestV) { bestV = v; best = a; }
+  }
+  return Math.abs(best) < 0.3 ? 0 : best;
+}
+function edgeColor(c) { // average of the border pixels, so a rotated page's corners match its margins
+  const x = c.getContext('2d'), w = c.width, h = c.height, parts = [x.getImageData(0, 0, w, 2), x.getImageData(0, h - 2, w, 2), x.getImageData(0, 0, 2, h), x.getImageData(w - 2, 0, 2, h)];
+  let r = 0, g = 0, b = 0, n = 0; for (const p of parts) for (let i = 0; i < p.data.length; i += 4) { r += p.data[i]; g += p.data[i+1]; b += p.data[i+2]; n++; }
+  return 'rgb(' + [r, g, b].map(v => Math.round(v / n)).join(',') + ')';
+}
+function rotateCanvas(c, deg) {
+  const r = deg * Math.PI / 180, sn = Math.abs(Math.sin(r)), cs = Math.abs(Math.cos(r));
+  const o = document.createElement('canvas'); o.width = Math.round(c.width * cs + c.height * sn); o.height = Math.round(c.width * sn + c.height * cs);
+  const x = o.getContext('2d'); x.fillStyle = edgeColor(c); x.fillRect(0, 0, o.width, o.height);
+  x.translate(o.width / 2, o.height / 2); x.rotate(r); x.drawImage(c, -c.width / 2, -c.height / 2); return o;
+}
+function cleanPage(c) {
+  const mode = $('mode').value, s = +$('str').value / 100;
+  let w = c.width, h = c.height, n = flatten(grayOf(c), w, h), angle = 0;
+  if ($('desk').checked) {
+    angle = findSkew(n, w, h);
+    if (angle) { const rc = rotateCanvas(c, -angle); w = rc.width; h = rc.height; n = flatten(grayOf(rc), w, h); }
+  }
+  const o = document.createElement('canvas'); o.width = w; o.height = h;
+  const ctx = o.getContext('2d'), im = ctx.createImageData(w, h), d = im.data;
+  let px = new Uint8ClampedArray(w * h);
+  const b = boxBlur(n, w, h), ot = otsu(b), T = Math.min(250, ot - 6 + (s - 0.5) * 70);
+  const ink = new Uint8Array(w * h); for (let i = 0; i < ink.length; i++) ink[i] = b[i] < T ? 1 : 0;
+  if ($('edge').checked) clearEdges(ink, w, h);
+  if ($('spk').checked) despeckle(ink, w, h);
+  if (mode === 'bw') {
+    for (let i = 0; i < px.length; i++) px[i] = ink[i] ? 0 : 255;
+  } else {
+    // ink pixels map to a dark ramp, paper to white
+    const lo = Math.max(0, T - 110), gam = 0.8 + s * 0.8;
+    for (let i = 0; i < px.length; i++) {
+      if (!ink[i]) { px[i] = 255; continue; }
+      const v = Math.max(0, (n[i] - lo) / (T - lo)); px[i] = 200 * Math.pow(Math.min(1, v), gam);
+    }
+  }
+  for (let i = 0, j = 0; i < px.length; i++, j += 4) { d[j] = d[j+1] = d[j+2] = px[i]; d[j+3] = 255; }
+  ctx.putImageData(im, 0, 0);
+  return {canvas: o, angle};
+}
+let cleanTimer;
+function reclean() {
+  return new Promise(res => { clearTimeout(cleanTimer); cleanTimer = setTimeout(() => {
+    cleaned = srcPages.map(p => cleanPage(p.canvas)); drawPages(); res();
+  }, 60); });
+}
+function drawPages() {
+  const box = $('pages'); box.textContent = '';
+  const list = view === 'cln' ? cleaned : srcPages;
+  list.forEach((p, i) => {
+    const d = document.createElement('div'); d.className = 'pg';
+    const img = document.createElement('img'); img.alt = (view === 'cln' ? 'Cleaned' : 'Original') + ' page ' + (i + 1);
+    img.src = p.canvas.toDataURL('image/jpeg', 0.7); d.append(img);
+    const tag = document.createElement('em'); tag.textContent = (i + 1) + ' / ' + list.length + (view === 'cln' && p.angle ? ' · straightened ' + p.angle.toFixed(1) + '°' : '');
+    d.append(tag); box.append(d);
+  });
+}
+$('vCln').onclick = () => { view = 'cln'; $('vCln').setAttribute('aria-pressed', 'true'); $('vOrig').setAttribute('aria-pressed', 'false'); drawPages(); };
+$('vOrig').onclick = () => { view = 'orig'; $('vOrig').setAttribute('aria-pressed', 'true'); $('vCln').setAttribute('aria-pressed', 'false'); drawPages(); };
+$('rot').onclick = () => { srcPages = srcPages.map(p => ({canvas: rotateCanvas(p.canvas, 90)})); reclean(); };
+$('str').oninput = () => { $('strV').textContent = $('str').value; reclean(); };
+['mode','desk','spk','edge'].forEach(id => $(id).onchange = reclean);
+
+/* ---------- 3. data ---------- */
+const PARTY = [['name','Name'],['address','Street address'],['city_state_zip','City, state, ZIP'],['phone','Phone / contact']];
+const SECTIONS = [
+  ['Shipment', [['bol_number','BOL number'],['date','Ship date'],['pro_number','PRO number'],['references','PO / reference numbers'],['freight_terms','Freight terms','sel'],['cod_amount','COD amount']]],
+  ['Carrier', [['carrier','Carrier name'],['scac','SCAC'],['trailer','Trailer number'],['seal','Seal number']]],
+  ['Ship from', PARTY.map(([k,l]) => ['ship_from.' + k, l])],
+  ['Ship to', PARTY.map(([k,l]) => ['ship_to.' + k, l])],
+  ['Bill freight to', PARTY.map(([k,l]) => ['bill_to.' + k, l])],
+  ['Instructions', [['special_instructions','Special instructions','ta'],['notes','Other notes','ta']]]
+];
+const ITEM = [['pieces','Pieces','n'],['package','Package type'],['hm','Hazmat (X)'],['description','Description','ta'],['nmfc','NMFC'],['class','Class'],['weight','Weight']];
+let data = blank();
+function blank() { return {ship_from:{}, ship_to:{}, bill_to:{}, items:[{}]}; }
+const getK = k => k.split('.').reduce((o, p) => (o || {})[p], data) || '';
+const setK = (k, v) => { const ps = k.split('.'); let o = data; while (ps.length > 1) { const p = ps.shift(); o = o[p] = o[p] || {}; } o[ps[0]] = v; save(); };
+function save() { try { localStorage.setItem('bolDraft', JSON.stringify(data)); } catch (e) {} }
+try { const d = JSON.parse(localStorage.getItem('bolDraft') || 'null'); if (d && typeof d === 'object') data = Object.assign(blank(), d); } catch (e) {}
+
+function inputFor(k, l, kind, val, idp) {
+  const w = document.createElement('div'); w.className = 'f';
+  const lab = document.createElement('label'); lab.textContent = l; lab.htmlFor = idp + k.replace('.', '_'); w.append(lab);
+  let el;
+  if (kind === 'sel') { el = document.createElement('select'); ['', 'Prepaid', 'Collect', 'Third party'].forEach(o => { const op = document.createElement('option'); op.value = o; op.textContent = o || '—'; el.append(op); }); }
+  else if (kind === 'ta') el = document.createElement('textarea');
+  else { el = document.createElement('input'); el.type = 'text'; if (kind === 'n') el.inputMode = 'numeric'; }
+  el.id = lab.htmlFor; el.value = val || ''; w.append(el); return [w, el];
+}
+function renderForm() {
+  const fs = $('fs'); fs.textContent = '';
+  SECTIONS.forEach(([title, fields]) => {
+    const f = document.createElement('fieldset'), lg = document.createElement('legend'); lg.textContent = title; f.append(lg);
+    fields.forEach(([k, l, kind]) => { const [w, el] = inputFor(k, l, kind, getK(k), 'f_'); el.addEventListener('input', () => setK(k, el.value)); f.append(w); });
+    fs.append(f);
+  });
+  ['total_pieces','total_weight'].forEach(k => { $(k).value = data[k] || ''; });
+  renderItems();
+}
+function renderItems() {
+  const box = $('items'); box.textContent = '';
+  if (!data.items.length) data.items.push({});
+  data.items.forEach((it, i) => {
+    const c = document.createElement('div'); c.className = 'item';
+    const h = document.createElement('h3'); h.textContent = 'Item ' + (i + 1); c.append(h);
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = 'Remove';
+    x.onclick = () => { data.items.splice(i, 1); save(); renderItems(); }; c.append(x);
+    const three = document.createElement('div'); three.className = 'three';
+    ITEM.forEach(([k, l, kind]) => {
+      const [w, el] = inputFor(k, l, kind, it[k], 'i' + i + '_');
+      el.addEventListener('input', () => { it[k] = el.value; save(); });
+      if (k === 'description') c.append(w); else three.append(w);
+    });
+    c.append(three); box.append(c);
+  });
+}
+['total_pieces','total_weight'].forEach(k => $(k).addEventListener('input', () => { data[k] = $(k).value; save(); }));
+$('addItem').onclick = () => { data.items.push({}); save(); renderItems(); };
+$('manual').onclick = () => { $('form').classList.remove('hide'); renderForm(); };
+renderForm();
+if (data.bol_number || data.carrier || (data.ship_to || {}).name) { $('form').classList.remove('hide'); st('st3', 'Your last draft is loaded. Read a new scan to replace it.'); }
+
+const PROMPT = `You are reading a scanned Bill of Lading (BOL) for freight shipping. The images are the pages of one document, already cleaned up.
+Extract every field you can read. Copy text exactly as printed (keep numbers, codes and capitalization). If a field is absent or unreadable, use "". Do not guess digits: if a digit is uncertain, write your best reading and add the field name to "uncertain".
+Put a street address on one line; put city, state and ZIP together. "references" holds PO numbers, customer order numbers, shipper references, joined with ", ".
+"freight_terms" must be one of "Prepaid", "Collect", "Third party" or "". "hm" is "X" for hazardous material lines, else "".
+Return ONLY this JSON, no prose:
+{"bol_number":"","date":"","pro_number":"","references":"","freight_terms":"","cod_amount":"",
+"carrier":"","scac":"","trailer":"","seal":"",
+"ship_from":{"name":"","address":"","city_state_zip":"","phone":""},
+"ship_to":{"name":"","address":"","city_state_zip":"","phone":""},
+"bill_to":{"name":"","address":"","city_state_zip":"","phone":""},
+"items":[{"pieces":"","package":"","hm":"","description":"","nmfc":"","class":"","weight":""}],
+"total_pieces":"","total_weight":"","special_instructions":"","notes":"","uncertain":[]}`;
+
+const toBlob = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
+function smallCanvas(c, max) { const s = Math.min(1, max / Math.max(c.width, c.height)); if (s === 1) return c; const o = document.createElement('canvas'); o.width = Math.round(c.width * s); o.height = Math.round(c.height * s); o.getContext('2d').drawImage(c, 0, 0, o.width, o.height); return o; }
+$('read').onclick = async () => {
+  const btn = $('read');
+  if (!sampleFn) { st('st3', 'Reading with Claude is not available here. Use "Fill in myself".', true); return; }
+  busy(btn, true, 'Reading…'); st('st3', 'Sending the cleaned pages to Claude…');
+  try {
+    const lim = typeof sampleFn.limits === 'function' ? await sampleFn.limits().catch(() => ({})) : {images: true};
+    if (!lim.images) throw {message: 'image reading is not enabled for this page'};
+    const max = typeof lim.images === 'number' ? lim.images : 4;
+    const imgs = [];
+    for (const p of cleaned.slice(0, Math.min(4, max))) imgs.push(await toBlob(smallCanvas(p.canvas, 1600), 'image/jpeg', 0.85));
+    const r = await sampleFn(PROMPT, {images: imgs, modelTier: 'default', onText: ({text}) => { if (text && text !== 'Thinking...') st('st3', 'Reading… ' + text.length + ' characters so far'); }});
+    const t = r.text || '', a = t.indexOf('{'), b = t.lastIndexOf('}');
+    if (a < 0 || b < a) throw {message: 'the answer had no form data'};
+    const j = JSON.parse(t.slice(a, b + 1));
+    data = Object.assign(blank(), clean(j)); if (!Array.isArray(data.items) || !data.items.length) data.items = [{}];
+    save(); $('form').classList.remove('hide'); renderForm();
+    const unc = Array.isArray(j.uncertain) ? j.uncertain.filter(x => typeof x === 'string') : [];
+    st('st3', 'Done. Check the fields below' + (unc.length ? '. Double-check: ' + unc.join(', ') : '') + '.');
+  } catch (e) {
+    st('st3', e && e.code === 'rate_limited' ? 'Too many requests just now. Wait a minute and try again.' : 'Could not read it: ' + ((e && e.message) || e) + '. You can fill it in yourself.', true);
+    if (e && e.code === 'not_granted') btn.classList.add('hide');
+  } finally { busy(btn, false); }
+};
+function clean(o) { // keep only strings, arrays of objects of strings
+  if (Array.isArray(o)) return o.filter(x => x && typeof x === 'object').map(clean);
+  const r = {}; for (const [k, v] of Object.entries(o || {})) { if (k === 'uncertain') continue; r[k] = v && typeof v === 'object' ? clean(v) : v == null ? '' : String(v); } return r;
+}
+
+/* ---------- 4. PDF ---------- */
+const MAP = {'‘':"'",'’':"'",'“':'"','”':'"','–':'-','—':'-','…':'...',' ':' '};
+const safe = s => String(s || '').replace(/[‘’“”–—… ]/g, c => MAP[c]).normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\x0a\x20-\x7e\xa0-\xff]/g, '?');
+const num = s => { const m = String(s || '').replace(/,/g, '').match(/-?\d+(\.\d+)?/); return m ? parseFloat(m[0]) : 0; };
+
+async function addScanPages(pdf) {
+  const mode = $('mode').value;
+  for (const p of cleaned) {
+    const bytes = new Uint8Array(await (await toBlob(p.canvas, mode === 'bw' ? 'image/png' : 'image/jpeg', 0.85)).arrayBuffer());
+    const img = mode === 'bw' ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
+    const land = img.width > img.height, W = land ? 792 : 612, H = land ? 612 : 792, M = 18;
+    const s = Math.min((W - 2 * M) / img.width, (H - 2 * M) / img.height), page = pdf.addPage([W, H]);
+    page.drawImage(img, {x: (W - img.width * s) / 2, y: (H - img.height * s) / 2, width: img.width * s, height: img.height * s});
+  }
+}
+
+async function buildForm() {
+  const {PDFDocument, StandardFonts, rgb} = PDFLib;
+  const pdf = await PDFDocument.create(), form = pdf.getForm();
+  const F = await pdf.embedFont(StandardFonts.Helvetica), FB = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const K = rgb(0, 0, 0), W = 612, H = 792, M = 28, CW = W - 2 * M;
+  pdf.setTitle('Bill of Lading ' + safe(data.bol_number)); pdf.setCreator('BOL Cleaner');
+  let page, nField = 0;
+  const T = y => H - y; // top-down coords
+  const rect = (x, y, w, h, lw = 0.9) => page.drawRectangle({x, y: T(y + h), width: w, height: h, borderColor: K, borderWidth: lw});
+  const line = (x1, y1, x2, y2, lw = 0.6) => page.drawLine({start: {x: x1, y: T(y1)}, end: {x: x2, y: T(y2)}, thickness: lw, color: K});
+  const text = (s, x, y, size, font = FB) => page.drawText(safe(s), {x, y: T(y + size * 0.8), size, font, color: K});
+  const fld = (name, val, x, y, w, h, o = {}) => {
+    const f = form.createTextField(name.replace(/\W/g, '_') + '_' + (nField++));
+    const v = safe(val);
+    if (o.multi) f.enableMultiline();
+    f.setText(v);
+    let size = o.size || 10;
+    if (!o.multi) while (size > 6 && F.widthOfTextAtSize(v, size) > w - 4) size -= 0.5;
+    else { const lines = Math.max(1, v.split('\n').reduce((n, l) => n + Math.ceil((F.widthOfTextAtSize(l, size) + 1) / (w - 6)), 0)); while (size > 6 && lines * size * 1.2 > h) size -= 0.5; }
+    f.addToPage(page, {x, y: T(y + h), width: w, height: h, borderWidth: 0, borderColor: undefined, backgroundColor: undefined, textColor: K, font: F});
+    f.setFontSize(size);
+  };
+  const labelled = (rows, x, y, w, rh, lw) => rows.forEach(([l, k, v], i) => {
+    const yy = y + i * rh; text(l, x + 4, yy + rh / 2 - 3.5, 7);
+    fld(k, v, x + lw, yy, w - lw - 4, rh);
+    if (i < rows.length - 1) line(x + lw, yy + rh, x + w - 4, yy + rh, 0.35);
+  });
+  const party = (title, key, x, y, w, h) => {
+    rect(x, y, w, h); text(title, x + 4, y + 4, 8);
+    const p = data[key] || {};
+    labelled(PARTY.map(([k, l]) => [({name:'NAME',address:'ADDRESS',city_state_zip:'CITY/ST/ZIP',phone:'PHONE'})[k], key + '_' + k, p[k]]), x, y + 15, w, 18, 58);
+  };
+  const items = data.items.filter(it => Object.values(it).some(v => String(v || '').trim()));
+  const tp = data.total_pieces || (items.some(i => num(i.pieces)) ? String(items.reduce((a, i) => a + num(i.pieces), 0)) : '');
+  const tw = data.total_weight || (items.some(i => num(i.weight)) ? String(+items.reduce((a, i) => a + num(i.weight), 0).toFixed(2)) + ' lbs' : '');
+  const COLS = [['PCS',38,'pieces'],['PKG TYPE',56,'package'],['HM',24,'hm'],['DESCRIPTION OF ARTICLES',268,'description'],['NMFC',62,'nmfc'],['CLASS',40,'class'],['WEIGHT',68,'weight']];
+  const table = (y, rows, list, startIdx) => {
+    let x = M; rect(M, y, CW, 20 + rows * 20);
+    COLS.forEach(([l, w], ci) => { text(l, x + 3, y + 7, 7); if (ci) line(x, y, x, y + 20 + rows * 20, 0.6); x += w; });
+    line(M, y + 20, M + CW, y + 20, 0.9);
+    for (let r = 0; r < rows; r++) {
+      const it = list[r] || {}, yy = y + 20 + r * 20; x = M;
+      if (r) line(M, yy, M + CW, yy, 0.35);
+      COLS.forEach(([, w, k]) => { fld('item' + (startIdx + r) + '_' + k, it[k], x + 1, yy + 1, w - 2, 18, {size: 9}); x += w; });
+    }
+    return y + 20 + rows * 20;
+  };
+
+  // page 1
+  page = pdf.addPage([W, H]);
+  text('BILL OF LADING', M, M + 6, 24);
+  rect(W - M - 280, M, 120, 40); text('DATE', W - M - 276, M + 4, 7); fld('date', data.date, W - M - 276, M + 14, 112, 22, {size: 12});
+  rect(W - M - 160, M, 160, 40, 1.6); text('BOL NUMBER', W - M - 156, M + 4, 7); fld('bol_number', data.bol_number, W - M - 156, M + 14, 152, 22, {size: 13});
+  const half = CW / 2;
+  party('SHIP FROM', 'ship_from', M, 78, half, 92);
+  rect(M + half, 78, half, 92); text('CARRIER', M + half + 4, 82, 8);
+  labelled([['CARRIER','carrier',data.carrier],['SCAC','scac',data.scac],['TRAILER #','trailer',data.trailer],['SEAL #','seal',data.seal]], M + half, 93, half, 18, 58);
+  party('SHIP TO', 'ship_to', M, 170, half, 92);
+  party('BILL FREIGHT CHARGES TO', 'bill_to', M + half, 170, half, 92);
+  rect(M, 262, 150, 40); text('FREIGHT TERMS', M + 4, 266, 7); fld('freight_terms', data.freight_terms, M + 4, 276, 142, 22, {size: 11});
+  rect(M + 150, 262, 136, 40); text('PRO NUMBER', M + 154, 266, 7); fld('pro_number', data.pro_number, M + 154, 276, 128, 22, {size: 11});
+  rect(M + 286, 262, CW - 286, 40); text('PO / REFERENCE NUMBERS', M + 290, 266, 7); fld('references', data.references, M + 290, 276, CW - 294, 22);
+  rect(M, 302, CW, 50); text('SPECIAL INSTRUCTIONS', M + 4, 306, 7); fld('special_instructions', data.special_instructions, M + 4, 315, CW - 8, 35, {multi: true, size: 9.5});
+  const ROWS1 = 11, ROWSN = 30;
+  let y = table(360, ROWS1, items.slice(0, ROWS1), 0);
+  // totals
+  rect(M, y, CW, 22, 1.4); text('TOTALS', M + 4, y + 8, 8);
+  text('PIECES', M + 60, y + 8, 7); fld('total_pieces', tp, M + 92, y + 2, 80, 18, {size: 10});
+  text('WEIGHT', M + CW - 180, y + 8, 7); fld('total_weight', tw, M + CW - 146, y + 2, 142, 18, {size: 10});
+  y += 28;
+  rect(M, y, 150, 40); text('COD AMOUNT', M + 4, y + 4, 7); fld('cod_amount', data.cod_amount, M + 4, y + 14, 142, 22, {size: 11});
+  rect(M + 150, y, CW - 150, 40); text('NOTES', M + 154, y + 4, 7); fld('notes', data.notes, M + 154, y + 13, CW - 158, 25, {multi: true, size: 9});
+  y += 48;
+  // signatures
+  const sw = CW / 3, sigs = [['SHIPPER SIGNATURE','DATE'],['CARRIER SIGNATURE','PICKUP DATE'],['CONSIGNEE SIGNATURE','DELIVERY DATE']];
+  const sh = H - M - 12 - y;
+  sigs.forEach(([a, b], i) => { const x = M + i * sw; rect(x, y, sw, sh); text(a, x + 4, y + 4, 7); line(x + 6, y + sh - 22, x + sw - 6, y + sh - 22, 0.5); text(b, x + 4, y + sh - 18, 6.5); fld('sig_date_' + i, '', x + 50, y + sh - 20, sw - 56, 16, {size: 9}); });
+  // continuation pages
+  let rest = items.slice(ROWS1), idx = ROWS1;
+  while (rest.length) {
+    page = pdf.addPage([W, H]);
+    text('BILL OF LADING, CONTINUED', M, M + 6, 16); text('BOL ' + safe(data.bol_number), W - M - 180, M + 10, 10);
+    table(M + 34, ROWSN, rest.slice(0, ROWSN), idx);
+    rest = rest.slice(ROWSN); idx += ROWSN;
+  }
+  const nForm = pdf.getPageCount();
+  for (let i = 0; i < nForm; i++) { page = pdf.getPage(i); text('Page ' + (i + 1) + ' of ' + nForm, W - M - 50, H - M - 4, 7, F); }
+  form.updateFieldAppearances(F);
+  if ($('incScan').checked) await addScanPages(pdf);
+  return pdf.save();
+}
+async function saveFile(bytes, name, btn) {
+  const blob = new Blob([bytes], {type: 'application/pdf'});
+  if (downloads) { await downloads.save({filename: name, data: blob}); st('st4', 'Saved ' + name + '.'); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
+  st('st4', 'Downloading ' + name + '. If nothing happens, this viewer blocks downloads.');
+}
+$('dlForm').onclick = async () => {
+  const b = $('dlForm'); busy(b, true, 'Building…'); st('st4', '');
+  try { await saveFile(await buildForm(), 'BOL_' + (safe(data.bol_number).replace(/[^\w-]+/g, '') || fileBase) + '_clean.pdf', b); }
+  catch (e) { st('st4', 'Could not make the PDF: ' + ((e && e.message) || e), true); }
+  finally { busy(b, false); }
+};
+$('dlScan').onclick = async () => {
+  const b = $('dlScan'); busy(b, true, 'Building…'); st('st4', '');
+  try { const pdf = await PDFLib.PDFDocument.create(); await addScanPages(pdf); await saveFile(await pdf.save(), fileBase + '_cleaned.pdf', b); }
+  catch (e) { st('st4', 'Could not make the PDF: ' + ((e && e.message) || e), true); }
+  finally { busy(b, false); }
+};
+if (!window.PDFLib) st('st1', 'The PDF tools did not load. Check your connection and reload.', true);
+
+let tries = 0;
+(function hook() {
+  if (window.claude && typeof claude.use === 'function') {
+    claude.use('sample').then(s => { sampleFn = s; if (!s) $('read').classList.add('hide'); }).catch(() => $('read').classList.add('hide'));
+    claude.use('downloads').then(d => { downloads = d; }).catch(() => {});
+  } else if (tries++ < 40) setTimeout(hook, 250);
+  else $('read').classList.add('hide');
+})();
+}
+</script>
+</body>
+</html>
