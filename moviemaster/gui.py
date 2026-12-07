@@ -331,6 +331,7 @@ class JobItem(CardRow):
                            "Audio channels (can't change them while it's encoding or once it's encoded)")
         if segments is not None:
             self.bar.set_segments(segments)
+            self.bar.set_split(self.share if self.share < 1.0 else None)   # encode | upload
         meta = j.analysis.meta if j.analysis and j.analysis.meta else None
         name = f"{meta['title']} ({meta['year']})" if meta and meta.get("year") else (
             meta["title"] if meta else j.search_title or Path(j.path).stem)
@@ -985,6 +986,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1100, 560)
         self._fit_to_screen()
         self.settings = load_settings()
+        self._pend_shown: set = set()                 # encodes whose server folder shows (yellow) already
         # Every start begins on the default preset (1080p + 720p, x264), whatever was picked last time;
         # picking another one in a preview still sticks until the app closes.
         from .config import DEFAULT_PRESETS
@@ -2820,6 +2822,9 @@ class MainWindow(QMainWindow):
 
     def _on_stage(self, job: Job, status: str, p: float):
         job.status, job.progress = status, p
+        if id(job) not in self._pend_shown:          # its encode just started
+            self._pend_shown.add(id(job))
+            self._pending_server_folder(job)
         self._update_encode_badge()
         if job.state != RUNNING or getattr(job, "eta", None) is None:
             job.eta = Eta()                   # time left: measured afresh for every encode
@@ -2838,7 +2843,24 @@ class MainWindow(QMainWindow):
                 self.preview.h_pills_lay.itemAt(0).widget().setText(
                     f"{status} · {step_pct:.0f}%" + (f" · {left}" if left else ""))
 
+    def _pending_server_folder(self, job: Job):
+        """Its encode started and the run uploads it: its folder shows on the server list right away,
+        empty, yellow with a throbber."""
+        L = getattr(self, "library", None)
+        if L is None or not L._up_active:
+            return
+        from .pipeline import output_folder
+        meta = job.analysis.meta if job.analysis and job.analysis.meta else None
+        title = (f"{meta['title']} ({meta['year']})" if meta.get("year") else meta["title"]) if meta else \
+            (job.search_title or Path(job.path).stem)
+        try:
+            folder = output_folder(job, self.settings).name
+        except Exception:
+            return
+        L.pending_folder(id(job), folder, title)
+
     def _on_done(self, job: Job, result: dict):
+        self._pend_shown.discard(id(job))
         job.state, job.status, job.progress, job.result = DONE, "Done", 1.0, result
         self.log_job(job, f"✔ {result['title']} ({result['year']}) encoded → {result['folder']}")
         entry = self._items.get(id(job))
@@ -2874,6 +2896,9 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, job: Job, err: str):
         job.state = CANCELLED if err == "Cancelled" else FAILED
+        self._pend_shown.discard(id(job))
+        if getattr(self, "library", None) is not None:
+            self.library.pending_drop(id(job))
         job.status, job.error = ("Cancelled" if err == "Cancelled" else "Failed"), err
         self.log_job(job, f"✘ {err}")
         self._refresh_job(job)

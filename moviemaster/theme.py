@@ -1217,6 +1217,7 @@ class SegmentedProgress(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._segs: list[tuple[str, float, float]] = [("", 0.0, 1.0)]
+        self._split: float | None = None          # encode | upload: drawn as two pieces
         self._p = 0.0
         self._failed = False
         self._phase = 0.0
@@ -1236,6 +1237,14 @@ class SegmentedProgress(QWidget):
             out[-1] = (out[-1][0], out[-1][1], 1.0)
         self._segs = out or [("", 0.0, 1.0)]
         self.update()
+
+    def set_split(self, at: float | None):
+        """Draw the bar as two pieces, split at ``at`` (the encode's share; the upload's after it), or
+        as one (None)."""
+        at = at if at is not None and 0.0 < at < 1.0 else None
+        if at != self._split:
+            self._split = at
+            self.update()
 
     def set_progress(self, p: float, failed: bool = False):
         p = max(0.0, min(1.0, p))
@@ -1290,11 +1299,14 @@ class SegmentedProgress(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        # Drawn as one bar: the segments only name the steps (the tooltip, a card's "720p · 62%").
-        segs = [("", 0.0, 1.0)]
-        gap = 0
+        # Drawn as one bar, or two (encode | upload) with set_split: the segments only name the steps
+        # (the tooltip, a card's "720p · 62%").
+        if self._split is None:
+            segs, gap = [("", 0.0, 1.0)], 0
+        else:
+            segs, gap = [("", 0.0, self._split), ("", self._split, 1.0)], self.GAP
         r = h / 2
-        usable = max(1.0, w)
+        usable = max(1.0, w - gap * (len(segs) - 1))
         # Every segment gets at least a short pill (tiny steps like "Analyze" would otherwise be dots);
         # the space for that comes proportionally out of the bigger segments.
         min_w = min(h * 4.0, usable / max(1, len(segs)))
@@ -2028,6 +2040,9 @@ class ProgressBubble(QWidget):
     # SegmentedProgress API ------------------------------------------------------
     def set_segments(self, segments):
         self.bar.set_segments(segments)
+
+    def set_split(self, at):
+        self.bar.set_split(at)
 
     def set_progress(self, p: float, failed: bool = False):
         self.bar.set_progress(p, failed)

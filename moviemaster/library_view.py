@@ -343,6 +343,7 @@ class PackageRow(_Row):
         self.spinner.stop()
         if self.run_done:                        # uploaded this run: the full bar until it goes to the Trash
             self.bar.set_segments(package_segments(p))
+            self.bar.set_split(ENCODE_SHARE)
             self.bar.set_progress(1.0)
             self.bar.show()
         else:
@@ -398,6 +399,7 @@ class ServerRow(_Row):
         self.down.clicked.connect(self._down_clicked)
         self.icons.addWidget(self.down)
         self.downloading = False
+        self.pending = False             # a placeholder for a movie on its way (set_pending)
         self.is_folder = entry.is_folder
         e = entry
         if self.is_folder:
@@ -564,6 +566,23 @@ class ServerRow(_Row):
         self.set_linked(False)
         self.spinner._fixed = None
         self.spinner.start()
+
+    def set_pending(self, title: str, stage: str):
+        """A movie the running queue is about to upload here: an empty folder, yellow with a throbber,
+        from the moment its encode starts until its real folder is listed."""
+        self.pending = True
+        self.title.setText(title)
+        self.title.set_editable(False, why_not="Being uploaded")
+        self.set_pills([("neutral", stage)])
+        self.set_state("Uploading…", "running", f"{title} is on its way: its files are uploaded here once "
+                       "it's encoded, the manifest last")
+        self.set_linked(False)
+        self.spinner._fixed = None
+        self.spinner.start()
+        self.down.hide()
+        self.trash.setEnabled(False)
+        self.trash.setToolTip("Being uploaded")
+        self.setToolTip(f"/{self.entry.remote}\nBeing uploaded")
 
     def set_deleting(self):
         """Being removed from the server: red, with a throbber, until the list is checked again."""
@@ -1129,6 +1148,7 @@ class LibraryPage(QWidget):
         self.server_base = ""                 # base path of the last listing
         self._just_uploaded: set[str] = set()  # remote folders uploaded since the last listing
         self._finished: set[str] = set()        # packages just uploaded (going to the Trash Cache)
+        self._pending: dict = {}               # placeholder folders on the server list: key -> folder, title, stage
         self._waiting: set[str] = set()         # encoded this run, waiting for their upload ("Queued for upload")
         self._etas: dict[str, Eta] = {}       # package name -> time left of its running upload
 
@@ -1928,6 +1948,8 @@ class LibraryPage(QWidget):
     def package_encoded(self, job_key, name: str):
         """A queue card became this package (its movie was just encoded): the run carries on from it,
         and uploads it now if nothing else is uploading."""
+        self._pending_rekey(job_key, name)
+        self._pending_update(name, stage="Queued")
         if self._up_anchor == job_key:
             self._up_anchor = name
             if self._up_first is None and self._up_explicit is None:
@@ -1942,6 +1964,54 @@ class LibraryPage(QWidget):
         """The encodes moved on: take the next upload if none is running (or finish the run)."""
         if self._up_active and self._upload_thread is None:
             self._upload_next()
+
+    # -- placeholders: the server folder of a movie on its way ------------------------------------
+    def pending_folder(self, key, folder: str, title: str, stage: str = "Encoding"):
+        """Running the queue (uploads on): show ``folder`` on the server list as an empty folder,
+        yellow with a throbber, until the upload puts the real one there."""
+        if not self._up_active or not folder:
+            return
+        base = self._settings().get("bunny_base_path", "").strip("/")
+        self._pending[key] = {"remote": "/".join(p for p in (base, folder) if p), "folder": folder,
+                              "title": title, "stage": stage, "done": False}
+        self._redraw_pending()
+
+    def _pending_update(self, key, **kw):
+        if key in self._pending:
+            self._pending[key].update(kw)
+            self._redraw_pending()
+
+    def _pending_rekey(self, old, new):
+        if old in self._pending:
+            self._pending[new] = self._pending.pop(old)
+
+    def pending_drop(self, key):
+        if self._pending.pop(key, None) is not None:
+            self._redraw_pending()
+
+    def _redraw_pending(self):
+        if self.server is not None and not self._listing:
+            self._render_server()
+
+    def _with_pending(self, entries: list) -> tuple[list, dict]:
+        """The listing with the placeholders in their places (by title, as listed). A placeholder
+        whose folder is listed now is done with (uploaded: dropped; still going: the real card shows
+        it uploading)."""
+        have = {e.remote for e in entries}
+        for k in [k for k, v in self._pending.items() if v["done"] and v["remote"] in have]:
+            del self._pending[k]
+        out, pend = list(entries), {}
+        for v in self._pending.values():
+            parent = v["remote"].rsplit("/", 1)[0] if "/" in v["remote"] else ""
+            if v["remote"] in have or parent != (self.server_base or "").strip("/"):
+                continue
+            have.add(v["remote"])
+            e = lib.ServerEntry(folder=v["folder"], remote=v["remote"], local_title=v["title"])
+            pend[id(e)] = (v["title"], v["stage"])
+            out.append(e)
+        if pend:
+            out.sort(key=lambda e: e.title.lower())
+        return out, pend
 
     def _encoding(self) -> bool:
         enc = getattr(self.win, "encoding", None)
@@ -2004,6 +2074,7 @@ class LibraryPage(QWidget):
             else:
                 opts = self._resolve_upload_duplicates([p], s)
             if name not in opts:               # cancelled at the duplicate question
+                self.pending_drop(name)
                 self._run_step()
                 continue
             if self._up_explicit is None:
@@ -2017,6 +2088,9 @@ class LibraryPage(QWidget):
             self._set_progress(p.name, 0.0)
             settings = dict(s)
             o = opts[name]
+            self._pending.pop(name, None)
+            self.pending_folder(name, self.upload_folder(p, bool(o[0]), int(o[1] or 0), s), p.display,
+                                "Uploading")
 
             def work(p=p, o=o, settings=settings):
                 try:
@@ -2044,6 +2118,9 @@ class LibraryPage(QWidget):
         for name in self._waiting:                  # never got their turn (stopped): Ready again
             self._set_progress(name, None)
         self._waiting.clear()
+        for k in [k for k, v in self._pending.items() if not v["done"]]:
+            del self._pending[k]                    # (uploaded ones go once their folder is listed)
+        self._redraw_pending()
         self._up_explicit = None
         if self._run["total"]:
             self.activity_finished.emit(self._run["errors"], self._run["total"])
@@ -2183,6 +2260,7 @@ class LibraryPage(QWidget):
         if entry:
             if p is not None:
                 entry[1].bar.set_segments(package_segments(entry[1].pkg))
+                entry[1].bar.set_split(ENCODE_SHARE)
             entry[1].upload_progress = p
             entry[1].refresh(self._server_state())
 
@@ -2262,6 +2340,7 @@ class LibraryPage(QWidget):
         self.log(f"✔ {name} is uploaded and linked: {rec.get('manifest_url')}")
         if rec.get("remote_folder"):
             self._just_uploaded.add(rec["remote_folder"])
+        self._pending_update(name, done=True, stage="Uploaded")   # goes once the listing has its folder
         self._finished.add(name)                 # off to the Trash Cache once its server folder checks out
         self._run_done(name, True)               # the bar stays full until then
         if rec.get("remote_folder"):
@@ -2276,6 +2355,7 @@ class LibraryPage(QWidget):
 
     def _on_failed(self, name: str, err: str):
         self.log(f"✘ {name}: {err}")
+        self.pending_drop(name)
         self._run_step(error=err != "Cancelled")
         self._upload_queue = [p for p in self._upload_queue if p.name != name]
         if err != "Cancelled":
@@ -2439,7 +2519,8 @@ class LibraryPage(QWidget):
                     if p.upload and p.upload.get("remote_folder")}
         back_to, self._came_from = getattr(self, "_came_from", None), None   # went up: show where from
         back_item = None
-        for e in self.server:
+        entries, pend = self._with_pending(self.server)
+        for e in entries:
             item = QListWidgetItem()
             item.setSizeHint(QSize(100, _Row.HEIGHT))
             self.server_list.addItem(item)
@@ -2447,6 +2528,8 @@ class LibraryPage(QWidget):
             if row.is_folder and self.catalog().movies_in(e.remote):    # remembered from earlier
                 row.set_movie_count(self.catalog().movies_in(e.remote))
             row.copy_mark.setVisible(lib.server_is_copy(e, uploaded.get(e.folder)))
+            if id(e) in pend:
+                row.set_pending(*pend[id(e)])
             self.server_list.setItemWidget(item, row)
             if sel and sel.folder == e.folder:
                 item.setSelected(True)
@@ -2462,7 +2545,7 @@ class LibraryPage(QWidget):
         if back_item is not None:
             back_item.setSelected(True)
             self.server_list.scrollToItem(back_item)
-        n = len(self.server)
+        n = len(entries)
         self._show_total()
         if not n:
             self.server_empty.title.setText("Empty folder")
@@ -2497,6 +2580,8 @@ class LibraryPage(QWidget):
 
     def _server_double_clicked(self, item: QListWidgetItem):
         row = self.server_list.itemWidget(item)
+        if isinstance(row, ServerRow) and row.pending:
+            return
         if isinstance(row, ServerRow) and row.is_folder:
             self.open_server_folder("/".join(p for p in (self.server_base, row.entry.folder) if p))
         else:
