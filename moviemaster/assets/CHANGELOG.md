@@ -2,6 +2,15 @@
 
 Newest first. The Updates tab in Settings shows this list.
 
+## 1.4.6 (Lil' Robert · 2026-12-07)
+
+- **Two-part progress bar**: each movie's bar is split in two, encoding on the left and uploading on
+  the right. A movie encodes all its files, then uploads them, while the next movie encodes.
+- **Folder on the server right away**: when a movie starts encoding, its folder appears on the server
+  list, yellow with a throbber, until the upload finishes.
+- The X that clears a card is now in its bottom-left corner, the gear pill is smaller, and Constant
+  Quality pills no longer show a size estimate.
+
 ## 1.4.5 (Lil' Robert · 2026-12-05)
 
 - **Constant Quality**: video streams can be encoded at a constant quality (RF, as in HandBrake)

@@ -25,7 +25,7 @@ def main(out: str = "release_notes.md") -> int:
             "### Install\n\n"
             f"Download **V4CMovieMaster-{v}-setup.exe** below and run it. It adds V4C Movie Master to the "
             "Start menu and the desktop, with an uninstaller in Settings → Apps. No admin rights needed.\n\n"
-            "Already installed? The app updates itself (Settings → Updates → *Update on launch*).\n\n"
+            "Already installed? The app offers the update, or press *Check for updates* in Settings → Updates.\n\n"
             f"Prefer not to install? Unzip **V4CMovieMaster-{v}-win64.zip** and run `V4CMovieMaster.exe`.\n")
     Path(out).write_text(text, encoding="utf-8")
     print(f"wrote {out} ({len(items)} items)")      # ASCII only: the Windows console can't print "→"
