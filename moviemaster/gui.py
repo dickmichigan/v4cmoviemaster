@@ -2209,6 +2209,24 @@ class MainWindow(QMainWindow):
         elif job.sub_streams == []:                  # back from a no-subtitle preset: the usual tracks
             job.sub_streams = None
 
+    def use_preset(self, name: str):
+        """The preset list under the queue: this preset for every queue card still waiting (their
+        per-card stream edits go; audio tweaks and added streams stay) and for movies added after."""
+        if name not in {p.get("name") for p in self.settings.get("presets", [])}:
+            return
+        self._default_preset_changed(name)
+        n = 0
+        for j in self.jobs:
+            if (j.state in EDITABLE or j.state in (ANALYZING, BAD)) and j.preset_name != name:
+                self.set_job_preset(j, name)
+                n += 1
+                self._refresh_job(j)
+                if self._adv_open is j:
+                    self._fill_adv(j)
+                if self._subs_open is j:
+                    self._fill_subs(j)
+        self.log_app(f"Preset: {name}" + (f" ({n} queued movie{'s' if n != 1 else ''} switched)" if n else ""))
+
     BITRATE_LADDER = (300, 400, 500, 600, 700, 800, 1000, 1200, 1400, 1600, 1800, 2000, 2400, 2800, 3200,
                       3600, 4000, 4500, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000, 20000, 25000)
 
@@ -3184,6 +3202,7 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(0, lambda: self._look_changed(old_look, new_look))
             save_settings(self.settings)
             self._reload_presets()
+            self.library.reload_presets()        # presets added, renamed or removed
             self._update_tool_pills()
             from .library_view import PackageRow
             PackageRow.compress_upload = bool(self.settings.get("shrink_filename_upload", True))

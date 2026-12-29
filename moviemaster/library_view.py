@@ -1227,7 +1227,21 @@ class LibraryPage(QWidget):
         self.trash_btn = TrashCacheButton()
         self.trash_btn.clicked.connect(self.clear_trash_cache)
         lb.addWidget(self.trash_btn)
-        lb.addStretch(1)
+        lb.addStretch(0)
+        lb.addSpacing(8)
+        # encoding preset (Settings → Encoding presets): every queue card still waiting, and movies
+        # added after, use the one picked here
+        self.preset_box = theme.ElideDropUpCombo()
+        self.preset_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.preset_box.setMinimumContentsLength(14)
+        self.preset_box.setMinimumWidth(250)
+        self.preset_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.preset_box.setMaximumWidth(420)
+        self.preset_box.view().setMinimumWidth(380)          # the list shows the presets' full names
+        self.preset_box.currentIndexChanged.connect(self._preset_picked)
+        self.reload_presets()
+        lb.addWidget(self.preset_box)
+        lb.addSpacing(6)
         # encode speed: a list that opens upwards (it sits at the bottom of the window)
         from . import encoding as enc
         self.speed_box = theme.DropUpCombo()
@@ -1964,6 +1978,29 @@ class LibraryPage(QWidget):
         """The encodes moved on: take the next upload if none is running (or finish the run)."""
         if self._up_active and self._upload_thread is None:
             self._upload_next()
+
+    # -- encoding preset ----------------------------------------------------------------------------
+    def reload_presets(self):
+        """Fill the preset list from Settings → Encoding presets, on the active preset."""
+        s = self._settings()
+        names = [p.get("name", "") for p in s.get("presets", [])]
+        box = self.preset_box
+        box.blockSignals(True)
+        box.clear()
+        for n in names:
+            box.addItem(n, n)
+            box.setItemData(box.count() - 1, n, Qt.ItemDataRole.ToolTipRole)
+        box.setCurrentIndex(max(0, box.findData(s.get("active_preset"))))
+        box.blockSignals(False)
+        box.setToolTip(f"Encoding preset: {box.currentText()}\nEvery movie waiting in the queue, and movies you add, "
+                       "use this preset (its streams and bitrates, or Constant Quality). Edit presets in "
+                       "Settings → Encoding presets. Movies already encoding or encoded keep theirs.")
+
+    def _preset_picked(self, _i: int):
+        name = self.preset_box.currentData()
+        if name and hasattr(self.win, "use_preset"):
+            self.win.use_preset(name)
+        self.reload_presets()                       # (the tooltip names it)
 
     # -- placeholders: the server folder of a movie on its way ------------------------------------
     def pending_folder(self, key, folder: str, title: str, stage: str = "Encoding"):

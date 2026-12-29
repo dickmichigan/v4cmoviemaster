@@ -1612,6 +1612,22 @@ class DropUpCombo(QComboBox):
         popup.move(popup.x(), top.y() - popup.height() - 2)
 
 
+class ElideDropUpCombo(DropUpCombo):
+    """A drop-up combo that shortens a long current choice with "…" instead of clipping it."""
+
+    def paintEvent(self, _e):
+        from PySide6.QtWidgets import QStyle, QStyleOptionComboBox, QStylePainter
+        p = QStylePainter(self)
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        p.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, opt)
+        r = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt,
+                                        QStyle.SubControl.SC_ComboBoxEditField, self)
+        opt.currentText = self.fontMetrics().elidedText(self.currentText(), Qt.TextElideMode.ElideRight,
+                                                         max(10, r.width() - 4))
+        p.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, opt)
+
+
 class ColumnsDelegate(QStyledItemDelegate):
     """Combo list items as two columns: "Slow (Kino Quality)" -> "Slow" | "(Kino Quality)", the bracketed
     parts lined up after the longest first word."""
